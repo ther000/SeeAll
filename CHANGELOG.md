@@ -5,6 +5,12 @@
 
 ## [未发布]
 
+### 移除
+
+- **Mole 清理页整体移除**：删除 `internal/molecli`、`internal/plugins/mole`、`internal/panel/mole.go`
+  及对应测试与预览图；头部扫帚图标和托盘菜单中的「Mole」入口一并去掉，面板回到仪表盘与设置两页。
+  同时清理仅为 Mole 引入的 `plugin.Manifest.Standalone` 与 `app.Instance.Monitor()`。
+
 ## [1.0.1] - 2026-11-17
 
 ### 新增

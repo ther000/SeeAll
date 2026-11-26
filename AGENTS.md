@@ -20,7 +20,7 @@ Go + MyGo 原生 UI，**没有 webview、没有前端构建、没有 JS**。别�
    go test ./...
    ```
 
-4. **改了界面就出图看**：`go run ./cmd/preview -out docs`，它会渲染三页 PNG。
+4. **改了界面就出图看**：`go run ./cmd/preview -out docs`，它会渲染两页 PNG。
    数值全绿但画面被切是这类固定尺寸布局的典型失败方式，必须看。
 5. **改了代码就打包**：
 
