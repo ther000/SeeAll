@@ -210,6 +210,22 @@ func (h *Host) RefreshOne(id string) {
 	}
 }
 
+// visibilityAware is an optional hook a plugin instance may implement when it
+// can skip expensive work (such as enumerating every process) while the panel
+// is hidden.
+type visibilityAware interface {
+	SetVisible(bool)
+}
+
+// SetVisible tells plugins whether the panel window is currently shown.
+func (h *Host) SetVisible(visible bool) {
+	for _, in := range h.Instances() {
+		if v, ok := in.monitor.(visibilityAware); ok {
+			v.SetVisible(visible)
+		}
+	}
+}
+
 // Stop ends every instance, as quitting does.
 func (h *Host) Stop() {
 	for _, in := range h.Instances() {

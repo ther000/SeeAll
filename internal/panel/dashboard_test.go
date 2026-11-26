@@ -754,3 +754,59 @@ func TestWeatherTooltipIncludesDailyDetails(t *testing.T) {
 		t.Errorf("weatherTooltip = %q, want %q", got, want)
 	}
 }
+
+// TestTheHeaderPinsThePanel checks clicking the pin button toggles Pinned and
+// notifies the host, while a narrow window drops the pin button before the
+// essential refresh/settings controls.
+func TestTheHeaderPinsThePanel(t *testing.T) {
+	_, p := dashFixture(t)
+	var states []bool
+	p.OnPin = func(on bool) { states = append(states, on) }
+
+	tt := ui.NewTester(p.View, DesignWidth, DesignHeight)
+	if err := tt.Click(pinLabel); err != nil {
+		t.Fatalf("cannot click pin button: %v", err)
+	}
+	if !p.Pinned || len(states) != 1 || !states[0] {
+		t.Fatalf("pin state = %v, events = %v, want pinned", p.Pinned, states)
+	}
+	if err := tt.Click(pinLabel); err != nil {
+		t.Fatalf("cannot unpin: %v", err)
+	}
+	if p.Pinned || len(states) != 2 || states[1] {
+		t.Fatalf("unpin state = %v, events = %v, want unpinned", p.Pinned, states)
+	}
+
+	p.SetSize(Fit(400, 400, 1))
+	tt = ui.NewTester(p.View, p.Size.Width, p.Size.Height)
+	if _, ok := tt.Find(pinLabel); ok {
+		t.Errorf("narrow panel at %d DIPs still shows pin button", p.Size.Width)
+	}
+}
+
+// TestQuickActionsCopyAndOpen checks clicking the facts line copies a summary
+// and clicking the process heading or disk card opens the right target.
+func TestQuickActionsCopyAndOpen(t *testing.T) {
+	_, p := dashFixture(t)
+	var copied string
+	var opened []string
+	p.OnCopy = func(s string) { copied = s }
+	p.OnOpen = func(target string) error {
+		opened = append(opened, target)
+		return nil
+	}
+
+	tt := ui.NewTester(p.View, DesignWidth, DesignHeight)
+	if err := tt.Click("复制配置摘要"); err != nil {
+		t.Fatalf("cannot click facts row: %v", err)
+	}
+	if !strings.Contains(copied, "Ryzen 7 6800H") || !strings.Contains(copied, "Windows 11 26H2") {
+		t.Errorf("copied summary = %q, want machine specs", copied)
+	}
+	if err := tt.Click("打开任务管理器"); err != nil {
+		t.Fatalf("cannot click process heading: %v", err)
+	}
+	if len(opened) != 1 || opened[0] != "taskmgr.exe" {
+		t.Errorf("opened = %v, want [taskmgr.exe]", opened)
+	}
+}

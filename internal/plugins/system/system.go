@@ -4,6 +4,8 @@
 package system
 
 import (
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"seeall/internal/core"
@@ -47,19 +49,35 @@ type Plugin struct{}
 func (Plugin) Manifest() plugin.Manifest { return Manifest() }
 
 // New implements plugin.Plugin.
-func (Plugin) New(env *plugin.Env) plugin.Instance { return &instance{env: env} }
+func (Plugin) New(env *plugin.Env) plugin.Instance {
+	in := &instance{env: env}
+	in.visible.Store(true)
+	return in
+}
 
 type instance struct {
-	env     *plugin.Env
-	sampler sampler
-	started bool
-	quit    chan struct{}
+	env       *plugin.Env
+	collectMu sync.Mutex
+	sampler   sampler
+	started   bool
+	quit      chan struct{}
+	visible   atomic.Bool
+	lastProcs []core.Process
 	// problem is the last thing written to the log, so that a condition that
 	// lasts does not repeat itself on every sample.
 	problem string
 	// sky is the weather over the machine, kept on its own clock: see
 	// weather.go.
 	sky skyState
+}
+
+// SetVisible lets the host skip per-process enumeration while the panel is
+// hidden, and triggers an immediate refresh the moment the panel reopens.
+func (in *instance) SetVisible(visible bool) {
+	prev := in.visible.Swap(visible)
+	if !prev && visible {
+		go in.collect()
+	}
 }
 
 // Start implements plugin.Instance.
@@ -110,8 +128,19 @@ func (in *instance) Poll() {
 
 // collect samples the machine and publishes what it found.
 func (in *instance) collect() {
+	in.collectMu.Lock()
+	defer in.collectMu.Unlock()
+
 	now := time.Now()
-	m := in.sampler.sample(in.env.Settings().Get("gpu"))
+	includeProcs := in.visible.Load()
+	m := in.sampler.sampleWith(in.env.Settings().Get("gpu"), includeProcs)
+	var procs []core.Process
+	if includeProcs {
+		procs = dashboardProcesses(m.Processes, processCount)
+		in.lastProcs = procs
+	} else {
+		procs = in.lastProcs
+	}
 
 	// Whatever was said about the graphics being gone is over once the sample
 	// stops reporting a problem — whether the card came back or the settings
@@ -156,6 +185,6 @@ func (in *instance) collect() {
 		HealthDetail: healthDesc,
 		Weather:      in.weather(),
 		Facts:        facts(m),
-		Processes:    dashboardProcesses(m.Processes, processCount),
+		Processes:    procs,
 	})
 }

@@ -26,6 +26,10 @@ type sampler struct {
 func (s *sampler) init() {}
 
 func (s *sampler) sample(gpuKey string) metrics {
+	return s.sampleWith(gpuKey, true)
+}
+
+func (s *sampler) sampleWith(gpuKey string, _ bool) metrics {
 	var stats runtime.MemStats
 	runtime.ReadMemStats(&stats)
 	name, err := os.Hostname()

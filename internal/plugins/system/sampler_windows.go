@@ -193,9 +193,14 @@ func (s *sampler) sampleCPU() {
 	}
 }
 
-// sample reads the machine. gpuKey names the card the page is about: a key
-// from the settings page, or gpuAuto.
+// sample reads the machine including its process table.
 func (s *sampler) sample(gpuKey string) metrics {
+	return s.sampleWith(gpuKey, true)
+}
+
+// sampleWith reads the machine, optionally skipping process enumeration when
+// the panel is hidden to reduce background overhead.
+func (s *sampler) sampleWith(gpuKey string, includeProcs bool) metrics {
 	// A poll that arrives before Start still gets a whole page: what the
 	// machine is, and the counters, are read on the first sample either way.
 	s.init()
@@ -266,10 +271,12 @@ func (s *sampler) sample(gpuKey string) metrics {
 		m.GPUProblem = missingCard
 	}
 
-	// The program list is the dashboard's bottom card: it is cheap enough to
-	// take with every sample, and a list that lags behind the charts above it
-	// would be the one part of the page that does.
-	m.Processes = s.procs.sample(time.Now())
+	// The program list is only needed while the panel is shown; skipping
+	// Toolhelp32 + OpenProcess while hidden keeps idle overhead tiny while
+	// preserving every chart's 2-second history.
+	if includeProcs {
+		m.Processes = s.procs.sample(time.Now())
+	}
 	return m
 }
 

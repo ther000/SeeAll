@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -63,9 +64,13 @@ const (
 	dashActionSize = 15
 )
 
+// dashPinButtonWidth is how wide the panel must be to carry the pin button in
+// the header. Below it, pin stays reachable from Ctrl+P and the tray menu.
+const dashPinButtonWidth = 400
+
 // dashAwakeButtonWidth is how wide the panel must be to carry the hold on the
-// screen, the action a small display loses first. The header's floor is the
-// two buttons every page needs, the refresh and the settings: 400×400 DIPs
+// screen, the action a small display loses after the pin. The header's floor is
+// the two buttons every page needs, the refresh and the settings: 400×400 DIPs
 // gives the panel 238, where those two are the whole room there is.
 const dashAwakeButtonWidth = 300
 
@@ -261,8 +266,14 @@ func (a *App) dashHeader(c *ui.Context, d dash, snap core.Snapshot) {
 			// panel too narrow for it keeps the two actions with no other way
 			// in rather than squeezing one of them off its edge.
 			if a.Size.Width >= dashAwakeButtonWidth {
-				if dashIconButton(c, d, keepAwakeLabel, keepAwakeNote(a.KeepAwake), iconAwake, a.KeepAwake).Clicked() {
+				on, since, until := a.awakeState()
+				if dashIconButton(c, d, keepAwakeLabel, keepAwakeNote(on, since, until), iconAwake, on).Clicked() {
 					a.toggleKeepAwake(c)
+				}
+			}
+			if a.Size.Width >= dashPinButtonWidth {
+				if dashIconButton(c, d, pinLabel, pinNote(a.Pinned), iconPin, a.Pinned).Clicked() {
+					a.togglePin()
 				}
 			}
 			if dashIconButton(c, d, "打开设置", "设置", iconGear, false).Clicked() {
@@ -271,7 +282,8 @@ func (a *App) dashHeader(c *ui.Context, d dash, snap core.Snapshot) {
 		})
 		if len(snap.Facts) > 0 {
 			caps := factCaps(c, a.Size.Width, snap.Facts)
-			ui.Row(c).Shrink(0).Gap(dashFactGap).Children(func() {
+			row := ui.Row(c).Shrink(0).Gap(dashFactGap).Label("复制配置摘要").Tooltip("点击复制本机配置摘要")
+			row.Children(func() {
 				for i, f := range snap.Facts {
 					var cap float32
 					if i < len(caps) {
@@ -280,6 +292,10 @@ func (a *App) dashHeader(c *ui.Context, d dash, snap core.Snapshot) {
 					dashFact(c, d, f.Text(), cap)
 				}
 			})
+			if row.Clicked() && a.OnCopy != nil {
+				a.OnCopy(formatFactsSummary(snap.Facts))
+				c.Toast("已复制配置摘要")
+			}
 		}
 	})
 }
@@ -470,12 +486,64 @@ func dashIconButton(c *ui.Context, d dash, label, tooltip string, icon *ui.SVG, 
 // reader hears, and the note under it says what a click would do right now.
 const keepAwakeLabel = "保持屏幕常亮"
 
-// keepAwakeNote is what the button would do if it were pressed.
-func keepAwakeNote(on bool) string {
-	if on {
-		return "屏幕常亮、电脑不睡，点一下交还给系统"
+// pinLabel names the header's pin action.
+const pinLabel = "固定面板"
+
+func pinNote(pinned bool) string {
+	if pinned {
+		return "已固定在屏幕角落（Ctrl+P 取消固定）"
 	}
-	return "让屏幕常亮、电脑不进入睡眠"
+	return "固定面板，切到其他窗口时不自动收起（Ctrl+P）"
+}
+
+func (a *App) awakeState() (on bool, since, until time.Time) {
+	if a.KeepAwakeInfo != nil {
+		return a.KeepAwakeInfo()
+	}
+	return a.KeepAwake, time.Time{}, time.Time{}
+}
+
+// keepAwakeNote is what the button would do if it were pressed, including how
+// long the hold has lasted or how much time remains on a timed hold.
+func keepAwakeNote(on bool, since, until time.Time) string {
+	if !on {
+		return "让屏幕常亮、电脑不进入睡眠（托盘菜单可设定时）"
+	}
+	now := time.Now()
+	if !until.IsZero() {
+		rem := until.Sub(now)
+		if rem < time.Minute {
+			return "屏幕常亮中（剩余不足 1 分钟），点一下交还给系统"
+		}
+		return fmt.Sprintf("屏幕常亮中（剩余 %s），点一下交还给系统", core.FormatSpan(rem))
+	}
+	if !since.IsZero() {
+		elapsed := now.Sub(since)
+		if elapsed >= time.Minute {
+			return fmt.Sprintf("屏幕常亮中（已持续 %s），点一下交还给系统", core.FormatSpan(elapsed))
+		}
+	}
+	return "屏幕常亮、电脑不睡，点一下交还给系统"
+}
+
+// formatFactsSummary joins the header pills into one clipboard-friendly line.
+func formatFactsSummary(facts []core.Fact) string {
+	parts := make([]string, 0, len(facts))
+	for _, f := range facts {
+		if t := strings.TrimSpace(f.Text()); t != "" {
+			parts = append(parts, t)
+		}
+	}
+	return strings.Join(parts, " · ")
+}
+
+// diskDriveRoot extracts "C:\" from a disk badge like "C: · 159 GB".
+func diskDriveRoot(badge string) string {
+	s := strings.TrimSpace(badge)
+	if len(s) >= 2 && s[1] == ':' && ((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= 'a' && s[0] <= 'z')) {
+		return strings.ToUpper(s[:2]) + `\`
+	}
+	return ""
 }
 
 // toggleKeepAwake holds the screen on, or lets the power plan have it back.
@@ -654,8 +722,20 @@ func (a *App) dashCard(c *ui.Context, d dash, in *app.Instance, snap core.Snapsh
 	color := dashColor(d, r)
 	card := ui.Column(c).Shrink(0).Width(width).Height(dashCardH).MaxHeight(dashCardH).
 		Padding(dashCardPad).Gap(2).Radius(dashCardR).Background(d.card).Border(1, d.hairline)
-	if r.Tooltip != "" {
-		card.Tooltip(r.Tooltip)
+	driveRoot := ""
+	if r.ID == "disk" {
+		driveRoot = diskDriveRoot(r.Badge)
+	}
+	tip := r.Tooltip
+	if driveRoot != "" {
+		if tip != "" {
+			tip += "\n点击打开 " + driveRoot[:2]
+		} else {
+			tip = "点击打开 " + driveRoot[:2]
+		}
+	}
+	if tip != "" {
+		card.Tooltip(tip)
 	}
 	card.Children(func() {
 		ui.Row(c).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -673,6 +753,11 @@ func (a *App) dashCard(c *ui.Context, d dash, in *app.Instance, snap core.Snapsh
 				MaxLines(1)
 		}
 	})
+	if driveRoot != "" && card.Clicked() && a.OnOpen != nil {
+		if err := a.OnOpen(driveRoot); err != nil {
+			c.Toast("打不开 " + driveRoot[:2] + "：" + err.Error())
+		}
+	}
 }
 
 // dashDeviceCard is a device the panel watches besides the machine, as a card
@@ -926,9 +1011,21 @@ func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process) {
 	ui.Column(c).Shrink(0).Padding(dashProcPad, dashGutter).Radius(dashCardR).
 		Background(d.card).Border(1, d.hairline).Gap(4).Children(func() {
 		ui.Row(c).Shrink(0).Gap(colGap).AlignItems(ui.Center).Children(func() {
-			title := ui.Text(c, "高占用进程").FontSize(13).TextColor(d.muted).MaxLines(1).Grow(1)
-			if nameW > 0 {
-				title.MaxWidth(nameW)
+			titleBtn := ui.ButtonBase(c).Label("打开任务管理器").Tooltip("点击打开任务管理器").Grow(1)
+			titleColor := d.muted
+			if titleBtn.Hovered() {
+				titleColor = d.Text
+			}
+			titleBtn.Children(func() {
+				title := ui.Text(c, "高占用进程").FontSize(13).TextColor(titleColor).MaxLines(1).Grow(1)
+				if nameW > 0 {
+					title.MaxWidth(nameW)
+				}
+			})
+			if titleBtn.Clicked() && a.OnOpen != nil {
+				if err := a.OnOpen("taskmgr.exe"); err != nil {
+					c.Toast("打不开任务管理器：" + err.Error())
+				}
 			}
 			if sortCol("内存", "按内存排序", memW, !a.procSortByCPU) {
 				a.procSortByCPU = false

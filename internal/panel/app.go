@@ -2,7 +2,9 @@ package panel
 
 import (
 	"sort"
+	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"seeall/internal/app"
@@ -41,8 +43,19 @@ type App struct {
 	// OnKeepAwake asks the machine for that. The app owns the request — a
 	// hold belongs to a thread, and this one is the app's, not the panel's —
 	// and the panel only keeps the state its button draws.
-	KeepAwake   bool
-	OnKeepAwake func(bool) error
+	KeepAwake     bool
+	OnKeepAwake   func(bool) error
+	KeepAwakeInfo func() (on bool, since, until time.Time)
+
+	// Pinned keeps the panel open when focus leaves the window so it can sit
+	// in the corner alongside work (paired with the opacity slider).
+	Pinned bool
+	OnPin  func(bool)
+
+	// OnCopy writes text to the clipboard and OnOpen launches a path or tool.
+	// Both default to MyGo's desktop hooks and are replaceable in tests.
+	OnCopy func(string)
+	OnOpen func(string) error
 
 	// procSortByCPU switches the process card between memory order (default)
 	// and CPU order when the user clicks the column header.
@@ -64,6 +77,9 @@ func New(host *app.Host) *App {
 		// A panel made on its own has no machine to hold: the app puts the
 		// real request here.
 		OnKeepAwake: func(bool) error { return nil },
+		OnPin:       func(bool) {},
+		OnCopy:      func(s string) { mygo.Clipboard.WriteText(s) },
+		OnOpen:      func(p string) error { return mygo.Shell.OpenPath(p) },
 	}
 }
 
@@ -115,6 +131,16 @@ func (a *App) View(c *ui.Context) {
 func (a *App) handleKeys(c *ui.Context) {
 	if c.Shortcut(ui.Cmd, ui.KeyR) || c.Shortcut(0, ui.KeyF5) {
 		a.Host.Refresh()
+	}
+	if c.Shortcut(ui.Cmd, ui.KeyP) {
+		a.togglePin()
+	}
+}
+
+func (a *App) togglePin() {
+	a.Pinned = !a.Pinned
+	if a.OnPin != nil {
+		a.OnPin(a.Pinned)
 	}
 }
 

@@ -6,10 +6,12 @@
 package main
 
 import (
+	"fmt"
 	"image/color"
 	"log"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 
@@ -82,22 +84,29 @@ func main() {
 		}
 	}
 	s.keepAwake = awake.New()
+	s.keepAwake.OnExpire = func() {
+		s.panel.KeepAwake = false
+		s.refresh()
+	}
 	// The hold is not remembered between runs: a machine that stayed awake
 	// through last night's session should not stay awake tonight because of it.
 	s.panel.OnKeepAwake = func(on bool) error {
 		if err := s.keepAwake.Set(on); err != nil {
 			return err
 		}
-		// The panel drew the button before it was pressed; the next frame
-		// lights it (or puts it out).
+		s.refresh()
+		return nil
+	}
+	s.panel.KeepAwakeInfo = s.keepAwake.Status
+	s.panel.OnPin = func(bool) {
 		if s.win != nil {
 			s.win.Invalidate()
 		}
-		return nil
 	}
 
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		s.quitting = true
+		mygo.GlobalShortcut.UnregisterAll()
 		s.host.Stop()
 		if s.keepAwake != nil {
 			s.keepAwake.Close()
@@ -130,12 +139,17 @@ func (s *state) ready() {
 
 	s.createTray()
 	s.createWindow()
+	if err := mygo.GlobalShortcut.Register("Alt+Shift+S", s.toggle); err != nil {
+		log.Printf("注册全局快捷键 Alt+Shift+S 失败：%v", err)
+	}
 	s.refresh()
 
 	// The panel opens on the first launch, so a new install shows what it
 	// found instead of an icon in a corner. A launch at login stays quiet.
 	if !mygo.App.WasOpenedAtLogin() {
 		s.show()
+	} else {
+		s.host.SetVisible(false)
 	}
 }
 
@@ -188,7 +202,13 @@ func (s *state) createWindow() {
 		Content:           panel.Content(s.panel),
 	})
 	s.win.SetOpacity(s.panel.Opacity)
-	s.win.OnBlur(s.win.Hide)
+	s.win.OnBlur(func() {
+		if !s.panel.Pinned {
+			s.win.Hide()
+		}
+	})
+	s.win.OnShow(func() { s.host.SetVisible(true) })
+	s.win.OnHide(func() { s.host.SetVisible(false) })
 	s.win.OnClose(func(e *mygo.CloseEvent) {
 		// Alt+F4 and Escape put the panel away; quitting still closes it.
 		if !s.quitting {
@@ -304,6 +324,9 @@ func (s *state) state() (tray.State, string) {
 			}
 		}
 	}
+	if line := s.awakeTooltipLine(); line != "" {
+		lines = append(lines, line)
+	}
 	tooltip := strings.Join(lines, "\n")
 
 	if device != nil {
@@ -401,11 +424,56 @@ func (s *state) show() {
 	s.win.Focus()
 }
 
+func (s *state) awakeTooltipLine() string {
+	if s.keepAwake == nil {
+		return ""
+	}
+	on, since, until := s.keepAwake.Status()
+	if !on {
+		return ""
+	}
+	now := time.Now()
+	if !until.IsZero() {
+		rem := until.Sub(now)
+		if rem < time.Minute {
+			return "屏幕常亮中 · 剩余不足 1 分钟"
+		}
+		return fmt.Sprintf("屏幕常亮中 · 剩余 %s", core.FormatSpan(rem))
+	}
+	if !since.IsZero() && now.Sub(since) >= time.Minute {
+		return fmt.Sprintf("屏幕常亮中 · 已持续 %s", core.FormatSpan(now.Sub(since)))
+	}
+	return "屏幕常亮中"
+}
+
+func (s *state) setAwakeFor(d time.Duration) {
+	if s.keepAwake == nil {
+		return
+	}
+	var err error
+	if d < 0 {
+		err = s.keepAwake.Set(false)
+		if err == nil {
+			s.panel.KeepAwake = false
+		}
+	} else {
+		err = s.keepAwake.SetFor(d)
+		if err == nil {
+			s.panel.KeepAwake = true
+		}
+	}
+	if err != nil {
+		log.Printf("切换屏幕常亮失败：%v", err)
+		return
+	}
+	s.refresh()
+}
+
 // buildMenu is the tray's right-click menu: every monitor, then the app's
 // own items.
 func (s *state) buildMenu() *mygo.Menu {
 	instances := s.host.Instances()
-	items := make([]*mygo.MenuItem, 0, len(instances)+8)
+	items := make([]*mygo.MenuItem, 0, len(instances)+12)
 	for _, in := range instances {
 		snap := in.Snapshot()
 		label := in.Name + " · " + snap.Status.String()
@@ -424,7 +492,45 @@ func (s *state) buildMenu() *mygo.Menu {
 	if len(instances) == 0 {
 		items = append(items, &mygo.MenuItem{Label: "还没有监控项", Disabled: true})
 	}
+	awakeOn, _, awakeUntil := false, time.Time{}, time.Time{}
+	if s.keepAwake != nil {
+		awakeOn, _, awakeUntil = s.keepAwake.Status()
+	}
+	awakeLabel := "屏幕常亮"
+	if awakeOn {
+		if !awakeUntil.IsZero() {
+			awakeLabel = "屏幕常亮（定时中）"
+		} else {
+			awakeLabel = "屏幕常亮（已开启）"
+		}
+	}
 	items = append(items,
+		mygo.Separator(),
+		&mygo.MenuItem{Label: "显示 / 隐藏面板", Accelerator: "Alt+Shift+S",
+			Click: func(*mygo.MenuItem, *mygo.Window) { s.toggle() }},
+		&mygo.MenuItem{
+			Label:   "固定面板",
+			Type:    mygo.MenuItemCheckbox,
+			Checked: s.panel.Pinned,
+			Click: func(*mygo.MenuItem, *mygo.Window) {
+				s.panel.Pinned = !s.panel.Pinned
+				if s.panel.Pinned {
+					s.show()
+				}
+				s.refresh()
+			},
+		},
+		&mygo.MenuItem{
+			Label: awakeLabel,
+			Submenu: []*mygo.MenuItem{
+				{Label: "关闭", Disabled: !awakeOn, Click: func(*mygo.MenuItem, *mygo.Window) { s.setAwakeFor(-1) }},
+				mygo.Separator(),
+				{Label: "30 分钟", Click: func(*mygo.MenuItem, *mygo.Window) { s.setAwakeFor(30 * time.Minute) }},
+				{Label: "1 小时", Click: func(*mygo.MenuItem, *mygo.Window) { s.setAwakeFor(time.Hour) }},
+				{Label: "2 小时", Click: func(*mygo.MenuItem, *mygo.Window) { s.setAwakeFor(2 * time.Hour) }},
+				{Label: "一直常亮", Click: func(*mygo.MenuItem, *mygo.Window) { s.setAwakeFor(0) }},
+			},
+		},
 		mygo.Separator(),
 		&mygo.MenuItem{Label: "刷新全部", Accelerator: "CmdOrCtrl+R",
 			Click: func(*mygo.MenuItem, *mygo.Window) { s.host.Refresh() }},

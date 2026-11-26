@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"sync"
 	"syscall"
+	"time"
 )
 
 // The execution states this package asks for. CONTINUOUS is what makes them
@@ -40,13 +41,20 @@ type Keeper struct {
 	done     chan struct{}
 	once     sync.Once
 
-	mu sync.Mutex
-	on bool
+	// OnExpire runs on a separate goroutine when a timed hold finishes and
+	// hands the screen back to the power plan.
+	OnExpire func()
+
+	mu    sync.Mutex
+	on    bool
+	since time.Time
+	until time.Time
 }
 
 type request struct {
-	on   bool
-	done chan error
+	on       bool
+	duration time.Duration
+	done     chan error
 }
 
 // New starts the thread that holds the request.
@@ -65,17 +73,62 @@ func New() *Keeper {
 func (k *Keeper) hold() {
 	runtime.LockOSThread()
 	defer close(k.done)
+
+	var timer *time.Timer
+	var timerCh <-chan time.Time
+	stopTimer := func() {
+		if timer != nil {
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timer = nil
+			timerCh = nil
+		}
+	}
+
 	for {
 		select {
 		case req := <-k.requests:
 			err := apply(req.on)
 			if err == nil {
+				stopTimer()
+				now := time.Now()
 				k.mu.Lock()
 				k.on = req.on
+				if req.on {
+					k.since = now
+					if req.duration > 0 {
+						k.until = now.Add(req.duration)
+						timer = time.NewTimer(req.duration)
+						timerCh = timer.C
+					} else {
+						k.until = time.Time{}
+					}
+				} else {
+					k.since = time.Time{}
+					k.until = time.Time{}
+				}
 				k.mu.Unlock()
 			}
 			req.done <- err
+		case <-timerCh:
+			timer = nil
+			timerCh = nil
+			_ = apply(false)
+			k.mu.Lock()
+			k.on = false
+			k.since = time.Time{}
+			k.until = time.Time{}
+			cb := k.OnExpire
+			k.mu.Unlock()
+			if cb != nil {
+				go cb()
+			}
 		case <-k.quit:
+			stopTimer()
 			// The thread is about to end, which releases the flags
 			// anyway; letting go first is what a reader of the code
 			// expects, and costs one call.
@@ -118,7 +171,17 @@ func apply(on bool) error {
 // power plan have them back (off). It waits for Windows to answer, so that a
 // machine which refused says so instead of a button that looks on all night.
 func (k *Keeper) Set(on bool) error {
-	req := request{on: on, done: make(chan error, 1)}
+	return k.send(on, 0)
+}
+
+// SetFor holds the screen awake for d, after which the power plan gets it back
+// automatically. A non-positive duration holds indefinitely, like Set(true).
+func (k *Keeper) SetFor(d time.Duration) error {
+	return k.send(true, d)
+}
+
+func (k *Keeper) send(on bool, d time.Duration) error {
+	req := request{on: on, duration: d, done: make(chan error, 1)}
 	select {
 	case k.requests <- req:
 	case <-k.done:
@@ -139,6 +202,14 @@ func (k *Keeper) On() bool {
 	return k.on
 }
 
+// Status reports whether the hold is active, when it started, and when a timed
+// hold will expire (zero when indefinite or off).
+func (k *Keeper) Status() (on bool, since, until time.Time) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.on, k.since, k.until
+}
+
 // Close releases the hold and stops the thread. It is safe to call more than
 // once, and on a keeper that never held anything.
 func (k *Keeper) Close() {
@@ -146,5 +217,7 @@ func (k *Keeper) Close() {
 	<-k.done
 	k.mu.Lock()
 	k.on = false
+	k.since = time.Time{}
+	k.until = time.Time{}
 	k.mu.Unlock()
 }

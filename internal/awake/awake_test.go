@@ -107,3 +107,34 @@ func TestManyAskersEndWhereTheLastOneAsked(t *testing.T) {
 		t.Error("the last word was to let go, and the keeper still holds on")
 	}
 }
+
+// TestSetForExpiresAutomatically checks a timed hold releases itself when the
+// duration elapses and fires OnExpire so the panel and tray can update.
+func TestSetForExpiresAutomatically(t *testing.T) {
+	k := New()
+	defer k.Close()
+
+	expired := make(chan struct{}, 1)
+	k.OnExpire = func() {
+		select {
+		case expired <- struct{}{}:
+		default:
+		}
+	}
+
+	if err := k.SetFor(80 * time.Millisecond); err != nil {
+		t.Fatalf("SetFor failed: %v", err)
+	}
+	on, since, until := k.Status()
+	if !on || since.IsZero() || until.IsZero() {
+		t.Fatalf("Status = (%v, %v, %v), want active timed hold", on, since, until)
+	}
+	select {
+	case <-expired:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed hold did not expire")
+	}
+	if on, _, _ := k.Status(); on {
+		t.Error("keeper still reports on after timed hold expired")
+	}
+}
