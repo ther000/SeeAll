@@ -689,6 +689,9 @@ func dashItems(snap core.Snapshot, devices []*app.Instance) []dashItem {
 		items = append(items, dashItem{reading: battery})
 	}
 	for _, in := range devices {
+		if in.Manifest().HideWhenOffline && len(in.Snapshot().Readings) == 0 {
+			continue
+		}
 		items = append(items, dashItem{device: in})
 	}
 	return items
@@ -774,8 +777,12 @@ func (a *App) dashDeviceCard(c *ui.Context, d dash, in *app.Instance, width floa
 	}
 	aside, detail := dashDeviceLines(snap, primary, reported)
 	color := dashColor(d, primary)
-	ui.Column(c).Shrink(0).Width(width).Height(dashCardH).MaxHeight(dashCardH).
-		Padding(dashCardPad).Gap(2).Radius(dashCardR).Background(d.card).Border(1, d.hairline).Children(func() {
+	card := ui.Column(c).Shrink(0).Width(width).Height(dashCardH).MaxHeight(dashCardH).
+		Padding(dashCardPad).Gap(2).Radius(dashCardR).Background(d.card).Border(1, d.hairline)
+	if primary.Tooltip != "" {
+		card.Tooltip(primary.Tooltip)
+	}
+	card.Children(func() {
 		ui.Row(c).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, iconFor(in.Manifest().Icon)).FontSize(13).TextColor(color)
 			ui.Text(c, in.Name).FontSize(dashLabelSize).TextColor(d.muted).

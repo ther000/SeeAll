@@ -309,6 +309,9 @@ func (s *state) state() (tray.State, string) {
 	lines = append(lines, "SeeAll")
 	for _, in := range instances {
 		snap := in.Snapshot()
+		if in.Manifest().HideWhenOffline && len(snap.Readings) == 0 {
+			continue
+		}
 		value := panel.Headline(snap)
 		if value == "" {
 			value = snap.Status.String()
@@ -550,6 +553,9 @@ func (s *state) buildMenu() *mygo.Menu {
 	items := make([]*mygo.MenuItem, 0, len(instances)+12)
 	for _, in := range instances {
 		snap := in.Snapshot()
+		if in.Manifest().HideWhenOffline && len(snap.Readings) == 0 {
+			continue
+		}
 		label := in.Name + " · " + snap.Status.String()
 		if value := panel.Headline(snap); value != "" {
 			label = in.Name + " — " + value

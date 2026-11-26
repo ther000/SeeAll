@@ -71,6 +71,10 @@ type Manifest struct {
 	// belong together, so they go in the hero card under the value rather
 	// than as cards of their own beside it.
 	Combined bool
+	// HideWhenOffline omits an offline device card when it has no readings to
+	// show (for optional peripherals like Bluetooth headsets that may not be
+	// connected), keeping the dashboard to one screen.
+	HideWhenOffline bool
 }
 
 // Plugin creates instances of one kind of monitor.

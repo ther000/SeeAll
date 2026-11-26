@@ -34,6 +34,7 @@ func dashFixture(t *testing.T) (*app.Host, *App) {
 			{ID: "dpi", Label: "DPI", Value: 1200, Severity: core.SeverityNone},
 		},
 	})
+	h.Inject("bluetooth", core.Snapshot{Status: core.StatusOffline, Primary: "battery"})
 	h.Inject("system", core.Snapshot{
 		Status: core.StatusOK, Title: "DESKTOP-4K1", Subtitle: "Windows 11 26H2", Primary: "cpu",
 		Health: 90, HealthNote: "很好",
@@ -808,5 +809,30 @@ func TestQuickActionsCopyAndOpen(t *testing.T) {
 	}
 	if len(opened) != 1 || opened[0] != "taskmgr.exe" {
 		t.Errorf("opened = %v, want [taskmgr.exe]", opened)
+	}
+}
+
+// TestOptionalBluetoothCardAppearsOnlyWhenConnected checks a HideWhenOffline
+// device stays hidden when nothing is connected and appears as a device card
+// once a Bluetooth peripheral reports its battery.
+func TestOptionalBluetoothCardAppearsOnlyWhenConnected(t *testing.T) {
+	h, p := dashFixture(t)
+	tt := ui.NewTester(p.View, DesignWidth, DesignHeight)
+	if tt.HasText("蓝牙") {
+		t.Fatalf("offline bluetooth unexpectedly took a card: %v", tt.Texts())
+	}
+
+	h.Inject("bluetooth", core.Snapshot{
+		Status: core.StatusOK, Title: "AirPods Pro", Primary: "battery",
+		Readings: []core.Reading{
+			{ID: "battery", Label: "电量", Value: 85, Unit: core.UnitPercent, Severity: core.SeverityOK},
+			{ID: "link", Label: "连接", Text: "蓝牙", Severity: core.SeverityOK},
+		},
+	})
+	tt = ui.NewTester(p.View, DesignWidth, DesignHeight)
+	for _, want := range []string{"蓝牙", "85", "AirPods Pro"} {
+		if !tt.HasText(want) {
+			t.Errorf("connected bluetooth card missing %q: %v", want, tt.Texts())
+		}
 	}
 }

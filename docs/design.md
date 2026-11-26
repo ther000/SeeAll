@@ -13,7 +13,7 @@ SeeAll 是「鼠标电量显示」的完全重写：同一个托盘小工具，�
 ```
 core    ← 与插件无关的读数模型（Reading / Snapshot / Status / Severity / Ring / 单位格式化）
 plugin  ← 插件契约（Plugin / Instance / Manifest / Env / Settings），只依赖 core
-plugins/* ← 具体插件（mouse、system），依赖 core + plugin + hid（需要时）
+plugins/* ← 具体插件（mouse、bluetooth、system），依赖 core + plugin + hid（需要时）
 app     ← 宿主：加载/保存设置、创建与停止实例、快照与历史，只依赖 core + plugin + plugins
 panel   ← 视图，依赖 app + core + plugin + mygo/ui
 tray    ← 图标绘制与面板定位，只依赖 mygo（无 UI 依赖）
@@ -44,7 +44,8 @@ type Instance interface {
 
 `Manifest` 声明：ID、显示名、一句话说明、分组（设备/本机/服务）、图标、
 设置字段（`Setting{Key,Label,Type,Default,...}`）、默认实例名，
-以及 `Combined`——这个插件的读数描述同一个东西，页面用一张卡装下（鼠标：电量/连接/DPI）。
+`Combined`——这个插件的读数描述同一个东西，页面用一张卡装下（鼠标/蓝牙），
+以及 `HideWhenOffline`——可选外设（蓝牙）离线且无读数时不在仪表盘占空位，连上才现身。
 
 **Manifest 只放有人在读的字段。** 采样频率写在各插件的 `Start()` 里（宿主没有定时器），
 「未验证协议」的标记在它真的有一个未验证协议时才加回来。
@@ -149,7 +150,7 @@ Height = round(1110 / scale)
 
 面板只有一套外观，也**只有一页**：`Selected` 只在「是不是设置页」上有意义，其余时候画的是
 所有监控项的聚合页。自上而下：画布（左暖紫到右蓝的渐变 + 页脚一层暖光，`Painter.FillGradient`
-直接画）→ 头（天气、退成胶囊的健康分、`Facts` 胶囊，右上角刷新、保持常亮、设置三个图标按钮）→ 卡片（机器六张
+直接画）→ 头（天气、退成胶囊的健康分、`Facts` 胶囊，右上角刷新、保持常亮、固定面板、设置四个图标按钮）→ 卡片（机器六张
 两列，电池与每个设备各一张，同样大小）→ 进程卡 → 16 的底部留白。没有页脚栏，也没有标签页。
 
 面板每帧把 `ui.Theme` 改成深色（`dashFor`），控件、滚动条、开关都跟着深——它是设计成深色的
@@ -276,8 +277,8 @@ Windows 上 `SetOpacity` 走 `WS_EX_LAYERED` + `SetLayeredWindowAttributes`：�
   再问一次，看上一句要求的位有没有真的立在那儿（`TestTheHoldReachesWindows` 也是这么看的）。
 - **不跨重启记住**：这是「这一个小时别黑屏」，不是一项偏好。写进 `seeall.json` 的话，
   昨晚上开的会会让今晚的机器莫名一直亮。
-- **窄了先让位**：面板 300 DIP 以下收起常亮——再窄就只剩刷新和设置，那两个没有别的入口。
-  挤一挤能把齿轮挤出窗口，那比少一个按钮糟。
+- **窄了先让位**：面板 400 DIP 以下收起固定图钉（`Ctrl+P` 与托盘菜单仍可用），300 DIP 以下收起常亮——
+  再窄就只剩刷新和设置，那两个没有别的入口。挤一挤能把齿轮挤出窗口，那比少一个按钮糟。
 
 面板里没有状态栏：日志和退出留在托盘右键菜单，面板只负责看。
 

@@ -126,6 +126,7 @@ func fixture(size panel.Metrics) (*app.Host, *panel.App) {
 			{ID: "dpi", Label: "DPI", Value: 1200, Severity: core.SeverityNone, Detail: "来自状态帧"},
 		},
 	}, map[string][]float64{"battery": wave(72, 40, 8, 3)})
+	inject("bluetooth", core.Snapshot{Status: core.StatusOffline, Primary: "battery"}, nil)
 
 	// The machine, as the dashboard describes it: the sky over it, a score, the
 	// four facts across the top, the six parts of it, the battery, and the
