@@ -124,8 +124,40 @@ func TestHealthOfASample(t *testing.T) {
 		HasDisk: true, DiskTotal: 512 << 30, DiskFree: 128 << 30,
 		HasBattery: true, BatteryPercent: 100, Charging: true,
 	}
-	score, note := healthOf(m)
+	score, note, detail := healthOf(m)
 	if score != 90 || note != "很好" {
 		t.Errorf("the sample scores %d %q, want 90 很好", score, note)
 	}
+	if detail != "扣分项：温度 54°C (-10)" {
+		t.Errorf("health detail = %q, want 扣分项：温度 54°C (-10)", detail)
+	}
+}
+
+// TestHealthDetailExplainsDeductions checks the score tooltip lists only the
+// dimensions that cost points, and reports healthy when none did.
+func TestHealthDetailExplainsDeductions(t *testing.T) {
+	if got := healthDetail(healthInput{CPUPercent: 10, MemPercent: 40}); got != "各项指标均在正常区间" {
+		t.Errorf("quiet machine detail = %q", got)
+	}
+	got := healthDetail(healthInput{
+		CPUPercent: 80, MemPercent: 80, HasTemp: true, TempC: 60,
+	})
+	for _, want := range []string{"CPU 80%", "内存 80%", "温度 60°C"} {
+		if !contains(got, want) {
+			t.Errorf("detail %q missing %q", got, want)
+		}
+	}
+}
+
+func contains(s, sub string) bool {
+	return len(sub) == 0 || (len(s) >= len(sub) && indexString(s, sub) >= 0)
+}
+
+func indexString(s, sub string) int {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return i
+		}
+	}
+	return -1
 }

@@ -132,10 +132,17 @@ func (in *instance) weather() *core.Weather {
 		return nil
 	}
 	return &core.Weather{
-		TempC: in.sky.say.TempC,
-		Text:  in.sky.say.Text(),
-		Kind:  in.sky.say.Kind(),
-		Place: in.sky.say.Place,
-		At:    in.sky.say.At,
+		TempC:        in.sky.say.TempC,
+		FeelsLikeC:   in.sky.say.FeelsLikeC,
+		HasFeelsLike: in.sky.say.HasFeelsLike,
+		Humidity:     in.sky.say.Humidity,
+		HasHumidity:  in.sky.say.HasHumidity,
+		LowC:         in.sky.say.LowC,
+		HighC:        in.sky.say.HighC,
+		HasRange:     in.sky.say.HasRange,
+		Text:         in.sky.say.Text(),
+		Kind:         in.sky.say.Kind(),
+		Place:        in.sky.say.Place,
+		At:           in.sky.say.At,
 	}
 }

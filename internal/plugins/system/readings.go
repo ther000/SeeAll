@@ -121,7 +121,30 @@ func diskReading(m metrics) (core.Reading, bool) {
 		Severity: diskSeverity(usedPercent),
 		Badge:    diskBadge(m.DiskDrive, m.DiskLabel, m.DiskTotal),
 		Detail:   "已用 " + core.FormatBytes(used) + " · " + percentText(usedPercent),
+		Tooltip:  volumesTooltip(m.Volumes),
 	}, true
+}
+
+// volumesTooltip lists every fixed drive on hover when the machine has more
+// than the system volume.
+func volumesTooltip(vols []volumeInfo) string {
+	if len(vols) <= 1 {
+		return ""
+	}
+	lines := make([]string, 0, len(vols))
+	for _, v := range vols {
+		if v.Total <= 0 {
+			continue
+		}
+		usedPct := 100 * math.Max(0, v.Total-v.Free) / v.Total
+		name := v.Drive
+		if v.Label != "" {
+			name += " (" + v.Label + ")"
+		}
+		lines = append(lines, fmt.Sprintf("%s  可用 %s / %s（已用 %s）",
+			name, core.FormatBytes(v.Free), core.FormatBytes(v.Total), percentText(usedPct)))
+	}
+	return strings.Join(lines, "\n")
 }
 
 // netReading is one reading for both directions: the page has a card for the

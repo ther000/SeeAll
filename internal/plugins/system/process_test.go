@@ -109,3 +109,27 @@ func TestTopProcessesOfNothing(t *testing.T) {
 		t.Errorf("a nameless process was listed as %v", got)
 	}
 }
+
+// TestDashboardProcessesKeepsHighCPULowMemoryPrograms checks a small program
+// pegging the CPU is kept alongside the top memory hogs so sorting by CPU in
+// the panel finds the real culprit.
+func TestDashboardProcessesKeepsHighCPULowMemoryPrograms(t *testing.T) {
+	list := []core.Process{
+		{Name: "a.exe", Mem: 900 << 20, CPU: 0},
+		{Name: "b.exe", Mem: 800 << 20, CPU: 0},
+		{Name: "c.exe", Mem: 700 << 20, CPU: 0},
+		{Name: "d.exe", Mem: 600 << 20, CPU: 0},
+		{Name: "e.exe", Mem: 500 << 20, CPU: 0},
+		{Name: "compiler.exe", Mem: 40 << 20, CPU: 55},
+	}
+	got := dashboardProcesses(list, 5)
+	found := false
+	for _, p := range got {
+		if p.Name == "compiler" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("high-CPU low-memory process dropped from dashboardProcesses: %v", got)
+	}
+}

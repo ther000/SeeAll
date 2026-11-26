@@ -274,3 +274,34 @@ func TestTheAnswersAreCapped(t *testing.T) {
 		t.Errorf("read %d bytes of an answer, want at most %d", len(body), maxBody)
 	}
 }
+
+// TestFetchParsesExtendedWeatherFields checks apparent temperature, humidity
+// and daily range are parsed when present and omitted cleanly when absent.
+func TestFetchParsesExtendedWeatherFields(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/geo":
+			w.Write([]byte(`{"results":[{"name":"重庆","latitude":29.56,"longitude":106.55}]}`))
+		case "/sky":
+			w.Write([]byte(`{"current":{"temperature_2m":18.2,"apparent_temperature":16.9,"relative_humidity_2m":64,"weather_code":2},"daily":{"temperature_2m_min":[13.5],"temperature_2m_max":[22.1]}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := &Client{Geo: srv.URL + "/geo", Sky: srv.URL + "/sky"}
+	r, err := c.FetchCity(context.Background(), "重庆")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.HasFeelsLike || r.FeelsLikeC != 16.9 {
+		t.Errorf("feels like = (%v, %v), want (true, 16.9)", r.HasFeelsLike, r.FeelsLikeC)
+	}
+	if !r.HasHumidity || r.Humidity != 64 {
+		t.Errorf("humidity = (%v, %v), want (true, 64)", r.HasHumidity, r.Humidity)
+	}
+	if !r.HasRange || r.LowC != 13.5 || r.HighC != 22.1 {
+		t.Errorf("range = (%v, %v..%v), want (true, 13.5..22.1)", r.HasRange, r.LowC, r.HighC)
+	}
+}

@@ -671,3 +671,86 @@ func TestTheGearOpensTheSettingsAndTheBackReturns(t *testing.T) {
 		t.Errorf("back did not return to the machine's page: %v", tt.Texts())
 	}
 }
+
+// TestProcessHeaderSwitchesSortColumn checks clicking "% CPU" reorders the
+// process table so a CPU-heavy low-memory program surfaces at the top.
+func TestProcessHeaderSwitchesSortColumn(t *testing.T) {
+	h, p := dashFixture(t)
+	snap := h.Instance("system").Snapshot()
+	snap.Processes = append(snap.Processes, core.Process{
+		Name: "cc1plus", Mem: 30 << 20, CPU: 68.5,
+	})
+	h.Inject("system", snap)
+
+	tt := ui.NewTester(p.View, DesignWidth, DesignHeight)
+	if tt.HasText("cc1plus") {
+		t.Fatalf("memory-sorted top 5 unexpectedly showed low-memory cc1plus: %v", tt.Texts())
+	}
+	if err := tt.Click("按 CPU 排序"); err != nil {
+		t.Fatalf("cannot click CPU sort header: %v", err)
+	}
+	tt = ui.NewTester(p.View, DesignWidth, DesignHeight)
+	cpuRow, ok := tt.Find("cc1plus")
+	if !ok {
+		t.Fatalf("CPU-sorted top 5 did not surface cc1plus: %v", tt.Texts())
+	}
+	qqRow, ok := tt.Find("QQ")
+	if ok && cpuRow.Y > qqRow.Y {
+		t.Errorf("cc1plus at y=%v should sit above 0%% CPU QQ at y=%v", cpuRow.Y, qqRow.Y)
+	}
+	if err := tt.Click("按内存排序"); err != nil {
+		t.Fatalf("cannot click memory sort header: %v", err)
+	}
+	tt = ui.NewTester(p.View, DesignWidth, DesignHeight)
+	if tt.HasText("cc1plus") {
+		t.Errorf("switching back to memory sort still shows low-memory cc1plus: %v", tt.Texts())
+	}
+}
+
+// TestSeverityOverridesCardColor checks warning and critical readings switch
+// their card accent away from the normal calm palette so trouble stands out.
+func TestSeverityOverridesCardColor(t *testing.T) {
+	d := dash{
+		Theme: &ui.Theme{
+			Warning: ui.Hex("#d9a26e"),
+			Danger:  ui.Hex("#f87171"),
+		},
+		teal: ui.Hex("#45b394"),
+		blue: ui.Hex("#4a8fe7"),
+		mint: ui.Hex("#4fd6a9"),
+	}
+	if got := dashColor(d, core.Reading{ID: "temp", Severity: core.SeverityOK}); got != d.teal {
+		t.Errorf("normal temp color = %v, want teal", got)
+	}
+	if got := dashColor(d, core.Reading{ID: "temp", Severity: core.SeverityWarn}); got != d.Warning {
+		t.Errorf("warn temp color = %v, want warning", got)
+	}
+	if got := dashColor(d, core.Reading{ID: "disk", Severity: core.SeverityCritical}); got != d.Danger {
+		t.Errorf("critical disk color = %v, want danger", got)
+	}
+	if got := dashScoreColor(d, 90); got != d.mint {
+		t.Errorf("score 90 color = %v, want mint", got)
+	}
+	if got := dashScoreColor(d, 70); got != d.Warning {
+		t.Errorf("score 70 color = %v, want warning", got)
+	}
+	if got := dashScoreColor(d, 50); got != d.Danger {
+		t.Errorf("score 50 color = %v, want danger", got)
+	}
+}
+
+// TestWeatherTooltipIncludesDailyDetails checks the weather hover text formats
+// range, feels-like, humidity and update time cleanly.
+func TestWeatherTooltipIncludesDailyDetails(t *testing.T) {
+	w := core.Weather{
+		TempC: 18, FeelsLikeC: 17, HasFeelsLike: true,
+		Humidity: 62, HasHumidity: true,
+		LowC: 14, HighC: 21, HasRange: true,
+		At: time.Date(2026, 11, 26, 13, 41, 0, 0, time.Local),
+	}
+	got := weatherTooltip(w)
+	want := "今日 14°–21° · 体感 17° · 湿度 62% · 天气 13:41 更新"
+	if got != want {
+		t.Errorf("weatherTooltip = %q, want %q", got, want)
+	}
+}

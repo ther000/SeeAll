@@ -17,10 +17,16 @@ import (
 // that they all start and end on the same edges of a card, whatever their
 // data.
 
-// dashColor is the accent a reading's icon and chart are drawn in. The number
-// itself stays the panel's brightest text: color says which card, not how bad
-// the value is.
+// dashColor is the accent a reading's icon and chart are drawn in. In normal
+// state color identifies the card; once a reading enters warning or critical
+// severity, the warning/danger hue takes over so trouble stands out at a glance.
 func dashColor(d dash, r core.Reading) ui.Color {
+	switch r.Severity {
+	case core.SeverityCritical:
+		return d.Danger
+	case core.SeverityWarn:
+		return d.Warning
+	}
 	switch r.ID {
 	case "gpu":
 		return d.amber
@@ -190,11 +196,11 @@ func drawDashChart(pt *ui.Painter, r ui.Rect, d dash, reading core.Reading, hist
 	switch reading.ID {
 	case "disk":
 		if used, ok := usedFraction(reading); ok {
-			drawBar(pt, r, d.track, used, d.blue)
+			drawBar(pt, r, d.track, used, color)
 		}
 		return
 	case "temp":
-		drawBar(pt, r, d.track, clamp01(reading.Value/100), d.teal)
+		drawBar(pt, r, d.track, clamp01(reading.Value/100), color)
 		return
 	case "battery":
 		// A charge is a level, not a series: it sits at 100% for hours and
@@ -209,7 +215,7 @@ func drawDashChart(pt *ui.Painter, r ui.Rect, d dash, reading core.Reading, hist
 		// close to full it has been: the highest value of the window is the
 		// top of the box and the fill under it says how much of it is used.
 		if len(history) >= 2 {
-			drawArea(pt, r, history, d.gold, 0, top(history))
+			drawArea(pt, r, history, color, 0, top(history))
 			return
 		}
 	}

@@ -114,6 +114,9 @@ type Reading struct {
 	Badge string
 	// Detail is a shorter explanation: "2 秒前", "192.168.1.7".
 	Detail string
+	// Tooltip carries extra lines shown on hover when a card has more to say
+	// than fits on one line, such as the other disks on the machine.
+	Tooltip string
 	// At is when the reading was taken; zero means the snapshot's time.
 	At time.Time
 }
@@ -240,6 +243,16 @@ func FormatDuration(d time.Duration) string {
 type Weather struct {
 	// TempC is the air temperature in degrees Celsius.
 	TempC float64
+	// FeelsLikeC is the apparent temperature in degrees Celsius.
+	FeelsLikeC   float64
+	HasFeelsLike bool
+	// Humidity is the relative humidity in percent (0..100).
+	Humidity    int
+	HasHumidity bool
+	// LowC and HighC are today's forecast min and max temperatures.
+	LowC     float64
+	HighC    float64
+	HasRange bool
 	// Text names the sky in a word: "晴", "多云", "小雨".
 	Text string
 	// Kind is the shape it is drawn as: "sun", "partly", "cloud", "fog",
@@ -277,6 +290,9 @@ type Snapshot struct {
 	Health int
 	// HealthNote is what Health means in a word: "很好", "偏低".
 	HealthNote string
+	// HealthDetail explains which dimensions deducted points from Health,
+	// shown on hover so the score is never a black box.
+	HealthDetail string
 	// Weather is the sky over the machine, when the source can ask a service
 	// about it. Nil means there is none to show: no service answered, the
 	// last answer is too old to be true, or the source does not ask at all.

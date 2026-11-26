@@ -49,6 +49,16 @@ const maxBody = 1 << 16
 type Report struct {
 	// TempC is the air temperature in degrees Celsius.
 	TempC float64
+	// FeelsLikeC is the apparent temperature when reported.
+	FeelsLikeC   float64
+	HasFeelsLike bool
+	// Humidity is the relative humidity in percent when reported.
+	Humidity    int
+	HasHumidity bool
+	// LowC and HighC are today's min/max temperatures when reported.
+	LowC     float64
+	HighC    float64
+	HasRange bool
 	// Code is the WMO weather code the words and the shape come from.
 	Code int
 	// Place is the city the report is for: "重庆".
@@ -160,11 +170,13 @@ func (c *Client) FetchCity(ctx context.Context, name string) (Report, error) {
 
 // report is the sky over a place already known.
 func (c *Client) report(ctx context.Context, where place) (Report, error) {
-	code, temp, err := c.sky(ctx, where)
+	r, err := c.sky(ctx, where)
 	if err != nil {
 		return Report{}, err
 	}
-	return Report{TempC: temp, Code: code, Place: where.city, At: c.now()}, nil
+	r.Place = where.city
+	r.At = c.now()
+	return r, nil
 }
 
 // place is where the machine is: the city it is named by and the coordinates
@@ -282,26 +294,50 @@ func (c *Client) coordinates(ctx context.Context, city string) (place, error) {
 	return place{city: first.Name, lat: first.Latitude, lon: first.Longitude}, nil
 }
 
-// sky is the temperature and the weather code at a place.
-func (c *Client) sky(ctx context.Context, where place) (code int, temp float64, err error) {
+// sky is the temperature, weather code and daily details at a place.
+func (c *Client) sky(ctx context.Context, where place) (Report, error) {
 	address := or(c.Sky, DefaultSky) +
-		"?current=temperature_2m,weather_code" +
+		"?current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code" +
+		"&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1" +
 		"&latitude=" + strconv.FormatFloat(where.lat, 'f', 4, 64) +
 		"&longitude=" + strconv.FormatFloat(where.lon, 'f', 4, 64)
 	body, err := c.get(ctx, address)
 	if err != nil {
-		return 0, 0, err
+		return Report{}, err
 	}
 	var answer struct {
 		Current struct {
-			TempC float64 `json:"temperature_2m"`
-			Code  int     `json:"weather_code"`
+			TempC     float64  `json:"temperature_2m"`
+			FeelsLike *float64 `json:"apparent_temperature"`
+			Humidity  *float64 `json:"relative_humidity_2m"`
+			Code      int      `json:"weather_code"`
 		} `json:"current"`
+		Daily struct {
+			Min []float64 `json:"temperature_2m_min"`
+			Max []float64 `json:"temperature_2m_max"`
+		} `json:"daily"`
 	}
 	if err := json.Unmarshal(body, &answer); err != nil {
-		return 0, 0, fmt.Errorf("天气服务答非所问：%v", err)
+		return Report{}, fmt.Errorf("天气服务答非所问：%v", err)
 	}
-	return answer.Current.Code, answer.Current.TempC, nil
+	r := Report{
+		TempC: answer.Current.TempC,
+		Code:  answer.Current.Code,
+	}
+	if answer.Current.FeelsLike != nil {
+		r.FeelsLikeC = *answer.Current.FeelsLike
+		r.HasFeelsLike = true
+	}
+	if answer.Current.Humidity != nil {
+		r.Humidity = int(*answer.Current.Humidity + 0.5)
+		r.HasHumidity = true
+	}
+	if len(answer.Daily.Min) > 0 && len(answer.Daily.Max) > 0 {
+		r.LowC = answer.Daily.Min[0]
+		r.HighC = answer.Daily.Max[0]
+		r.HasRange = true
+	}
+	return r, nil
 }
 
 // get reads one answer, and says what went wrong in the words the log wants.

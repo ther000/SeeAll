@@ -133,9 +133,12 @@ func fixture(size panel.Metrics) (*app.Host, *panel.App) {
 	inject("system", core.Snapshot{
 		At: now.Add(-1 * time.Second), Status: core.StatusOK,
 		Title: "DESKTOP-4K1", Subtitle: "Windows 11 26H2 · windows/amd64", Primary: "cpu",
-		Health: 90, HealthNote: "很好",
+		Health: 90, HealthNote: "很好", HealthDetail: "扣分项：温度 54°C (-10)",
 		Weather: &core.Weather{
-			TempC: 18, Text: "多云", Kind: "partly", Place: "重庆",
+			TempC: 18, FeelsLikeC: 17, HasFeelsLike: true,
+			Humidity: 62, HasHumidity: true,
+			LowC: 14, HighC: 21, HasRange: true,
+			Text: "多云", Kind: "partly", Place: "重庆",
 			At: now.Add(-4 * time.Minute),
 		},
 		Facts: []core.Fact{

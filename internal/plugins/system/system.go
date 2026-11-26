@@ -143,18 +143,19 @@ func (in *instance) collect() {
 
 	// The dashboard leads with one number and a word for it; the page's cards
 	// say the same thing in more detail underneath.
-	health, note := healthOf(m)
+	health, note, healthDesc := healthOf(m)
 	in.env.Publish(core.Snapshot{
-		At:         now,
-		Status:     status,
-		Title:      m.Hostname,
-		Subtitle:   m.Platform,
-		Primary:    "cpu",
-		Readings:   readings(m),
-		Health:     health,
-		HealthNote: note,
-		Weather:    in.weather(),
-		Facts:      facts(m),
-		Processes:  topProcesses(m.Processes, processCount),
+		At:           now,
+		Status:       status,
+		Title:        m.Hostname,
+		Subtitle:     m.Platform,
+		Primary:      "cpu",
+		Readings:     readings(m),
+		Health:       health,
+		HealthNote:   note,
+		HealthDetail: healthDesc,
+		Weather:      in.weather(),
+		Facts:        facts(m),
+		Processes:    dashboardProcesses(m.Processes, processCount),
 	})
 }

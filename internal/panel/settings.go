@@ -129,7 +129,34 @@ func (a *App) draftsFor(in *app.Instance) map[string]string {
 
 func (a *App) commit(in *app.Instance, key, value string) {
 	a.drafts[in.ID+"/"+key] = value
+	if in.Settings().Get(key) == value {
+		return
+	}
 	in.Settings().Set(key, value)
+}
+
+// commitDrafts flushes any typed text drafts that differ from the stored
+// settings when leaving the settings page, so clicking Back never silently
+// drops an edit the user did not press Enter on.
+func (a *App) commitDrafts() {
+	if len(a.drafts) == 0 || a.Host == nil {
+		return
+	}
+	for _, in := range a.Host.Instances() {
+		for _, def := range in.Manifest().Settings {
+			if def.Type != plugin.SettingText && def.Type != plugin.SettingNumber {
+				continue
+			}
+			v, ok := a.drafts[in.ID+"/"+def.Key]
+			if !ok {
+				continue
+			}
+			if def.Type == plugin.SettingNumber && v != "" && !parsesNumber(v) {
+				continue
+			}
+			a.commit(in, def.Key, v)
+		}
+	}
 }
 
 func (a *App) settingField(c *ui.Context, p palette, in *app.Instance, def plugin.Setting, drafts map[string]string) {
@@ -170,17 +197,26 @@ func (a *App) settingField(c *ui.Context, p palette, in *app.Instance, def plugi
 		// right. A field across the whole card would be a column of its
 		// own, and the page would read as two different layouts.
 		value := drafts[def.Key]
+		fieldKey := in.ID + "/" + def.Key
 		controlRow(c, p, def.Label, def.Description, func() {
 			// The field is as wide as a choice rather than as wide as the
 			// card: what it holds — a city, a port — is short.
 			field := ui.TextInput(c, &value).Placeholder(def.Placeholder).Label(def.Label).
 				Width(controlW)
 			if value != drafts[def.Key] {
-				a.drafts[in.ID+"/"+def.Key] = value
-				// Numbers are written as they parse; text is written
-				// when the user presses Enter, so that a half-typed host
-				// name does not restart a poller.
+				a.drafts[fieldKey] = value
+				// Numbers are written as they parse; text is written when the
+				// user presses Enter or leaves the field, so a half-typed
+				// name does not fire intermediate lookups.
 				if def.Type == plugin.SettingNumber && (value == "" || parsesNumber(value)) {
+					a.commit(in, def.Key, value)
+				}
+			}
+			if field.Focused() {
+				a.focusedField = fieldKey
+			} else if a.focusedField == fieldKey {
+				a.focusedField = ""
+				if def.Type != plugin.SettingNumber || value == "" || parsesNumber(value) {
 					a.commit(in, def.Key, value)
 				}
 			}

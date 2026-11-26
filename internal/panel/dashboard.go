@@ -2,6 +2,7 @@ package panel
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -250,7 +251,7 @@ func (a *App) dashHeader(c *ui.Context, d dash, snap core.Snapshot) {
 			// now rather than the page's subject, so it is set as a pill the
 			// way the machine's facts are.
 			if snap.Weather != nil && snap.Health > 0 {
-				dashScorePill(c, d, snap.Health, snap.HealthNote)
+				dashScorePill(c, d, snap.Health, snap.HealthNote, snap.HealthDetail)
 			}
 			if dashIconButton(c, d, "刷新", "刷新全部（Ctrl+R）", iconRefresh, false).Clicked() {
 				a.Host.Refresh()
@@ -311,13 +312,23 @@ func dashWeather(c *ui.Context, d dash, w core.Weather) {
 	ui.RichText(c, spans...).MaxLines(1)
 }
 
-// weatherTooltip says when the temperature was taken, which is the one thing
-// about it the header has no room for.
+// weatherTooltip gives the daily range, apparent temperature, humidity and
+// update time on hover without adding another line to the header.
 func weatherTooltip(w core.Weather) string {
-	if w.At.IsZero() {
-		return ""
+	var parts []string
+	if w.HasRange {
+		parts = append(parts, fmt.Sprintf("今日 %.0f°–%.0f°", w.LowC, w.HighC))
 	}
-	return fmt.Sprintf("天气 %s 更新", w.At.Format("15:04"))
+	if w.HasFeelsLike {
+		parts = append(parts, fmt.Sprintf("体感 %.0f°", w.FeelsLikeC))
+	}
+	if w.HasHumidity {
+		parts = append(parts, fmt.Sprintf("湿度 %d%%", w.Humidity))
+	}
+	if !w.At.IsZero() {
+		parts = append(parts, fmt.Sprintf("天气 %s 更新", w.At.Format("15:04")))
+	}
+	return strings.Join(parts, " · ")
 }
 
 // dashSkyColor colors the sky's shape by what it shows: the sun is the
@@ -335,6 +346,19 @@ func dashSkyColor(d dash, kind string) ui.Color {
 	return d.secondary
 }
 
+// dashScoreColor maps the health score to mint (healthy), amber (degraded), or
+// danger (needs attention) so trouble is visible on the pill too.
+func dashScoreColor(d dash, health int) ui.Color {
+	switch {
+	case health < 60:
+		return d.Danger
+	case health < 75:
+		return d.Warning
+	default:
+		return d.mint
+	}
+}
+
 // dashScorePill is the machine's score once the weather leads the header: the
 // facts' pill in the score's own color, because it is a judgement of the whole
 // machine rather than one of its parts.
@@ -343,15 +367,19 @@ func dashSkyColor(d dash, kind string) ui.Color {
 // facts' line: four facts fill a 440 DIP panel exactly, and a fifth pill there
 // would cut them. The score is the one thing on the page that may be made
 // smaller without losing anything.
-func dashScorePill(c *ui.Context, d dash, health int, note string) {
+func dashScorePill(c *ui.Context, d dash, health int, note, detail string) {
 	text := fmt.Sprintf("%d", health)
 	if note != "" {
 		text += " " + note
 	}
-	ui.Row(c).Shrink(0).Padding(4, dashFactPadX).Radius(12).Background(d.scorePill).
-		Children(func() {
-			ui.Text(c, text).FontSize(12.5).TextColor(d.mint).MaxLines(1)
-		})
+	fg := dashScoreColor(d, health)
+	pill := ui.Row(c).Shrink(0).Padding(4, dashFactPadX).Radius(12).Background(fg.Alpha(0.14))
+	if detail != "" {
+		pill.Tooltip(detail)
+	}
+	pill.Children(func() {
+		ui.Text(c, text).FontSize(12.5).TextColor(fg).MaxLines(1)
+	})
 }
 
 // dashScore is the header's lead when there is no sky to show: how the machine
@@ -361,9 +389,12 @@ func dashScore(c *ui.Context, d dash, snap core.Snapshot) {
 	if snap.Health > 0 {
 		// A sun for the score's color, set on the number's own
 		// line: the eye reads "90 很好" as one phrase, not three.
-		ui.Icon(c, iconLogo).FontSize(20).TextColor(d.mint)
-		ui.Text(c, fmt.Sprintf("%d", snap.Health)).FontSize(dashScoreSize).Bold().
+		ui.Icon(c, iconLogo).FontSize(20).TextColor(dashScoreColor(d, snap.Health))
+		num := ui.Text(c, fmt.Sprintf("%d", snap.Health)).FontSize(dashScoreSize).Bold().
 			TextColor(d.Text).NoWrap()
+		if snap.HealthDetail != "" {
+			num.Tooltip(snap.HealthDetail)
+		}
 		if note := snap.HealthNote; note != "" {
 			ui.Text(c, note).FontSize(dashNoteSize).TextColor(d.secondary).NoWrap()
 		}
@@ -621,14 +652,18 @@ func dashReadings(snap core.Snapshot) []core.Reading {
 // Every card is the same height, so a row of them is a row.
 func (a *App) dashCard(c *ui.Context, d dash, in *app.Instance, snap core.Snapshot, r core.Reading, width float32) {
 	color := dashColor(d, r)
-	ui.Column(c).Shrink(0).Width(width).Height(dashCardH).MaxHeight(dashCardH).
-		Padding(dashCardPad).Gap(2).Radius(dashCardR).Background(d.card).Children(func() {
+	card := ui.Column(c).Shrink(0).Width(width).Height(dashCardH).MaxHeight(dashCardH).
+		Padding(dashCardPad).Gap(2).Radius(dashCardR).Background(d.card).Border(1, d.hairline)
+	if r.Tooltip != "" {
+		card.Tooltip(r.Tooltip)
+	}
+	card.Children(func() {
 		ui.Row(c).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, dashIcon(r.ID)).FontSize(13).TextColor(color)
 			ui.Text(c, r.Label).FontSize(dashLabelSize).TextColor(d.muted).
 				MaxLines(1).Grow(1)
 			if r.Badge != "" {
-				dashBadge(c, d, r.Badge, width)
+				dashBadge(c, d, r.Badge, width, r.Severity)
 			}
 		})
 		dashNumber(c, d, r)
@@ -655,13 +690,17 @@ func (a *App) dashDeviceCard(c *ui.Context, d dash, in *app.Instance, width floa
 	aside, detail := dashDeviceLines(snap, primary, reported)
 	color := dashColor(d, primary)
 	ui.Column(c).Shrink(0).Width(width).Height(dashCardH).MaxHeight(dashCardH).
-		Padding(dashCardPad).Gap(2).Radius(dashCardR).Background(d.card).Children(func() {
+		Padding(dashCardPad).Gap(2).Radius(dashCardR).Background(d.card).Border(1, d.hairline).Children(func() {
 		ui.Row(c).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, iconFor(in.Manifest().Icon)).FontSize(13).TextColor(color)
 			ui.Text(c, in.Name).FontSize(dashLabelSize).TextColor(d.muted).
 				MaxLines(1).Grow(1)
 			if badge := dashDeviceBadge(snap); badge != "" {
-				dashBadge(c, d, badge, width)
+				sev := primary.Severity
+				if !reported || snap.Status == core.StatusOffline {
+					sev = core.SeverityOffline
+				}
+				dashBadge(c, d, badge, width, sev)
 			}
 		})
 		// The level leads; the device's other number sits at the far end of the
@@ -733,9 +772,15 @@ func dashNumber(c *ui.Context, d dash, r core.Reading) {
 	dashBig(c, d, value, unit)
 }
 
-// dashBig is a card's number and its unit, set on one baseline.
+// dashBig is a card's number and its unit, set on one baseline. Symbols like %
+// and °C hug the digits; word units like GB or KB/s get a 2 DIP breath so they
+// do not collide with the number.
 func dashBig(c *ui.Context, d dash, value, unit string) {
-	ui.Row(c).Shrink(0).AlignItems(ui.Baseline).Gap(0).Children(func() {
+	gap := float32(0)
+	if unit != "" && unit != "%" && !strings.HasPrefix(unit, "°") {
+		gap = 2
+	}
+	ui.Row(c).Shrink(0).AlignItems(ui.Baseline).Gap(gap).Children(func() {
 		ui.Text(c, value).FontSize(dashValueSize).Bold().TextColor(d.Text).
 			NoWrap().MaxLines(1)
 		if unit != "" {
@@ -747,7 +792,7 @@ func dashBig(c *ui.Context, d dash, value, unit string) {
 // dashBadge is the small tag beside a card's title: a frequency, a model, a
 // state in two words. It gives way before the title does: a card whose label
 // had been pushed out by its badge would not say what it measures.
-func dashBadge(c *ui.Context, d dash, text string, cardWidth float32) ui.Element {
+func dashBadge(c *ui.Context, d dash, text string, cardWidth float32, severity core.Severity) ui.Element {
 	// The badge's own padding, which is what its words have less of.
 	const padX, padY = 7, 1
 	max := float32(0)
@@ -756,7 +801,14 @@ func dashBadge(c *ui.Context, d dash, text string, cardWidth float32) ui.Element
 			max = room
 		}
 	}
-	badge := ui.Row(c).Shrink(0).Padding(padY, padX).Radius(8).Background(d.badge)
+	bg, fg := d.badge, d.badgeText
+	switch severity {
+	case core.SeverityCritical:
+		bg, fg = d.Danger.Alpha(0.18), d.Danger
+	case core.SeverityWarn:
+		bg, fg = d.Warning.Alpha(0.18), d.Warning
+	}
+	badge := ui.Row(c).Shrink(0).Padding(padY, padX).Radius(8).Background(bg)
 	shown := text
 	if max > 0 {
 		badge.MaxWidth(max)
@@ -768,7 +820,7 @@ func dashBadge(c *ui.Context, d dash, text string, cardWidth float32) ui.Element
 		// model over the card's edge. MaxLines ends the cut with an ellipsis,
 		// and NoWrap has to stay off — text that may not wrap is text the
 		// shaper never cuts, however narrow its box.
-		label := ui.Text(c, shown).FontSize(dashBadgeSize).TextColor(d.badgeText).
+		label := ui.Text(c, shown).FontSize(dashBadgeSize).TextColor(fg).
 			MaxLines(1)
 		if max > 2*padX {
 			label.MaxWidth(max - 2*padX)
@@ -819,8 +871,27 @@ func fitBadge(c *ui.Context, text string, max float32) string {
 // that a panel narrower than the design shortens the names rather than running
 // its columns out of the card.
 func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process) {
-	if len(procs) > 5 {
-		procs = procs[:5]
+	sorted := append([]core.Process(nil), procs...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if a.procSortByCPU {
+			if sorted[i].CPU != sorted[j].CPU {
+				return sorted[i].CPU > sorted[j].CPU
+			}
+			if sorted[i].Mem != sorted[j].Mem {
+				return sorted[i].Mem > sorted[j].Mem
+			}
+		} else {
+			if sorted[i].Mem != sorted[j].Mem {
+				return sorted[i].Mem > sorted[j].Mem
+			}
+			if sorted[i].CPU != sorted[j].CPU {
+				return sorted[i].CPU > sorted[j].CPU
+			}
+		}
+		return sorted[i].Name < sorted[j].Name
+	})
+	if len(sorted) > 5 {
+		sorted = sorted[:5]
 	}
 	const (
 		colMem  = 76
@@ -838,19 +909,35 @@ func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process) {
 	if nameW < 0 {
 		nameW = 0
 	}
+	sortCol := func(text, label string, w float32, active bool) bool {
+		btn := ui.ButtonBase(c).Label(label).Tooltip("点击按" + text + "排序").Width(w).Justify(ui.End)
+		col := d.muted
+		if active {
+			col = d.Accent
+		} else if btn.Hovered() {
+			col = d.Text
+		}
+		btn.Children(func() {
+			ui.Text(c, text).FontSize(12).TextColor(col).Width(w).
+				TextAlign(ui.End).NoWrap()
+		})
+		return btn.Clicked()
+	}
 	ui.Column(c).Shrink(0).Padding(dashProcPad, dashGutter).Radius(dashCardR).
-		Background(d.card).Gap(4).Children(func() {
-		ui.Row(c).Shrink(0).Gap(colGap).Children(func() {
+		Background(d.card).Border(1, d.hairline).Gap(4).Children(func() {
+		ui.Row(c).Shrink(0).Gap(colGap).AlignItems(ui.Center).Children(func() {
 			title := ui.Text(c, "高占用进程").FontSize(13).TextColor(d.muted).MaxLines(1).Grow(1)
 			if nameW > 0 {
 				title.MaxWidth(nameW)
 			}
-			ui.Text(c, "内存").FontSize(12).TextColor(d.muted).Width(memW).
-				TextAlign(ui.End).NoWrap()
-			ui.Text(c, "% CPU").FontSize(12).TextColor(d.muted).Width(cpuW).
-				TextAlign(ui.End).NoWrap()
+			if sortCol("内存", "按内存排序", memW, !a.procSortByCPU) {
+				a.procSortByCPU = false
+			}
+			if sortCol("% CPU", "按 CPU 排序", cpuW, a.procSortByCPU) {
+				a.procSortByCPU = true
+			}
 		})
-		for _, p := range procs {
+		for _, p := range sorted {
 			ui.Row(c).Shrink(0).Height(dashProcRowH).Gap(colGap).AlignItems(ui.Center).Children(func() {
 				name := ui.Text(c, p.Name).FontSize(dashProcSize).TextColor(d.Text).
 					MaxLines(1).Grow(1)

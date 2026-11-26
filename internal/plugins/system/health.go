@@ -1,6 +1,10 @@
 package system
 
-import "math"
+import (
+	"fmt"
+	"math"
+	"strings"
+)
 
 // healthInput is what the health score looks at: the same numbers the cards
 // show, and which of them the machine could actually be asked about. A machine
@@ -22,8 +26,8 @@ type healthInput struct {
 	Charging       bool
 }
 
-// healthOf grades one sample.
-func healthOf(m metrics) (int, string) {
+// healthOf grades one sample and explains any points deducted.
+func healthOf(m metrics) (int, string, string) {
 	in := healthInput{
 		CPUPercent:     m.CPUPercent,
 		MemPercent:     m.MemUsedPercent,
@@ -40,7 +44,36 @@ func healthOf(m metrics) (int, string) {
 		in.DiskUsedPercent = 100 * (m.DiskTotal - m.DiskFree) / m.DiskTotal
 	}
 	score := healthScore(in)
-	return score, healthNote(score)
+	return score, healthNote(score), healthDetail(in)
+}
+
+// healthDetail lists each dimension that deducted at least one point so the
+// header's score pill can explain itself on hover.
+func healthDetail(in healthInput) string {
+	var parts []string
+	add := func(label string, cost float64) {
+		if pts := int(math.Round(cost)); pts > 0 {
+			parts = append(parts, fmt.Sprintf("%s (-%d)", label, pts))
+		}
+	}
+	add(fmt.Sprintf("CPU %.0f%%", in.CPUPercent), over(in.CPUPercent, 20, 100, 25))
+	add(fmt.Sprintf("内存 %.0f%%", in.MemPercent), over(in.MemPercent, 50, 100, 20))
+	if in.HasGPU {
+		add(fmt.Sprintf("GPU %.0f%%", in.GPUPercent), over(in.GPUPercent, 30, 100, 15))
+	}
+	if in.HasTemp {
+		add(fmt.Sprintf("温度 %.0f°C", in.TempC), over(in.TempC, 30, 90, 25))
+	}
+	if in.HasDisk {
+		add(fmt.Sprintf("磁盘 %.0f%%", in.DiskUsedPercent), over(in.DiskUsedPercent, 80, 98, 15))
+	}
+	if in.HasBattery && !in.Charging {
+		add(fmt.Sprintf("电池 %.0f%%", in.BatteryPercent), under(in.BatteryPercent, 50, 5, 10))
+	}
+	if len(parts) == 0 {
+		return "各项指标均在正常区间"
+	}
+	return "扣分项：" + strings.Join(parts, " · ")
 }
 
 // healthScore is how well the machine is doing, from 1 to 100. Each dimension

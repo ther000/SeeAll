@@ -56,6 +56,46 @@ func topProcesses(list []core.Process, n int) []core.Process {
 	return out
 }
 
+// dashboardProcesses merges processes by program name and keeps the union of
+// the top n by memory and the top n by CPU (with CPU > 0), ordered by memory
+// descending. That way the panel can show the true top 5 under either sort
+// column without shipping the whole process table in every snapshot.
+func dashboardProcesses(list []core.Process, n int) []core.Process {
+	if n <= 0 || len(list) == 0 {
+		return nil
+	}
+	all := topProcesses(list, len(list))
+	if len(all) <= n {
+		return all
+	}
+	keep := make(map[string]bool, n*2)
+	for i := 0; i < n && i < len(all); i++ {
+		keep[all[i].Name] = true
+	}
+	byCPU := append([]core.Process(nil), all...)
+	sort.SliceStable(byCPU, func(i, j int) bool {
+		if byCPU[i].CPU != byCPU[j].CPU {
+			return byCPU[i].CPU > byCPU[j].CPU
+		}
+		if byCPU[i].Mem != byCPU[j].Mem {
+			return byCPU[i].Mem > byCPU[j].Mem
+		}
+		return byCPU[i].Name < byCPU[j].Name
+	})
+	for i := 0; i < n && i < len(byCPU); i++ {
+		if byCPU[i].CPU > 0 {
+			keep[byCPU[i].Name] = true
+		}
+	}
+	out := make([]core.Process, 0, len(keep))
+	for _, p := range all {
+		if keep[p.Name] {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // programName is what the list calls a program: "Everything" rather than
 // "Everything.exe".
 func programName(name string) string {

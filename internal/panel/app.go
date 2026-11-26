@@ -43,6 +43,13 @@ type App struct {
 	// and the panel only keeps the state its button draws.
 	KeepAwake   bool
 	OnKeepAwake func(bool) error
+
+	// procSortByCPU switches the process card between memory order (default)
+	// and CPU order when the user clicks the column header.
+	procSortByCPU bool
+	// focusedField tracks which settings text field had focus on the previous
+	// frame so losing focus commits the draft without requiring Enter.
+	focusedField string
 }
 
 // New makes the panel's state.
@@ -86,6 +93,10 @@ func (a *App) Selected() string {
 // remembers the monitor it was on, so that leaving the settings comes back to
 // the machine rather than to a page nobody chose.
 func (a *App) SetSelected(id string) {
+	if a.selected == SettingsPage && id != SettingsPage {
+		a.commitDrafts()
+		a.focusedField = ""
+	}
 	a.selected = id
 	if id != SettingsPage {
 		a.Host.SetLastInstance(id)

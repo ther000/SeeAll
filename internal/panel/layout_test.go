@@ -160,3 +160,19 @@ func TestATypedSettingSitsOnItsRow(t *testing.T) {
 			caret.Y, caret.Y+caret.H, name.Y, name.Y+name.H, note.Y, note.Y+note.H)
 	}
 }
+
+// TestCityDraftCommitsOnBackWithoutEnter checks leaving the settings page saves
+// a typed city even when the user did not press Enter first.
+func TestCityDraftCommitsOnBackWithoutEnter(t *testing.T) {
+	h, p := fixture(t)
+	p.SetSelected(SettingsPage)
+	p.drafts["system/city"] = "上海"
+
+	tt := ui.NewTester(p.View, DesignWidth, DesignHeight)
+	if err := tt.Click("返回"); err != nil {
+		t.Fatalf("cannot click back: %v", err)
+	}
+	if got := h.Instance("system").Settings().Get("city"); got != "上海" {
+		t.Errorf("city setting after clicking back = %q, want 上海", got)
+	}
+}

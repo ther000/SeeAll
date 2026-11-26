@@ -12,11 +12,16 @@ import (
 // left where the system lives", not "how much across every disk".
 
 var (
-	procGetDiskFreeSpaceExW   = kernel32.NewProc("GetDiskFreeSpaceExW")
-	procGetVolumeInformationW = kernel32.NewProc("GetVolumeInformationW")
+	procGetDiskFreeSpaceExW     = kernel32.NewProc("GetDiskFreeSpaceExW")
+	procGetVolumeInformationW   = kernel32.NewProc("GetVolumeInformationW")
+	procGetLogicalDriveStringsW = kernel32.NewProc("GetLogicalDriveStringsW")
+	procGetDriveTypeW           = kernel32.NewProc("GetDriveTypeW")
 )
 
-const maxVolumeLabel = 261
+const (
+	maxVolumeLabel = 261
+	driveFixed     = 3
+)
 
 // volumeSpace reads how full a volume is and what it is called. The free
 // number is what the calling user can still write, which is what Windows'
@@ -50,4 +55,45 @@ func volumeSpace(path string) (free, total float64, label string, ok bool) {
 		label = syscall.UTF16ToString(name[:])
 	}
 	return free, total, label, true
+}
+
+// fixedVolumes enumerates every fixed local drive (C:, D:, ...) so the disk
+// card can list all volumes on hover while keeping the system drive as its
+// main figure.
+func fixedVolumes() []volumeInfo {
+	var buf [512]uint16
+	n, _, _ := procGetLogicalDriveStringsW.Call(uintptr(len(buf)), uintptr(unsafe.Pointer(&buf[0])))
+	if n == 0 || n >= uintptr(len(buf)) {
+		return nil
+	}
+	var out []volumeInfo
+	for i := 0; i < int(n); {
+		end := i
+		for end < int(n) && buf[end] != 0 {
+			end++
+		}
+		if end == i {
+			break
+		}
+		root := syscall.UTF16ToString(buf[i:end])
+		i = end + 1
+
+		p, err := syscall.UTF16PtrFromString(root)
+		if err != nil {
+			continue
+		}
+		if typ, _, _ := procGetDriveTypeW.Call(uintptr(unsafe.Pointer(p))); typ != driveFixed {
+			continue
+		}
+		free, total, label, ok := volumeSpace(root)
+		if !ok {
+			continue
+		}
+		drive := root
+		if len(drive) >= 2 && drive[1] == ':' {
+			drive = drive[:2]
+		}
+		out = append(out, volumeInfo{Drive: drive, Label: label, Free: free, Total: total})
+	}
+	return out
 }

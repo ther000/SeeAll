@@ -247,6 +247,7 @@ func (s *sampler) sample(gpuKey string) metrics {
 	} else {
 		s.sayOnce("disk", "system: 读不到 %s 的剩余空间，可用空间读数不会出现", s.inv.Drive)
 	}
+	m.Volumes = fixedVolumes()
 
 	// The link is read every sample: a laptop moves between Wi-Fi and a cable,
 	// and the badge should follow it.
