@@ -30,6 +30,8 @@ func (a *App) settings(c *ui.Context, p palette, instances []*app.Instance) {
 			})
 			hline(c, p)
 			a.opacityRow(c, p)
+			hline(c, p)
+			a.trayModeRow(c, p)
 		})
 
 		// A monitor with nothing to set is not a card: this page offers what
@@ -82,6 +84,28 @@ func (a *App) setOpacity(v float64, dragging bool) {
 		a.opacityDirty = false
 		a.Host.SetPanelOpacity(a.Opacity)
 	}
+}
+
+var trayModeOptions = []plugin.Option{
+	{Value: app.TrayAuto, Label: "自动切换"},
+	{Value: app.TrayMouse, Label: "鼠标电量"},
+	{Value: app.TrayHealth, Label: "健康评分"},
+	{Value: app.TrayCPU, Label: "CPU 占用"},
+	{Value: app.TrayMem, Label: "内存占用"},
+	{Value: app.TrayTemp, Label: "系统温度"},
+}
+
+func (a *App) trayModeRow(c *ui.Context, p palette) {
+	labels, lookup := optionLabels(trayModeOptions)
+	shown, ok := labelOf(trayModeOptions, a.Host.TrayMode())
+	if !ok {
+		shown = trayModeOptions[0].Label
+	}
+	controlRow(c, p, "托盘图标", "任务栏圆环里显示的数字", func() {
+		if ui.Select(c, &shown, labels).Label("托盘图标").Changed() {
+			a.Host.SetTrayMode(lookup[shown])
+		}
+	})
 }
 
 // instanceCard is one monitor's settings: the fields its plugin declares.

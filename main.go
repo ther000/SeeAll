@@ -305,9 +305,8 @@ func (s *state) state() (tray.State, string) {
 		return tray.State{Level: -1, Waiting: true, Dark: dark}, "SeeAll · 还没有监控项"
 	}
 
-	lines := make([]string, 0, len(instances)+1)
+	lines := make([]string, 0, len(instances)+2)
 	lines = append(lines, "SeeAll")
-	var device *app.Instance
 	for _, in := range instances {
 		snap := in.Snapshot()
 		value := panel.Headline(snap)
@@ -315,37 +314,13 @@ func (s *state) state() (tray.State, string) {
 			value = snap.Status.String()
 		}
 		lines = append(lines, in.Name+" · "+value)
-		if in.Manifest().Kind != plugin.KindDevice {
-			continue
-		}
-		if _, ok := snap.Reading("battery"); ok {
-			if device == nil || snap.Status == core.StatusOK {
-				device = in
-			}
-		}
 	}
 	if line := s.awakeTooltipLine(); line != "" {
 		lines = append(lines, line)
 	}
 	tooltip := strings.Join(lines, "\n")
 
-	if device != nil {
-		snap := device.Snapshot()
-		reading, ok := snap.Reading("battery")
-		if !ok {
-			return tray.State{Level: -1, Waiting: true, Dark: dark}, tooltip
-		}
-		st := tray.State{
-			Level: reading.Value,
-			Color: severityColor(reading.Severity, dark),
-			Dark:  dark,
-		}
-		switch snap.Status {
-		case core.StatusOffline:
-			st.Offline = true
-		case core.StatusStarting:
-			st.Waiting = true
-		}
+	if st, ok := trayMetric(instances, s.host.TrayMode(), dark); ok {
 		return st, tooltip
 	}
 
@@ -360,6 +335,105 @@ func (s *state) state() (tray.State, string) {
 		st.Offline = true
 	}
 	return st, tooltip
+}
+
+// trayMetric picks the ring number and color for the chosen tray mode. In auto
+// mode an online battery device wins, falling back to the machine's health
+// score when no battery device is connected so the taskbar icon stays alive.
+func trayMetric(instances []*app.Instance, mode string, dark bool) (tray.State, bool) {
+	var onlineDev, anyDev, sysInst *app.Instance
+	for _, in := range instances {
+		snap := in.Snapshot()
+		if in.Manifest().Kind == plugin.KindDevice {
+			if _, ok := snap.Reading("battery"); ok {
+				if anyDev == nil {
+					anyDev = in
+				}
+				if onlineDev == nil && snap.Status == core.StatusOK {
+					onlineDev = in
+				}
+			}
+		}
+		if sysInst == nil && in.Manifest().Kind == plugin.KindSystem {
+			sysInst = in
+		}
+	}
+
+	deviceState := func(dev *app.Instance) (tray.State, bool) {
+		if dev == nil {
+			return tray.State{}, false
+		}
+		snap := dev.Snapshot()
+		reading, ok := snap.Reading("battery")
+		if !ok {
+			return tray.State{}, false
+		}
+		st := tray.State{
+			Level: reading.Value,
+			Color: severityColor(reading.Severity, dark),
+			Dark:  dark,
+		}
+		switch snap.Status {
+		case core.StatusOffline:
+			st.Offline = true
+		case core.StatusStarting:
+			st.Waiting = true
+		}
+		return st, true
+	}
+
+	healthState := func() (tray.State, bool) {
+		if sysInst == nil {
+			return tray.State{}, false
+		}
+		h := sysInst.Snapshot().Health
+		if h <= 0 {
+			return tray.State{}, false
+		}
+		sev := core.SeverityOK
+		switch {
+		case h < 60:
+			sev = core.SeverityCritical
+		case h < 75:
+			sev = core.SeverityWarn
+		}
+		return tray.State{Level: float64(h), Color: severityColor(sev, dark), Dark: dark}, true
+	}
+
+	readingState := func(id string) (tray.State, bool) {
+		if sysInst == nil {
+			return tray.State{}, false
+		}
+		r, ok := sysInst.Snapshot().Reading(id)
+		if !ok {
+			return tray.State{}, false
+		}
+		return tray.State{Level: r.Value, Color: severityColor(r.Severity, dark), Dark: dark}, true
+	}
+
+	switch mode {
+	case app.TrayMouse:
+		if onlineDev != nil {
+			return deviceState(onlineDev)
+		}
+		return deviceState(anyDev)
+	case app.TrayHealth:
+		return healthState()
+	case app.TrayCPU:
+		return readingState("cpu")
+	case app.TrayMem:
+		return readingState("mem")
+	case app.TrayTemp:
+		return readingState("temp")
+	default: // app.TrayAuto
+		if onlineDev != nil {
+			return deviceState(onlineDev)
+		}
+		if st, ok := healthState(); ok {
+			return st, true
+		}
+		return deviceState(anyDev)
+	}
 }
 
 func statusRank(s core.Status) int {

@@ -288,6 +288,8 @@ type savedUI struct {
 	// Opacity is how solid the panel is, from MinPanelOpacity to 1; nil on a
 	// file written before the slider existed, which means opaque.
 	Opacity *float64 `json:"opacity,omitempty"`
+	// TrayMode picks what number the tray ring shows when the panel is closed.
+	TrayMode string `json:"trayMode,omitempty"`
 }
 
 func (h *Host) readState() (fileState, error) {
@@ -461,6 +463,46 @@ func clampOpacity(v float64) float64 {
 		return 1
 	}
 	return v
+}
+
+// Tray icon display modes persisted in ui.trayMode.
+const (
+	TrayAuto   = "auto"
+	TrayMouse  = "mouse"
+	TrayHealth = "health"
+	TrayCPU    = "cpu"
+	TrayMem    = "mem"
+	TrayTemp   = "temp"
+)
+
+func normalizeTrayMode(mode string) string {
+	switch mode {
+	case TrayAuto, TrayMouse, TrayHealth, TrayCPU, TrayMem, TrayTemp:
+		return mode
+	default:
+		return TrayAuto
+	}
+}
+
+// TrayMode returns which metric the tray icon ring displays.
+func (h *Host) TrayMode() string {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return normalizeTrayMode(h.saved.UI.TrayMode)
+}
+
+// SetTrayMode saves which metric the tray icon ring displays and refreshes UI.
+func (h *Host) SetTrayMode(mode string) {
+	mode = normalizeTrayMode(mode)
+	h.mu.Lock()
+	if normalizeTrayMode(h.saved.UI.TrayMode) == mode && h.saved.UI.TrayMode == mode {
+		h.mu.Unlock()
+		return
+	}
+	h.saved.UI.TrayMode = mode
+	h.mu.Unlock()
+	h.save()
+	h.OnChange()
 }
 
 // LastInstance returns the instance the panel showed last, or "".
