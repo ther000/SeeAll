@@ -143,6 +143,10 @@ func (a *App) readingDetailBody(c *ui.Context, d dash, in *app.Instance, snap co
 }
 
 func (a *App) deviceDetailBody(c *ui.Context, d dash, in *app.Instance, snap core.Snapshot, primary core.Reading, reported bool) {
+	if len(snap.Servers) > 0 {
+		a.detailServersBody(c, d, in, snap)
+		return
+	}
 	accent := dashColor(d, primary)
 	history := in.History(primary.ID)
 	ui.Scroll(c).Fill().Padding(6, dashGutter, dashBottom, dashGutter).Gap(dashGap).Children(func() {
@@ -728,7 +732,7 @@ func (a *App) detailFactsCard(c *ui.Context, d dash, heading string, facts []cor
 			if i > 0 {
 				ui.Box(c).Shrink(0).Height(1).Background(d.hairline)
 			}
-			copyable := strings.Contains(f.Label, "IP") || strings.Contains(f.Label, "型号") || strings.Contains(f.Label, "处理器")
+			copyable := strings.Contains(f.Label, "IP") || strings.Contains(f.Label, "地址") || strings.Contains(f.Label, "型号") || strings.Contains(f.Label, "处理器")
 			row := ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(10).Padding(2, 0)
 			if copyable {
 				row.Label("复制" + f.Label).Tooltip("点击复制 " + f.Value)

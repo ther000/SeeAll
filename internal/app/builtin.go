@@ -4,6 +4,7 @@ import (
 	"seeall/internal/plugin"
 	"seeall/internal/plugins/bluetooth"
 	"seeall/internal/plugins/mouse"
+	"seeall/internal/plugins/servers"
 	"seeall/internal/plugins/services"
 	"seeall/internal/plugins/system"
 )
@@ -19,6 +20,7 @@ func Builtin() []plugin.Plugin {
 		mouse.Plugin{},
 		bluetooth.Plugin{},
 		system.Plugin{},
+		servers.Plugin{},
 		services.Plugin{},
 	}
 }

@@ -3,6 +3,7 @@ package panel
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -320,5 +321,117 @@ func TestPowerPlanSwitcherAndFullProcessView(t *testing.T) {
 	}
 	if !tt.HasText("全部进程") || !tt.HasText("spotify") {
 		t.Fatalf("expanded process view missing 6th process spotify: %v", tt.Texts())
+	}
+}
+
+func TestServerDetailViewAndHostSwitch(t *testing.T) {
+	h, p := fixture(t)
+	h.Inject("system", core.Snapshot{
+		Status: core.StatusOK,
+		Health: 92,
+		Readings: []core.Reading{
+			{ID: "cpu", Label: "CPU", Value: 15, Unit: core.UnitPercent},
+		},
+	})
+	h.Inject("servers", core.Snapshot{
+		Status:   core.StatusError,
+		Title:    "db 失联",
+		Subtitle: "1/2 在线",
+		Primary:  "load",
+		Readings: []core.Reading{
+			{ID: "load", Label: "服务器", Value: 34, Unit: core.UnitPercent, Text: "1/2", Severity: core.SeverityCritical},
+			{ID: "link", Label: "状态", Text: "1 台失联", Severity: core.SeverityCritical},
+		},
+		Servers: []core.Server{
+			{
+				Name:       "prod",
+				Target:     "root@203.0.113.10",
+				Addr:       "203.0.113.10:22",
+				Hostname:   "prod-web-01",
+				Kernel:     "6.8.0-generic",
+				Online:     true,
+				RTTMs:      18,
+				Cores:      4,
+				CPU:        34,
+				HasCPU:     true,
+				Load1:      0.62,
+				Load5:      0.48,
+				Load15:     0.41,
+				MemUsed:    3.6 * 1024 * 1024 * 1024,
+				MemTotal:   8 * 1024 * 1024 * 1024,
+				SwapUsed:   256 * 1024 * 1024,
+				SwapTotal:  2 * 1024 * 1024 * 1024,
+				NetRxRate:  1.4 * 1024 * 1024,
+				NetTxRate:  320 * 1024,
+				HasNetRate: true,
+				NetRxTotal: 14 * 1024 * 1024 * 1024,
+				NetTxTotal: 4 * 1024 * 1024 * 1024,
+				NetIface:   "eth0",
+				Uptime:     50 * time.Hour,
+				Disks: []core.ServerDisk{
+					{Mount: "/", Used: 22 * 1024 * 1024 * 1024, Total: 50 * 1024 * 1024 * 1024, Free: 28 * 1024 * 1024 * 1024},
+					{Mount: "/data", Used: 80 * 1024 * 1024 * 1024, Total: 100 * 1024 * 1024 * 1024, Free: 20 * 1024 * 1024 * 1024},
+				},
+				CPUHistory: []float64{20, 25, 31, 34},
+			},
+			{
+				Name:   "db",
+				Target: "root@203.0.113.11",
+				Addr:   "203.0.113.11:22",
+				Online: false,
+				Err:    "连接超时",
+				RTTMs:  -1,
+			},
+		},
+	})
+
+	size := Fit(1920, 1040, 1.5)
+	p.SetSize(size)
+
+	copied := ""
+	p.OnCopy = func(s string) { copied = s }
+
+	// Click server card from dashboard -> opens server drill-down page.
+	tt := ui.NewTester(p.View, size.Width, size.Height)
+	if err := tt.Click("查看服务器详情"); err != nil {
+		t.Fatalf("failed to open server detail from dashboard: %v", err)
+	}
+	for _, want := range []string{"prod", "db", "eth0", "磁盘分区", "/data", "近期趋势", "主机信息", "203.0.113.10:22"} {
+		if !tt.HasText(want) {
+			t.Errorf("server detail missing %q; texts=%v", want, tt.Texts())
+		}
+	}
+
+	// Scroll down to host facts card and copy server address row.
+	tt.Scroll(float32(size.Width)/2, float32(size.Height)/2, 0, 500)
+	if err := tt.Click("复制主机地址"); err != nil {
+		t.Fatalf("failed to copy server address: %v", err)
+	}
+	if copied != "203.0.113.10:22" {
+		t.Fatalf("copied = %q, want 203.0.113.10:22", copied)
+	}
+
+	// Scroll back to top before switching server tab.
+	tt.Scroll(float32(size.Width)/2, float32(size.Height)/2, 0, -500)
+
+	// Switch tab to offline server "db" -> shows error & reconnect action, hides online cards.
+	if err := tt.Click("切换服务器 db"); err != nil {
+		t.Fatalf("failed to switch to db tab: %v", err)
+	}
+	for _, want := range []string{"连接超时", "立即重连", "203.0.113.11:22"} {
+		if !tt.HasText(want) {
+			t.Errorf("offline server view missing %q; texts=%v", want, tt.Texts())
+		}
+	}
+	if tt.HasText("磁盘分区") {
+		t.Error("offline server should not show stale disk section")
+	}
+
+	// Returning to dashboard resets server selection.
+	if err := tt.Click("返回"); err != nil {
+		t.Fatalf("failed to click back: %v", err)
+	}
+	if p.selectedServer != "" {
+		t.Fatalf("selectedServer = %q, want empty after CloseDetail", p.selectedServer)
 	}
 }

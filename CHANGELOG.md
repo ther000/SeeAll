@@ -7,6 +7,10 @@
 
 ### 新增
 
+- **SSH 免装 Agent 远端 Linux 服务器性能监控**（`internal/plugins/servers`）：
+  - **零部署接入**：直接复用本机 `~/.ssh/config`（支持 `Host` 通配符、`!` 排除、`HostName`/`User`/`Port`/`IdentityFile`/`Include`）、本地私钥与 Windows OpenSSH Agent（Overlapped I/O 命名管道，规避并发读写死锁），校验 `~/.ssh/known_hosts` 防主机指纹篡改；
+  - **极轻采集与低耗调度**：单条 POSIX `/proc` + `df -P -k` 命令一次往返采集 CPU%、Load 1/5/15、内存/Swap、网卡上下行吞吐（自动过滤 Docker `veth`/`br-*` 防重复计流）与真实磁盘挂载点；保持 SSH 长连接并在断连后自动重连与指数退避，面板隐藏/迷你态下自动降频（5 秒 → 30 秒）；
+  - **主卡、托盘接管与专属详情页**：默认留空隐藏不占空间；单机/多机失联或爆负载触发托盘圆环标红接管；点击卡片下钻支持多机胶囊切换、CPU/内存/Swap/磁盘进度条、每台独立 CPU 趋势曲线、网卡吞吐与一键复制主机地址。
 - **迷你悬浮条进化、全量进程搜索页与电源模式一键切换**：
   - **全屏自动隐身**：结合 `SHQueryUserNotificationState` 与前台窗口全屏矩形校验（排除普通桌面与勿扰误判），
     全屏游戏/视频/演示时自动隐藏迷你悬浮条、退出全屏自动恢复，可在设置页开关（`ui.fullscreenHide`，默认开启）；

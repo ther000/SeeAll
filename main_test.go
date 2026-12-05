@@ -153,4 +153,24 @@ func TestTrayAlertOverrideTakesPriority(t *testing.T) {
 	if !ok || st.Level != 50 {
 		t.Fatalf("service outage alert takeover = (%+v, %v), want level 50", st, ok)
 	}
+
+	// Recover services and verify critical server load also takes over the tray ring.
+	h.Inject("services", core.Snapshot{
+		Status:  core.StatusOK,
+		Primary: "online",
+		Readings: []core.Reading{
+			{ID: "online", Value: 100, Text: "2/2", Severity: core.SeverityOK},
+		},
+	})
+	h.Inject("servers", core.Snapshot{
+		Status:  core.StatusError,
+		Primary: "load",
+		Readings: []core.Reading{
+			{ID: "load", Value: 96, Unit: core.UnitPercent, Severity: core.SeverityCritical},
+		},
+	})
+	st, ok = trayMetric(h.Instances(), app.TrayCPU, true, true)
+	if !ok || st.Level != 96 {
+		t.Fatalf("server critical alert takeover = (%+v, %v), want level 96", st, ok)
+	}
 }

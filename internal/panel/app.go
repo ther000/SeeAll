@@ -76,6 +76,8 @@ type App struct {
 	// detailTarget selects the drill-down detail page ("reading:<id>",
 	// "device:<instanceID>", or "procs"), or "" for the main dashboard.
 	detailTarget string
+	// selectedServer tracks which remote server tab is active on the servers detail page.
+	selectedServer string
 	// procFilter filters the expanded process detail list by program name.
 	procFilter string
 	// powerPlan caches the active Windows power plan when viewing CPU/battery detail.
@@ -154,6 +156,7 @@ func (a *App) SetSelected(id string) {
 	a.selected = id
 	if id == SettingsPage {
 		a.detailTarget = ""
+		a.selectedServer = ""
 		a.confirmKill = ""
 		a.confirmKillPort = portConfirmKey{}
 		a.procFilter = ""
@@ -199,6 +202,7 @@ func (a *App) SetMini(on bool) {
 	a.Mini = on
 	if on {
 		a.detailTarget = ""
+		a.selectedServer = ""
 		a.confirmKill = ""
 		a.confirmKillPort = portConfirmKey{}
 		a.procFilter = ""
@@ -227,6 +231,7 @@ func (a *App) OpenDetail(target string) {
 // CloseDetail returns from a card drill-down page back to the dashboard.
 func (a *App) CloseDetail() {
 	a.detailTarget = ""
+	a.selectedServer = ""
 	a.confirmKill = ""
 	a.confirmKillPort = portConfirmKey{}
 	a.procFilter = ""

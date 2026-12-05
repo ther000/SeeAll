@@ -96,6 +96,48 @@ type NetDiag struct {
 	At           time.Time
 }
 
+// ServerDisk describes one mounted filesystem on a remote Linux host.
+type ServerDisk struct {
+	Mount string
+	FS    string
+	Used  float64
+	Total float64
+	Free  float64
+}
+
+// Server describes one remote Linux host monitored over SSH.
+type Server struct {
+	Name       string
+	Target     string
+	Addr       string
+	Hostname   string
+	Kernel     string
+	Online     bool
+	Err        string
+	RTTMs      int
+	Cores      int
+	CPU        float64
+	HasCPU     bool
+	Load1      float64
+	Load5      float64
+	Load15     float64
+	MemUsed    float64
+	MemTotal   float64
+	MemAvail   float64
+	SwapUsed   float64
+	SwapTotal  float64
+	NetRxRate  float64
+	NetTxRate  float64
+	HasNetRate bool
+	NetRxTotal float64
+	NetTxTotal float64
+	NetIface   string
+	Uptime     time.Duration
+	Disks      []ServerDisk
+	CPUHistory []float64
+	At         time.Time
+}
+
 var protectedProcesses = map[string]bool{
 	"system":             true,
 	"registry":           true,

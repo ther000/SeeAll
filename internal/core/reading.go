@@ -310,6 +310,8 @@ type Snapshot struct {
 	Volumes []Volume
 	// Peripherals lists all connected external devices behind a device card.
 	Peripherals []Peripheral
+	// Servers lists remote Linux hosts monitored by the servers plugin.
+	Servers []Server
 	// Err is the last poll's failure, if it failed.
 	Err string
 }
