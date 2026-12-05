@@ -404,7 +404,7 @@ func (a *App) detailProcsBody(c *ui.Context, d dash, procs []core.Process) {
 	ui.Scroll(c).Fill().Padding(6, dashGutter, dashBottom, dashGutter).Gap(dashGap).Children(func() {
 		// Search bar + Task Manager shortcut.
 		ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.TextInput(c, &a.procFilter).Placeholder("按名称筛选进程…").Label("筛选进程").Grow(1)
+			ui.TextInput(c, &a.procFilter).Placeholder("按名称筛选进程…").Label("筛选进程").Grow(1).Shrink(1).Basis(0)
 			tmBtn := ui.ButtonBase(c).Label("打开任务管理器").Tooltip("打开 Windows 任务管理器").
 				Padding(6, 10).Radius(10).Background(d.card).Border(1, d.hairline).Shrink(0)
 			if tmBtn.Hovered() {
@@ -588,8 +588,7 @@ func (a *App) detailNetDiagCard(c *ui.Context, d dash) {
 				if err := a.OnSetProxy(on); err != nil {
 					c.Toast("切换系统代理失败：" + err.Error())
 				} else {
-					diag.ProxyEnabled = on
-					a.SetNetDiag(diag)
+					a.setNetProxyEnabled(on)
 					if on {
 						c.Toast("已开启系统代理")
 					} else {
@@ -642,8 +641,8 @@ func (a *App) detailNetPortsCard(c *ui.Context, d dash) {
 	if len(diag.Ports) == 0 && !loading {
 		return
 	}
-	if a.confirmKillPort != 0 && !a.confirmKillPortAt.IsZero() && time.Since(a.confirmKillPortAt) > 4*time.Second {
-		a.confirmKillPort = 0
+	if a.confirmKillPort.port != 0 && !a.confirmKillPortAt.IsZero() && time.Since(a.confirmKillPortAt) > 4*time.Second {
+		a.confirmKillPort = portConfirmKey{}
 	}
 	ui.Column(c).Shrink(0).Padding(14).Gap(8).Radius(dashCardR).
 		Background(d.card).Border(1, d.hairline).Children(func() {
@@ -662,7 +661,8 @@ func (a *App) detailNetPortsCard(c *ui.Context, d dash) {
 				ui.Box(c).Shrink(0).Height(1).Background(d.hairline)
 			}
 			canKill := lp.PID > 4 && !core.IsProtectedProcess(lp.Process) && a.OnKillProcess != nil
-			confirming := canKill && a.confirmKillPort == lp.Port
+			pk := portConfirmKey{port: lp.Port, pid: lp.PID}
+			confirming := canKill && a.confirmKillPort == pk
 			row := ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(8).Padding(3, 2).Radius(6)
 			if tip := fmt.Sprintf("%s:%d · %s (PID %d)", lp.Address, lp.Port, lp.Process, lp.PID); tip != "" {
 				row.Tooltip(tip)
@@ -678,13 +678,13 @@ func (a *App) detailNetPortsCard(c *ui.Context, d dash) {
 					MaxLines(1).Grow(1).Shrink(1).Basis(0)
 				switch {
 				case confirming:
-					confirmBtn := ui.ButtonBase(c).Label(fmt.Sprintf("确认释放端口 %d", lp.Port)).
+					confirmBtn := ui.ButtonBase(c).Label(fmt.Sprintf("确认释放端口 %d (PID %d)", lp.Port, lp.PID)).
 						Padding(1, 6).Radius(6).Background(d.Danger.Alpha(0.22)).Shrink(0)
 					confirmBtn.Children(func() {
 						ui.Text(c, "确认释放").FontSize(11).Bold().TextColor(d.Danger).NoWrap()
 					})
 					if confirmBtn.Clicked() {
-						a.confirmKillPort = 0
+						a.confirmKillPort = portConfirmKey{}
 						proc := core.Process{Name: lp.Process, PID: lp.PID, PIDs: []uint32{lp.PID}}
 						if err := a.OnKillProcess(proc); err != nil {
 							c.Toast(fmt.Sprintf("释放 :%d 失败：%v", lp.Port, err))
@@ -693,23 +693,23 @@ func (a *App) detailNetPortsCard(c *ui.Context, d dash) {
 							a.refreshNetDiag()
 						}
 					}
-					cancelBtn := ui.ButtonBase(c).Label(fmt.Sprintf("取消释放端口 %d", lp.Port)).
+					cancelBtn := ui.ButtonBase(c).Label(fmt.Sprintf("取消释放端口 %d (PID %d)", lp.Port, lp.PID)).
 						Padding(1, 4).Radius(6).Shrink(0)
 					cancelBtn.Children(func() {
 						ui.Text(c, "取消").FontSize(11).TextColor(d.muted).NoWrap()
 					})
 					if cancelBtn.Clicked() {
-						a.confirmKillPort = 0
+						a.confirmKillPort = portConfirmKey{}
 					}
 				case hovered && canKill:
-					btn := ui.ButtonBase(c).Label(fmt.Sprintf("释放端口 %d", lp.Port)).
+					btn := ui.ButtonBase(c).Label(fmt.Sprintf("释放端口 %d (PID %d)", lp.Port, lp.PID)).
 						Tooltip(fmt.Sprintf("结束 %s (PID %d) 以释放 :%d", lp.Process, lp.PID, lp.Port)).
 						Padding(2, 6).Radius(6).Background(d.Danger.Alpha(0.14)).Shrink(0)
 					btn.Children(func() {
 						ui.Text(c, "释放").FontSize(11).TextColor(d.Danger).NoWrap()
 					})
 					if btn.Clicked() {
-						a.confirmKillPort = lp.Port
+						a.confirmKillPort = pk
 						a.confirmKillPortAt = time.Now()
 					}
 				default:

@@ -36,7 +36,9 @@ const (
 	regTypeDword   = 4
 
 	afInet                  = 2
+	afInet6                 = 23
 	tcpTableOwnerPidListner = 3
+	errorInsufficientBuffer = 122
 	ipSuccess               = 0
 )
 
@@ -154,12 +156,25 @@ type mibIpForwardRow struct {
 
 func defaultGatewayIPv4() string {
 	var size uint32
-	procGetIpForwardTable.Call(0, uintptr(unsafe.Pointer(&size)), 1)
-	if size < 4 || size > 4<<20 {
-		return ""
+	var buf []byte
+	for attempt := 0; attempt < 3; attempt++ {
+		if size == 0 {
+			procGetIpForwardTable.Call(0, uintptr(unsafe.Pointer(&size)), 1)
+		}
+		if size < 4 || size > 4<<20 {
+			return ""
+		}
+		buf = make([]byte, size)
+		r, _, _ := procGetIpForwardTable.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)), 1)
+		if r == 0 {
+			break
+		}
+		if r != errorInsufficientBuffer {
+			return ""
+		}
+		buf = nil
 	}
-	buf := make([]byte, size)
-	if r, _, _ := procGetIpForwardTable.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)), 1); r != 0 {
+	if len(buf) < 4 {
 		return ""
 	}
 	count := int(binary.LittleEndian.Uint32(buf[0:4]))
@@ -173,7 +188,7 @@ func defaultGatewayIPv4() string {
 		}
 		row := (*mibIpForwardRow)(unsafe.Pointer(&buf[off]))
 		if row.ForwardDest == 0 && row.ForwardMask == 0 && row.ForwardNextHop != 0 {
-			if row.ForwardMetric1 < bestMetric {
+			if bestHop == 0 || row.ForwardMetric1 < bestMetric {
 				bestMetric = row.ForwardMetric1
 				bestHop = row.ForwardNextHop
 			}
@@ -239,47 +254,93 @@ type mibTcpRowOwnerPid struct {
 	OwningPid  uint32
 }
 
-func listeningTCPPorts(limit int) []core.ListeningPort {
+// mibTcp6RowOwnerPid matches Windows MIB_TCP6ROW_OWNER_PID (56 bytes).
+type mibTcp6RowOwnerPid struct {
+	LocalAddr     [16]byte
+	LocalScopeID  uint32
+	LocalPort     uint32
+	RemoteAddr    [16]byte
+	RemoteScopeID uint32
+	RemotePort    uint32
+	State         uint32
+	OwningPid     uint32
+}
+
+func fetchTCPTable(family uintptr) []byte {
 	var size uint32
-	procGetExtendedTcpTable.Call(0, uintptr(unsafe.Pointer(&size)), 1, afInet, tcpTableOwnerPidListner, 0)
-	if size < 4 || size > 8<<20 {
-		return nil
+	for attempt := 0; attempt < 3; attempt++ {
+		if size == 0 {
+			procGetExtendedTcpTable.Call(0, uintptr(unsafe.Pointer(&size)), 1, family, tcpTableOwnerPidListner, 0)
+		}
+		if size < 4 || size > 8<<20 {
+			return nil
+		}
+		buf := make([]byte, size)
+		r, _, _ := procGetExtendedTcpTable.Call(
+			uintptr(unsafe.Pointer(&buf[0])),
+			uintptr(unsafe.Pointer(&size)),
+			1,
+			family,
+			tcpTableOwnerPidListner,
+			0,
+		)
+		if r == 0 {
+			return buf
+		}
+		if r != errorInsufficientBuffer {
+			return nil
+		}
 	}
-	buf := make([]byte, size)
-	if r, _, _ := procGetExtendedTcpTable.Call(
-		uintptr(unsafe.Pointer(&buf[0])),
-		uintptr(unsafe.Pointer(&size)),
-		1,
-		afInet,
-		tcpTableOwnerPidListner,
-		0,
-	); r != 0 {
-		return nil
-	}
-	count := int(binary.LittleEndian.Uint32(buf[0:4]))
-	rowSize := int(unsafe.Sizeof(mibTcpRowOwnerPid{}))
+	return nil
+}
+
+func listeningTCPPorts(limit int) []core.ListeningPort {
 	pidNames := processNameMap()
-	raw := make([]core.ListeningPort, 0, count)
-	for i := 0; i < count; i++ {
-		off := 4 + i*rowSize
-		if off+rowSize > len(buf) {
-			break
+	nameFor := func(pid uint32) string {
+		if n := pidNames[pid]; n != "" {
+			return n
 		}
-		row := (*mibTcpRowOwnerPid)(unsafe.Pointer(&buf[off]))
-		name := pidNames[row.OwningPid]
-		if name == "" {
-			if row.OwningPid == 4 || row.OwningPid == 0 {
-				name = "System"
-			} else {
-				name = fmt.Sprintf("PID %d", row.OwningPid)
+		if pid == 4 || pid == 0 {
+			return "System"
+		}
+		return fmt.Sprintf("PID %d", pid)
+	}
+
+	var raw []core.ListeningPort
+	if buf := fetchTCPTable(afInet); len(buf) >= 4 {
+		count := int(binary.LittleEndian.Uint32(buf[0:4]))
+		rowSize := int(unsafe.Sizeof(mibTcpRowOwnerPid{}))
+		for i := 0; i < count; i++ {
+			off := 4 + i*rowSize
+			if off+rowSize > len(buf) {
+				break
 			}
+			row := (*mibTcpRowOwnerPid)(unsafe.Pointer(&buf[off]))
+			raw = append(raw, core.ListeningPort{
+				Port:    networkPort(row.LocalPort),
+				Address: ipv4FromUint32(row.LocalAddr),
+				PID:     row.OwningPid,
+				Process: nameFor(row.OwningPid),
+			})
 		}
-		raw = append(raw, core.ListeningPort{
-			Port:    networkPort(row.LocalPort),
-			Address: ipv4FromUint32(row.LocalAddr),
-			PID:     row.OwningPid,
-			Process: name,
-		})
+	}
+	if buf := fetchTCPTable(afInet6); len(buf) >= 4 {
+		count := int(binary.LittleEndian.Uint32(buf[0:4]))
+		rowSize := int(unsafe.Sizeof(mibTcp6RowOwnerPid{}))
+		for i := 0; i < count; i++ {
+			off := 4 + i*rowSize
+			if off+rowSize > len(buf) {
+				break
+			}
+			row := (*mibTcp6RowOwnerPid)(unsafe.Pointer(&buf[off]))
+			addr := net.IP(row.LocalAddr[:]).String()
+			raw = append(raw, core.ListeningPort{
+				Port:    networkPort(row.LocalPort),
+				Address: addr,
+				PID:     row.OwningPid,
+				Process: nameFor(row.OwningPid),
+			})
+		}
 	}
 	return filterListeningPorts(raw, limit)
 }
@@ -299,8 +360,8 @@ func processNameMap() map[uint32]string {
 	out := make(map[uint32]string, 128)
 	for {
 		exe := syscall.UTF16ToString(entry.ExeFile[:])
-		if exe != "" {
-			out[entry.ProcessID] = strings.TrimSuffix(exe, ".exe")
+		if name := programName(exe); name != "" {
+			out[entry.ProcessID] = name
 		}
 		if err := syscall.Process32Next(snap, &entry); err != nil {
 			break

@@ -8,6 +8,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -59,7 +60,7 @@ func Manifest() plugin.Manifest {
 				Label:       "探活目标",
 				Type:        plugin.SettingText,
 				Default:     "",
-				Placeholder: "127.0.0.1:11434, https://example.com",
+				Placeholder: "IP:端口 或 https://...",
 				Description: "逗号或空格隔开，支持 名称=地址，留空停用",
 			},
 		},
@@ -85,8 +86,10 @@ type instance struct {
 	probe   func(context.Context, Target) Result
 	mu      sync.Mutex
 	started bool
-	quit    chan struct{}
-	lastRaw string
+	ctx     context.Context
+	cancel  context.CancelFunc
+	wake    chan struct{}
+	wg      sync.WaitGroup
 	lastLog string
 }
 
@@ -98,32 +101,26 @@ func (in *instance) Start() {
 		return
 	}
 	in.started = true
-	in.quit = make(chan struct{})
-	quit := in.quit
+	in.ctx, in.cancel = context.WithCancel(context.Background())
+	in.wake = make(chan struct{}, 1)
+	ctx := in.ctx
+	wake := in.wake
+	in.wg.Add(1)
 	in.mu.Unlock()
 
 	go func() {
-		in.Poll()
+		defer in.wg.Done()
+		in.runOnce(ctx)
 		ticker := time.NewTicker(pollInterval)
 		defer ticker.Stop()
-		// Also check quickly for settings edits so newly typed targets show up
-		// promptly without waiting a full 30-second probe cycle.
-		watch := time.NewTicker(2 * time.Second)
-		defer watch.Stop()
 		for {
 			select {
-			case <-quit:
+			case <-ctx.Done():
 				return
+			case <-wake:
+				in.runOnce(ctx)
 			case <-ticker.C:
-				in.Poll()
-			case <-watch.C:
-				raw := strings.TrimSpace(in.env.Settings().Get("targets"))
-				in.mu.Lock()
-				changed := raw != in.lastRaw
-				in.mu.Unlock()
-				if changed {
-					in.Poll()
-				}
+				in.runOnce(ctx)
 			}
 		}
 	}()
@@ -137,18 +134,38 @@ func (in *instance) Stop() {
 		return
 	}
 	in.started = false
-	close(in.quit)
-	in.quit = nil
+	cancel := in.cancel
+	in.cancel = nil
+	in.wake = nil
 	in.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	in.wg.Wait()
 }
 
-// Poll implements plugin.Instance.
+// Poll implements plugin.Instance. When running, it wakes the background worker
+// without blocking the caller (e.g. the UI thread after a settings edit).
 func (in *instance) Poll() {
-	raw := strings.TrimSpace(in.env.Settings().Get("targets"))
 	in.mu.Lock()
-	in.lastRaw = raw
+	wake := in.wake
+	started := in.started
 	in.mu.Unlock()
+	if started && wake != nil {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+		return
+	}
+	in.runOnce(context.Background())
+}
 
+func (in *instance) runOnce(parent context.Context) {
+	if parent.Err() != nil {
+		return
+	}
+	raw := strings.TrimSpace(in.env.Settings().Get("targets"))
 	targets := ParseTargets(raw)
 	if len(targets) == 0 {
 		in.env.Publish(core.Snapshot{
@@ -159,7 +176,7 @@ func (in *instance) Poll() {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout+500*time.Millisecond)
+	ctx, cancel := context.WithTimeout(parent, probeTimeout+500*time.Millisecond)
 	defer cancel()
 
 	results := make([]Result, len(targets))
@@ -172,6 +189,9 @@ func (in *instance) Poll() {
 		}(i, tgt)
 	}
 	wg.Wait()
+	if parent.Err() != nil {
+		return
+	}
 
 	snap := snapshotFor(results, time.Now())
 	if snap.Status == core.StatusError {
@@ -298,7 +318,12 @@ func probeTarget(ctx context.Context, t Target) Result {
 	}
 	rtt := int(time.Since(start).Milliseconds())
 	if err != nil {
-		return Result{Target: t, OK: false, RTTMs: -1, Status: "超时"}
+		status := "不可达"
+		var ne net.Error
+		if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()) {
+			status = "超时"
+		}
+		return Result{Target: t, OK: false, RTTMs: -1, Status: status}
 	}
 	resp.Body.Close()
 	ok := resp.StatusCode >= 200 && resp.StatusCode < 400

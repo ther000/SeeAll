@@ -249,13 +249,13 @@ func TestNetworkDetailDiagnosticsAndPortRelease(t *testing.T) {
 		t.Fatalf("cannot find :3000 row")
 	}
 	tt.Move(portRect.X+portRect.W/2, portRect.Y+portRect.H/2)
-	if err := tt.Click("释放端口 3000"); err != nil {
+	if err := tt.Click("释放端口 3000 (PID 4200)"); err != nil {
 		t.Fatalf("cannot click release button for :3000: %v", err)
 	}
 	if len(killed) != 0 {
 		t.Fatalf("first click killed port without confirmation")
 	}
-	if err := tt.Click("确认释放端口 3000"); err != nil {
+	if err := tt.Click("确认释放端口 3000 (PID 4200)"); err != nil {
 		t.Fatalf("cannot confirm release for :3000: %v", err)
 	}
 	if len(killed) != 1 || killed[0].PID != 4200 || killed[0].Name != "node" {
@@ -268,7 +268,7 @@ func TestNetworkDetailDiagnosticsAndPortRelease(t *testing.T) {
 		t.Fatalf("cannot find :445 row")
 	}
 	tt.Move(sysPortRect.X+sysPortRect.W/2, sysPortRect.Y+sysPortRect.H/2)
-	if _, found := tt.Find("释放端口 445"); found {
+	if _, found := tt.Find("释放端口 445 (PID 4)"); found {
 		t.Error("protected System port :445 exposed a release button")
 	}
 }

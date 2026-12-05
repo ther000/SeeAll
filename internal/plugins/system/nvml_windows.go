@@ -159,7 +159,11 @@ func (n *nvmlClient) sample(card gpuAdapter) (nvmlTelemetry, bool) {
 }
 
 func loadNVMLDLL() *syscall.LazyDLL {
-	candidates := []string{"nvml.dll"}
+	// Resolve full system paths first to prevent DLL planting from CWD.
+	var candidates []string
+	if sr := os.Getenv("SystemRoot"); sr != "" {
+		candidates = append(candidates, filepath.Join(sr, "System32", "nvml.dll"))
+	}
 	if pf := os.Getenv("ProgramFiles"); pf != "" {
 		candidates = append(candidates, filepath.Join(pf, "NVIDIA Corporation", "NVSMI", "nvml.dll"))
 	}

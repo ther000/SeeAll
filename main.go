@@ -49,7 +49,6 @@ type state struct {
 	moveTimer        *time.Timer
 	pendingMiniPos   *mygo.Point
 	hotkey           string
-	fsMu             sync.Mutex
 	fullscreenHidden bool
 	fsQuit           chan struct{}
 }
@@ -323,10 +322,13 @@ func (s *state) scheduleMiniPosSave(x, y int) {
 		s.moveTimer.Stop()
 	}
 	s.moveTimer = time.AfterFunc(300*time.Millisecond, func() {
-		s.flushMiniPosSave()
+		mygo.RunOnMain(s.flushMiniPosSave)
 	})
 }
 
+// flushMiniPosSave runs on the main UI thread (from OnBeforeQuit or RunOnMain)
+// so reading/writing applyingBounds, metrics, panel.Mini and win.SetPosition
+// never races with refit/OnMove.
 func (s *state) flushMiniPosSave() {
 	s.moveMu.Lock()
 	if s.moveTimer != nil {
@@ -364,40 +366,36 @@ func (s *state) watchFullscreen(quit <-chan struct{}) {
 		case <-quit:
 			return
 		case <-ticker.C:
-			if s.win == nil || s.quitting {
-				continue
-			}
-			if !s.panel.Mini || !s.host.FullscreenHide() {
-				s.fsMu.Lock()
-				wasHidden := s.fullscreenHidden
-				s.fullscreenHidden = false
-				s.fsMu.Unlock()
-				if wasHidden && s.panel.Mini {
-					s.win.Show()
-				}
-				continue
-			}
+			// Check whether full-screen mode is active off the main thread,
+			// then touch window/panel state exclusively inside RunOnMain to
+			// avoid AB-BA deadlocks and data races.
 			fs := system.IsFullscreenActive()
-			s.fsMu.Lock()
-			if fs && !s.fullscreenHidden && s.win.IsVisible() {
-				s.fullscreenHidden = true
-				s.fsMu.Unlock()
-				s.win.Hide()
-			} else if !fs && s.fullscreenHidden {
-				s.fullscreenHidden = false
-				s.fsMu.Unlock()
-				s.win.Show()
-			} else {
-				s.fsMu.Unlock()
-			}
+			mygo.RunOnMain(func() {
+				if s.win == nil || s.quitting {
+					return
+				}
+				if !s.panel.Mini || !s.host.FullscreenHide() {
+					wasHidden := s.fullscreenHidden
+					s.fullscreenHidden = false
+					if wasHidden && s.panel.Mini {
+						s.win.ShowInactive()
+					}
+					return
+				}
+				if fs && !s.fullscreenHidden && s.win.IsVisible() {
+					s.fullscreenHidden = true
+					s.win.Hide()
+				} else if !fs && s.fullscreenHidden {
+					s.fullscreenHidden = false
+					s.win.ShowInactive()
+				}
+			})
 		}
 	}
 }
 
 func (s *state) applyMini(on bool) {
-	s.fsMu.Lock()
 	s.fullscreenHidden = false
-	s.fsMu.Unlock()
 	s.host.SetMiniMode(on)
 	if s.win == nil {
 		return
@@ -517,7 +515,11 @@ func (s *state) state() (tray.State, string) {
 
 	worst := core.StatusOK
 	for _, in := range instances {
-		if st := in.Snapshot().Status; statusRank(st) > statusRank(worst) {
+		snap := in.Snapshot()
+		if in.Manifest().HideWhenOffline && len(snap.Readings) == 0 {
+			continue
+		}
+		if st := snap.Status; statusRank(st) > statusRank(worst) {
 			worst = st
 		}
 	}
@@ -738,9 +740,7 @@ func tint(dark bool, dr, dg, db, lr, lg, lb uint8) color.NRGBA {
 
 // toggle shows the panel docked in its corner, or puts it away.
 func (s *state) toggle() {
-	s.fsMu.Lock()
 	s.fullscreenHidden = false
-	s.fsMu.Unlock()
 	if s.win.IsVisible() {
 		s.win.Hide()
 		return

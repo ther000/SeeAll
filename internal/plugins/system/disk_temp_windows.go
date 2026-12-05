@@ -117,7 +117,7 @@ func queryStorageTemp(devicePath string) (float64, bool) {
 			&returned,
 			nil,
 		)
-		if err != nil || returned == 0 {
+		if err != nil || returned == 0 || int(returned) > len(out) {
 			continue
 		}
 		if t, ok := parseStorageTemperature(out[:returned]); ok {

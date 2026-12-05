@@ -324,6 +324,9 @@ func (r *Reader) Read(timeout time.Duration) ([]byte, error) {
 		r.pending = true
 	}
 
+	if timeout < time.Millisecond {
+		timeout = time.Millisecond
+	}
 	millis := uint32(timeout / time.Millisecond)
 	if millis == 0 {
 		millis = 1

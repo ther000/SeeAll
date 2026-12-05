@@ -217,10 +217,39 @@ func voltageToPercent(mv int) int {
 	return int(math.Round(pct))
 }
 
+// selectMouseCollections keeps all non-Logitech broadcast collections untouched
+// and picks one HID++ collection per Logitech device (preferring Usage 0x0002
+// long reports over Usage 0x0001 short reports) to avoid competing pollers.
+func selectMouseCollections(intfs []hid.Interface) []hid.Interface {
+	type logiKey struct {
+		vid, pid uint16
+		product  string
+	}
+	bestLogi := map[logiKey]int{}
+	out := make([]hid.Interface, 0, len(intfs))
+	for _, intf := range intfs {
+		if !IsLogitechHIDPP(intf) {
+			out = append(out, intf)
+			continue
+		}
+		k := logiKey{vid: intf.VendorID, pid: intf.ProductID, product: intf.Product}
+		if prevIdx, exists := bestLogi[k]; exists {
+			if intf.Usage == 0x0002 && out[prevIdx].Usage != 0x0002 {
+				out[prevIdx] = intf
+			}
+			continue
+		}
+		bestLogi[k] = len(out)
+		out = append(out, intf)
+	}
+	return out
+}
+
 type logitechSlot struct {
 	devIdx    byte
 	featureID uint16
 	featIdx   byte
+	valid     bool
 }
 
 // readLogitech polls a Logitech HID++ 2.0 collection for battery readings.
@@ -229,34 +258,58 @@ type logitechSlot struct {
 func (in *instance) readLogitech(reader *hid.Reader, intf hid.Interface, name string) {
 	defer in.wg.Done()
 	long := hidppUsesLong(intf)
+	var cached logitechSlot
 
-	probe := func(quit <-chan struct{}) (Frame, bool) {
+	querySlot := func(slot logitechSlot) (Frame, bool, error) {
+		breq := hidppBatteryReq(slot.devIdx, slot.featIdx, slot.featureID, hidppSWID, long)
+		if err := hid.SendOutputReport(intf, breq); err != nil {
+			return Frame{}, false, err
+		}
+		return readHIDPPBattery(reader, slot.featureID, slot.devIdx, slot.featIdx, 200*time.Millisecond)
+	}
+
+	probe := func(quit <-chan struct{}) (Frame, bool, error) {
+		if cached.valid {
+			f, ok, err := querySlot(cached)
+			if err != nil {
+				return Frame{}, false, err
+			}
+			if ok {
+				return f, true, nil
+			}
+			cached.valid = false
+		}
 		// Try direct/Bluetooth device index 0xFF first, then receiver slots 1..6.
 		for _, devIdx := range []byte{0xFF, 1, 2, 3, 4, 5, 6} {
-			select {
-			case <-quit:
-				return Frame{}, false
-			default:
-			}
 			for _, fid := range []uint16{featUnifiedBattery, featBatteryStatus, featBatteryVoltage} {
+				select {
+				case <-quit:
+					return Frame{}, false, nil
+				default:
+				}
 				req := hidppGetFeatureReq(devIdx, hidppSWID, fid, long)
 				if err := hid.SendOutputReport(intf, req); err != nil {
-					return Frame{}, false
+					return Frame{}, false, err
 				}
-				featIdx, ok := readHIDPPFeature(reader, devIdx, hidppSWID, 120*time.Millisecond)
+				featIdx, ok, err := readHIDPPFeature(reader, devIdx, hidppSWID, 120*time.Millisecond)
+				if err != nil {
+					return Frame{}, false, err
+				}
 				if !ok {
 					continue
 				}
-				breq := hidppBatteryReq(devIdx, featIdx, fid, hidppSWID, long)
-				if err := hid.SendOutputReport(intf, breq); err != nil {
-					return Frame{}, false
+				slot := logitechSlot{devIdx: devIdx, featureID: fid, featIdx: featIdx, valid: true}
+				f, ok, err := querySlot(slot)
+				if err != nil {
+					return Frame{}, false, err
 				}
-				if frame, ok := readHIDPPBattery(reader, fid, devIdx, featIdx, 200*time.Millisecond); ok {
-					return frame, true
+				if ok {
+					cached = slot
+					return f, true, nil
 				}
 			}
 		}
-		return Frame{}, false
+		return Frame{}, false, nil
 	}
 
 	publishFrame := func(frame Frame) {
@@ -264,6 +317,9 @@ func (in *instance) readLogitech(reader *hid.Reader, intf hid.Interface, name st
 		in.frame = frame
 		in.hasFrame = true
 		in.lastAt = time.Now()
+		// Logitech receivers are polled every 30s, so allow two missed cycles
+		// before marking the mouse disconnected.
+		in.staleAfter = 75 * time.Second
 		in.problem = ""
 		if name != "" {
 			in.device = name
@@ -279,7 +335,10 @@ func (in *instance) readLogitech(reader *hid.Reader, intf hid.Interface, name st
 		return
 	}
 
-	if f, ok := probe(quit); ok {
+	if f, ok, err := probe(quit); err != nil {
+		in.dropReader(reader)
+		return
+	} else if ok {
 		publishFrame(f)
 	}
 
@@ -290,44 +349,61 @@ func (in *instance) readLogitech(reader *hid.Reader, intf hid.Interface, name st
 		case <-quit:
 			return
 		case <-ticker.C:
-			if f, ok := probe(quit); ok {
+			f, ok, err := probe(quit)
+			if err != nil {
+				in.dropReader(reader)
+				return
+			}
+			if ok {
 				publishFrame(f)
 			}
 		}
 	}
 }
 
-func readHIDPPFeature(reader *hid.Reader, devIdx, swID byte, timeout time.Duration) (byte, bool) {
+func readHIDPPFeature(reader *hid.Reader, devIdx, swID byte, timeout time.Duration) (byte, bool, error) {
 	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		rep, err := reader.Read(time.Until(deadline))
-		if err != nil || rep == nil {
-			return 0, false
+	for {
+		rem := time.Until(deadline)
+		if rem <= 0 {
+			return 0, false, nil
+		}
+		rep, err := reader.Read(rem)
+		if err != nil {
+			return 0, false, err
+		}
+		if rep == nil {
+			return 0, false, nil
 		}
 		if idx, ok := parseHIDPPFeatureReply(rep, devIdx, swID); ok {
-			return idx, true
+			return idx, true, nil
 		}
 		// Stop waiting immediately if the receiver reports an error for this devIdx.
 		if len(rep) >= 4 && (rep[0] == hidppShortID || rep[0] == hidppLongID) && rep[1] == devIdx && rep[2] == hidppErrorID {
-			return 0, false
+			return 0, false, nil
 		}
 	}
-	return 0, false
 }
 
-func readHIDPPBattery(reader *hid.Reader, fid uint16, devIdx, featIdx byte, timeout time.Duration) (Frame, bool) {
+func readHIDPPBattery(reader *hid.Reader, fid uint16, devIdx, featIdx byte, timeout time.Duration) (Frame, bool, error) {
 	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		rep, err := reader.Read(time.Until(deadline))
-		if err != nil || rep == nil {
-			return Frame{}, false
+	for {
+		rem := time.Until(deadline)
+		if rem <= 0 {
+			return Frame{}, false, nil
+		}
+		rep, err := reader.Read(rem)
+		if err != nil {
+			return Frame{}, false, err
+		}
+		if rep == nil {
+			return Frame{}, false, nil
 		}
 		if f, ok := parseHIDPPBattery(rep, fid, devIdx, featIdx); ok {
-			return f, true
+			return f, true, nil
 		}
 		if len(rep) >= 4 && (rep[0] == hidppShortID || rep[0] == hidppLongID) && rep[1] == devIdx && rep[2] == hidppErrorID {
-			return Frame{}, false
+			return Frame{}, false, nil
 		}
 	}
-	return Frame{}, false
 }

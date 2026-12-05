@@ -56,14 +56,11 @@ func normalizeGPUModel(s string) string {
 
 // gpuPowerText formats GPU board power consumption ("18.4 W" or "142 W").
 func gpuPowerText(watts float64) string {
-	if watts < 0 || math.IsNaN(watts) {
+	if watts < 0 || math.IsNaN(watts) || math.IsInf(watts, 0) {
 		return ""
 	}
 	if watts >= 100 {
 		return fmt.Sprintf("%.0f W", math.Round(watts))
-	}
-	if watts >= 10 {
-		return fmt.Sprintf("%.1f W", watts)
 	}
 	return fmt.Sprintf("%.1f W", watts)
 }

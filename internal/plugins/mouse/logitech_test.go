@@ -72,3 +72,18 @@ func TestHIDPPFeatureAndBatteryParsing(t *testing.T) {
 		t.Error("HID++ error frame should be rejected")
 	}
 }
+
+func TestSelectMouseCollectionsDeduplicatesLogitech(t *testing.T) {
+	in := []hid.Interface{
+		{Path: "rapoo1", VendorID: 0x24AE, ProductID: 0x185A, UsagePage: 0xFF00, Usage: 0x0002, Product: "Rapoo"},
+		{Path: "logi-short", VendorID: 0x046D, ProductID: 0xC547, UsagePage: 0xFF00, Usage: 0x0001, Product: "PRO X"},
+		{Path: "logi-long", VendorID: 0x046D, ProductID: 0xC547, UsagePage: 0xFF00, Usage: 0x0002, Product: "PRO X"},
+	}
+	got := selectMouseCollections(in)
+	if len(got) != 2 {
+		t.Fatalf("selectMouseCollections got %d entries (%+v), want 2", len(got), got)
+	}
+	if got[0].Path != "rapoo1" || got[1].Path != "logi-long" {
+		t.Errorf("selectMouseCollections = [%s, %s], want [rapoo1, logi-long]", got[0].Path, got[1].Path)
+	}
+}

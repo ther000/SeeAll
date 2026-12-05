@@ -44,16 +44,17 @@ func (Plugin) New(env *plugin.Env) plugin.Instance { return &instance{env: env} 
 type instance struct {
 	env *plugin.Env
 
-	mu       sync.Mutex
-	readers  []*hid.Reader
-	device   string
-	frame    Frame
-	hasFrame bool
-	lastAt   time.Time
-	problem  string
-	started  bool
-	quit     chan struct{}
-	wg       sync.WaitGroup
+	mu         sync.Mutex
+	readers    []*hid.Reader
+	device     string
+	frame      Frame
+	hasFrame   bool
+	lastAt     time.Time
+	staleAfter time.Duration
+	problem    string
+	started    bool
+	quit       chan struct{}
+	wg         sync.WaitGroup
 }
 
 // Start implements plugin.Instance.
@@ -120,6 +121,11 @@ func (in *instance) ensureReaders() {
 		in.fail(fmt.Sprintf("枚举 HID 设备失败：%v", err))
 		return
 	}
+
+	// Deduplicate Logitech HID++ collections per receiver: prefer the 20-byte
+	// long report collection (Usage 0x0002) over the 7-byte short collection
+	// (Usage 0x0001) so one receiver does not spawn two competing pollers.
+	intfs = selectMouseCollections(intfs)
 
 	in.mu.Lock()
 	known := make(map[string]bool, len(in.readers))
@@ -210,6 +216,7 @@ func (in *instance) read(reader *hid.Reader, name string) {
 		in.frame = frame
 		in.hasFrame = true
 		in.lastAt = time.Now()
+		in.staleAfter = 15 * time.Second
 		in.problem = ""
 		// The mouse is named by the receiver that actually reported, not by
 		// whichever candidate happened to open first.
@@ -264,8 +271,12 @@ func (in *instance) closeReaders() {
 func (in *instance) publish() {
 	in.mu.Lock()
 	frame, hasFrame, lastAt, problem := in.frame, in.hasFrame, in.lastAt, in.problem
+	staleAfter := in.staleAfter
 	device := in.device
 	in.mu.Unlock()
+	if staleAfter <= 0 {
+		staleAfter = 15 * time.Second
+	}
 
 	if device == "" {
 		device = "无线鼠标"
@@ -283,7 +294,7 @@ func (in *instance) publish() {
 	}
 
 	age := now.Sub(lastAt)
-	stale := age > 15*time.Second
+	stale := age > staleAfter
 	switch {
 	case stale:
 		snap.Status = core.StatusOffline

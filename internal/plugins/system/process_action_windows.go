@@ -42,6 +42,10 @@ func TerminatePIDs(expectedName string, pids []uint32) error {
 			continue
 		}
 		actualPath := processImagePath(h)
+		if actualPath == "" {
+			closeHandle(h)
+			continue
+		}
 		actualName := programName(filepath.Base(actualPath))
 		if actualName == "" || !strings.EqualFold(actualName, expected) || core.IsProtectedProcess(actualName) {
 			closeHandle(h)

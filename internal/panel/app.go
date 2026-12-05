@@ -83,13 +83,14 @@ type App struct {
 	// confirmKill holds the program name awaiting a second click to terminate.
 	confirmKill   string
 	confirmKillAt time.Time
-	// confirmKillPort holds the port number awaiting a second click to release.
-	confirmKillPort   uint16
+	// confirmKillPort holds the (port, pid) pair awaiting a second click to release.
+	confirmKillPort   portConfirmKey
 	confirmKillPortAt time.Time
 
 	netDiagMu      sync.Mutex
 	netDiag        core.NetDiag
 	netDiagLoading bool
+	netDiagGen     uint64
 
 	// procSortByCPU switches the process card between memory order (default)
 	// and CPU order when the user clicks the column header.
@@ -154,6 +155,8 @@ func (a *App) SetSelected(id string) {
 	if id == SettingsPage {
 		a.detailTarget = ""
 		a.confirmKill = ""
+		a.confirmKillPort = portConfirmKey{}
+		a.procFilter = ""
 	}
 	if id != SettingsPage {
 		a.Host.SetLastInstance(id)
@@ -197,6 +200,8 @@ func (a *App) SetMini(on bool) {
 	if on {
 		a.detailTarget = ""
 		a.confirmKill = ""
+		a.confirmKillPort = portConfirmKey{}
+		a.procFilter = ""
 	}
 	if a.OnMini != nil {
 		a.OnMini(on)
@@ -207,7 +212,7 @@ func (a *App) SetMini(on bool) {
 func (a *App) OpenDetail(target string) {
 	a.detailTarget = target
 	a.confirmKill = ""
-	a.confirmKillPort = 0
+	a.confirmKillPort = portConfirmKey{}
 	if target == "reading:net" {
 		a.refreshNetDiag()
 	}
@@ -223,14 +228,19 @@ func (a *App) OpenDetail(target string) {
 func (a *App) CloseDetail() {
 	a.detailTarget = ""
 	a.confirmKill = ""
-	a.confirmKillPort = 0
+	a.confirmKillPort = portConfirmKey{}
 	a.procFilter = ""
 }
 
 // ClearTransient resets transient confirmation state when the window hides.
 func (a *App) ClearTransient() {
 	a.confirmKill = ""
-	a.confirmKillPort = 0
+	a.confirmKillPort = portConfirmKey{}
+}
+
+type portConfirmKey struct {
+	port uint16
+	pid  uint32
 }
 
 // SetNetDiag stores the latest on-demand network diagnostic snapshot safely
@@ -239,6 +249,16 @@ func (a *App) SetNetDiag(d core.NetDiag) {
 	a.netDiagMu.Lock()
 	a.netDiag = d
 	a.netDiagLoading = false
+	a.netDiagMu.Unlock()
+}
+
+// setNetProxyEnabled updates only the proxy toggle flag without disturbing an
+// in-flight diagnostic probe, advancing netDiagGen so stale probe results
+// cannot overwrite the user's new proxy choice.
+func (a *App) setNetProxyEnabled(on bool) {
+	a.netDiagMu.Lock()
+	a.netDiagGen++
+	a.netDiag.ProxyEnabled = on
 	a.netDiagMu.Unlock()
 }
 
@@ -258,8 +278,23 @@ func (a *App) refreshNetDiag() {
 		return
 	}
 	a.netDiagLoading = true
+	a.netDiagGen++
+	gen := a.netDiagGen
 	a.netDiagMu.Unlock()
-	a.OnFetchNetDiag(a.SetNetDiag)
+	a.OnFetchNetDiag(func(d core.NetDiag) {
+		a.netDiagMu.Lock()
+		if a.netDiagGen == gen {
+			a.netDiag = d
+			a.netDiagLoading = false
+		} else {
+			// A newer proxy toggle happened mid-flight: keep the new proxy flag
+			// while still adopting the fresh latency/port readings.
+			d.ProxyEnabled = a.netDiag.ProxyEnabled
+			a.netDiag = d
+			a.netDiagLoading = false
+		}
+		a.netDiagMu.Unlock()
+	})
 }
 
 // sorted puts the monitors in a stable order: by kind, then by name, so the

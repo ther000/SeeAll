@@ -1025,7 +1025,7 @@ func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process) {
 		nameW = 0
 	}
 	sortCol := func(text, label string, w float32, active bool) bool {
-		btn := ui.ButtonBase(c).Label(label).Tooltip("点击按" + text + "排序").Width(w).Justify(ui.End)
+		btn := ui.ButtonBase(c).Label(label).Tooltip("点击按" + text + "排序").Width(w).Shrink(0).Justify(ui.End)
 		col := d.muted
 		if active {
 			col = d.Accent
