@@ -65,13 +65,15 @@ type sampler struct {
 	// graphics processor's load and memory, the processor's clock and the
 	// thermal zones. Its counters are collected once on init so that the first
 	// sample has a rate to report.
-	perf     *pdhQuery
-	netRx    *pdhCounter
-	netTx    *pdhCounter
-	gpuUtil  *pdhCounter
-	vram     *pdhCounter
-	cpuClock *pdhCounter
-	thermal  *pdhCounter
+	perf      *pdhQuery
+	netRx     *pdhCounter
+	netTx     *pdhCounter
+	diskRead  *pdhCounter
+	diskWrite *pdhCounter
+	gpuUtil   *pdhCounter
+	vram      *pdhCounter
+	cpuClock  *pdhCounter
+	thermal   *pdhCounter
 
 	// procs lists the programs running and remembers what they had used at
 	// the previous sample, which is what turns their processor time into a
@@ -149,6 +151,12 @@ func (s *sampler) initPerf() {
 		s.thermal = q.counters[len(q.counters)-1]
 	} else {
 		s.log("system: 没有温度计数器，温度读数不会出现")
+	}
+	if q.addEnglish(`\PhysicalDisk(_Total)\Disk Read Bytes/sec`, false) {
+		s.diskRead = q.counters[len(q.counters)-1]
+	}
+	if q.addEnglish(`\PhysicalDisk(_Total)\Disk Write Bytes/sec`, false) {
+		s.diskWrite = q.counters[len(q.counters)-1]
 	}
 	if len(q.counters) == 0 {
 		q.close()
@@ -233,9 +241,13 @@ func (s *sampler) sampleWith(gpuKey string, includeProcs bool) metrics {
 			if power.BatteryLifeTime != 0xFFFFFFFF {
 				m.BatteryMinutes = int(power.BatteryLifeTime / 60)
 			}
-			// The wear is a property of the battery, read once when the
-			// program started, not a sample.
+			// The wear and cycle count are properties of the battery, read once
+			// when the program started; live power rate is queried per sample.
 			m.HasBatteryHealth, m.BatteryHealth = s.inv.HasBatteryHealth, s.inv.BatteryHealth
+			m.BatteryCycles = s.inv.BatteryCycles
+			if s.inv.BatteryPath != "" {
+				m.BatteryPowerW, m.HasBatteryPower = batteryPowerW(s.inv.BatteryPath)
+			}
 		}
 	}
 
@@ -254,9 +266,9 @@ func (s *sampler) sampleWith(gpuKey string, includeProcs bool) metrics {
 	}
 	m.Volumes = fixedVolumes()
 
-	// The link is read every sample: a laptop moves between Wi-Fi and a cable,
-	// and the badge should follow it.
-	m.NetKind = netKind()
+	// The link, LAN IP and proxy status are read on demand so a laptop switching
+	// networks or toggling a proxy reflects the change immediately.
+	m.NetKind, m.NetIP, m.NetProxy = netStatus()
 
 	// The card is resolved whether or not the counters opened: a choice the
 	// machine cannot honour is worth saying even when nothing can be counted.
@@ -264,6 +276,7 @@ func (s *sampler) sampleWith(gpuKey string, includeProcs bool) metrics {
 	if s.perf != nil && s.perf.refresh() {
 		net := s.sampleNet()
 		m.NetRxRate, m.NetTxRate = net[0], net[1]
+		s.sampleDiskIO(&m)
 		s.sampleGPU(&m, card, found, gpuKey)
 		s.sampleClock(&m)
 		s.sampleTemp(&m)
@@ -293,6 +306,23 @@ func (s *sampler) sampleNet() [2]float64 {
 		net[1] += in.Value
 	}
 	return net
+}
+
+// sampleDiskIO reads total physical disk read and write throughput.
+func (s *sampler) sampleDiskIO(m *metrics) {
+	rd, okR := s.perf.value(s.diskRead)
+	wr, okW := s.perf.value(s.diskWrite)
+	if !okR && !okW {
+		return
+	}
+	if rd < 0 {
+		rd = 0
+	}
+	if wr < 0 {
+		wr = 0
+	}
+	m.HasDiskIO = true
+	m.DiskReadRate, m.DiskWriteRate = rd, wr
 }
 
 // sampleGPU fills the graphics numbers for the card the settings name.

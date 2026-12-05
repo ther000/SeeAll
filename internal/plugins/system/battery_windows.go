@@ -3,6 +3,7 @@
 package system
 
 import (
+	"math"
 	"syscall"
 	"unsafe"
 )
@@ -32,13 +33,41 @@ const (
 
 	ioctlBatteryQueryTag         = 0x294040
 	ioctlBatteryQueryInformation = 0x294044
+	ioctlBatteryQueryStatus      = 0x29404C
 
 	batteryInformationLevel = 0
+	batteryUnknownRate      = -2147483648 // 0x80000000 (BATTERY_UNKNOWN_RATE)
 
 	genericRead        = 0x80000000
 	fileShareReadWrite = 0x00000003
 	openExisting       = 3
 )
+
+// batteryWaitStatus is BATTERY_WAIT_STATUS, input of IOCTL_BATTERY_QUERY_STATUS.
+type batteryWaitStatus struct {
+	BatteryTag   uint32
+	Timeout      uint32
+	PowerState   uint32
+	LowCapacity  uint32
+	HighCapacity uint32
+}
+
+// batteryStatus is BATTERY_STATUS, output of IOCTL_BATTERY_QUERY_STATUS.
+type batteryStatus struct {
+	PowerState uint32
+	Capacity   uint32
+	Voltage    uint32
+	Rate       int32 // mW: positive = charging, negative = discharging
+}
+
+// batteryMeta holds static battery facts read once at startup plus the device
+// path used to poll live power rate without re-enumerating PnP interfaces.
+type batteryMeta struct {
+	Path      string
+	Health    float64
+	HasHealth bool
+	Cycles    int
+}
 
 // batteryQueryInformation is the input of IOCTL_BATTERY_QUERY_INFORMATION.
 type batteryQueryInformation struct {
@@ -61,15 +90,22 @@ type batteryInformation struct {
 	CyclesCount         uint32
 }
 
+// batteryMetadata reads static battery properties (wear health, cycle count)
+// and remembers the device interface path for live power queries.
+func batteryMetadata() batteryMeta {
+	for _, path := range batteryInterfaces() {
+		if meta, ok := batteryMetadataAt(path); ok {
+			return meta
+		}
+	}
+	return batteryMeta{}
+}
+
 // batteryHealth reads how much of its original capacity the battery still
 // holds, and reports false when the machine has no battery that says.
 func batteryHealth() (float64, bool) {
-	for _, path := range batteryInterfaces() {
-		if health, ok := batteryHealthAt(path); ok {
-			return health, true
-		}
-	}
-	return 0, false
+	m := batteryMetadata()
+	return m.Health, m.HasHealth
 }
 
 // batteryInterfaces lists the battery device interfaces the machine has.
@@ -104,8 +140,58 @@ func batteryInterfaces() []string {
 	return out
 }
 
-// batteryHealthAt opens one battery and asks it for the pair of capacities.
-func batteryHealthAt(path string) (float64, bool) {
+// batteryMetadataAt opens one battery and asks it for capacities and cycles.
+func batteryMetadataAt(path string) (batteryMeta, bool) {
+	p, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return batteryMeta{}, false
+	}
+	handle, _, _ := procCreateFileW.Call(uintptr(unsafe.Pointer(p)), genericRead,
+		fileShareReadWrite, 0, openExisting, 0, 0)
+	if handle == 0 || handle == invalidHandleValue {
+		return batteryMeta{}, false
+	}
+	defer procCloseHandle.Call(handle)
+
+	var returned uint32
+	var tag, noWait uint32
+	if ok, _, _ := procDeviceIoControl.Call(handle, ioctlBatteryQueryTag,
+		uintptr(unsafe.Pointer(&noWait)), unsafe.Sizeof(noWait),
+		uintptr(unsafe.Pointer(&tag)), unsafe.Sizeof(tag),
+		uintptr(unsafe.Pointer(&returned)), 0); ok == 0 {
+		return batteryMeta{}, false
+	}
+
+	query := batteryQueryInformation{BatteryTag: tag, InformationLevel: batteryInformationLevel}
+	var info batteryInformation
+	if ok, _, _ := procDeviceIoControl.Call(handle, ioctlBatteryQueryInformation,
+		uintptr(unsafe.Pointer(&query)), unsafe.Sizeof(query),
+		uintptr(unsafe.Pointer(&info)), unsafe.Sizeof(info),
+		uintptr(unsafe.Pointer(&returned)), 0); ok == 0 {
+		return batteryMeta{}, false
+	}
+
+	meta := batteryMeta{Path: path, Cycles: int(info.CyclesCount)}
+	if info.DesignedCapacity > 0 && info.FullChargedCapacity > 0 {
+		health := 100 * float64(info.FullChargedCapacity) / float64(info.DesignedCapacity)
+		// A driver that reports the two capacities the wrong way round would make
+		// the battery look newer than it is; past 150% the numbers are not a
+		// health reading.
+		if health > 0 && health <= 150 {
+			meta.Health = health
+			meta.HasHealth = true
+		}
+	}
+	return meta, true
+}
+
+// batteryPowerW queries live charge/discharge wattage (+ charging, - discharging)
+// from the battery class driver. Returns false if the firmware reports unknown
+// or out-of-range rates.
+func batteryPowerW(path string) (float64, bool) {
+	if path == "" {
+		return 0, false
+	}
 	p, err := syscall.UTF16PtrFromString(path)
 	if err != nil {
 		return 0, false
@@ -117,9 +203,6 @@ func batteryHealthAt(path string) (float64, bool) {
 	}
 	defer procCloseHandle.Call(handle)
 
-	// The tag names the battery's current state; the information query below
-	// is refused without it. A zero timeout asks for the state now rather
-	// than waiting for the battery to change.
 	var returned uint32
 	var tag, noWait uint32
 	if ok, _, _ := procDeviceIoControl.Call(handle, ioctlBatteryQueryTag,
@@ -129,23 +212,20 @@ func batteryHealthAt(path string) (float64, bool) {
 		return 0, false
 	}
 
-	query := batteryQueryInformation{BatteryTag: tag, InformationLevel: batteryInformationLevel}
-	var info batteryInformation
-	if ok, _, _ := procDeviceIoControl.Call(handle, ioctlBatteryQueryInformation,
-		uintptr(unsafe.Pointer(&query)), unsafe.Sizeof(query),
-		uintptr(unsafe.Pointer(&info)), unsafe.Sizeof(info),
+	wait := batteryWaitStatus{BatteryTag: tag}
+	var st batteryStatus
+	if ok, _, _ := procDeviceIoControl.Call(handle, ioctlBatteryQueryStatus,
+		uintptr(unsafe.Pointer(&wait)), unsafe.Sizeof(wait),
+		uintptr(unsafe.Pointer(&st)), unsafe.Sizeof(st),
 		uintptr(unsafe.Pointer(&returned)), 0); ok == 0 {
 		return 0, false
 	}
-	if info.DesignedCapacity == 0 || info.FullChargedCapacity == 0 {
+	if st.Rate == batteryUnknownRate {
 		return 0, false
 	}
-	health := 100 * float64(info.FullChargedCapacity) / float64(info.DesignedCapacity)
-	// A driver that reports the two capacities the wrong way round would make
-	// the battery look newer than it is; past 150% the numbers are not a
-	// health reading.
-	if health <= 0 || health > 150 {
+	watts := float64(st.Rate) / 1000.0
+	if math.Abs(watts) > 300 {
 		return 0, false
 	}
-	return health, true
+	return watts, true
 }

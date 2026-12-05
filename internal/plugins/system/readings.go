@@ -141,18 +141,32 @@ func diskReading(m metrics) (core.Reading, bool) {
 	}
 	used := math.Max(0, m.DiskTotal-m.DiskFree)
 	usedPercent := 100 * used / m.DiskTotal
+	details := []core.Fact{
+		{Label: "系统盘", Value: m.DiskDrive},
+		{Label: "可用空间", Value: core.FormatBytes(m.DiskFree)},
+		{Label: "已用空间", Value: core.FormatBytes(used) + "（" + percentText(usedPercent) + "）"},
+		{Label: "总容量", Value: core.FormatBytes(m.DiskTotal)},
+	}
+	tip := volumesTooltip(m.Volumes)
+	if m.HasDiskIO {
+		details = append(details,
+			core.Fact{Label: "实时读取", Value: rateText(m.DiskReadRate)},
+			core.Fact{Label: "实时写入", Value: rateText(m.DiskWriteRate)},
+		)
+		ioLine := fmt.Sprintf("实时读写：读 %s · 写 %s", rateText(m.DiskReadRate), rateText(m.DiskWriteRate))
+		if tip != "" {
+			tip = ioLine + "\n" + tip
+		} else {
+			tip = ioLine
+		}
+	}
 	return core.Reading{
 		ID: "disk", Label: "可用空间", Value: m.DiskFree, Unit: core.UnitBytes,
 		Severity: diskSeverity(usedPercent),
 		Badge:    diskBadge(m.DiskDrive, m.DiskLabel, m.DiskTotal),
 		Detail:   "已用 " + core.FormatBytes(used) + " · " + percentText(usedPercent),
-		Tooltip:  volumesTooltip(m.Volumes),
-		Details: []core.Fact{
-			{Label: "系统盘", Value: m.DiskDrive},
-			{Label: "可用空间", Value: core.FormatBytes(m.DiskFree)},
-			{Label: "已用空间", Value: core.FormatBytes(used) + "（" + percentText(usedPercent) + "）"},
-			{Label: "总容量", Value: core.FormatBytes(m.DiskTotal)},
-		},
+		Tooltip:  tip,
+		Details:  details,
 	}, true
 }
 
@@ -182,6 +196,22 @@ func volumesTooltip(vols []core.Volume) string {
 // network, not two, and the upload rate is the second line of it.
 func netReading(m metrics) core.Reading {
 	badge := netBadge(m.NetKind)
+	details := []core.Fact{
+		{Label: "出口类型", Value: badge},
+		{Label: "实时下载", Value: rateText(m.NetRxRate)},
+		{Label: "实时上传", Value: rateText(m.NetTxRate)},
+	}
+	var tipParts []string
+	if m.NetIP != "" {
+		details = append(details, core.Fact{Label: "内网 IP", Value: m.NetIP})
+		tipParts = append(tipParts, "内网 IP "+m.NetIP)
+	}
+	if m.NetProxy != "" {
+		details = append(details, core.Fact{Label: "系统代理", Value: m.NetProxy})
+		tipParts = append(tipParts, "代理 "+m.NetProxy)
+	} else {
+		details = append(details, core.Fact{Label: "系统代理", Value: "未开启"})
+	}
 	return core.Reading{
 		ID: "net", Label: "网络",
 		// The number is the download rate, which is what a chart of this card
@@ -190,11 +220,8 @@ func netReading(m metrics) core.Reading {
 		Severity: core.SeverityNone,
 		Badge:    badge,
 		Detail:   "上传 " + rateText(m.NetTxRate),
-		Details: []core.Fact{
-			{Label: "出口类型", Value: badge},
-			{Label: "实时下载", Value: rateText(m.NetRxRate)},
-			{Label: "实时上传", Value: rateText(m.NetTxRate)},
-		},
+		Tooltip:  strings.Join(tipParts, " · "),
+		Details:  details,
 	}
 }
 
@@ -250,8 +277,14 @@ func batteryReading(m metrics) (core.Reading, bool) {
 	default:
 		details = append(details, core.Fact{Label: "电源状态", Value: "电池供电"})
 	}
+	if m.HasBatteryPower {
+		details = append(details, core.Fact{Label: "实时功率", Value: powerText(m.BatteryPowerW)})
+	}
 	if m.HasBatteryHealth && m.BatteryHealth > 0 {
 		details = append(details, core.Fact{Label: "电池健康", Value: percentText(m.BatteryHealth)})
+	}
+	if m.BatteryCycles > 0 {
+		details = append(details, core.Fact{Label: "循环次数", Value: fmt.Sprintf("%d 次", m.BatteryCycles)})
 	}
 	return core.Reading{
 		ID: "battery", Label: "电池", Value: m.BatteryPercent, Unit: core.UnitPercent,
@@ -375,19 +408,45 @@ func batteryBadge(m metrics) string {
 // is only worth writing for a machine running on its battery.
 func batteryDetail(m metrics) string {
 	wearKnown := m.HasBatteryHealth && m.BatteryHealth > 0
+	watt := ""
+	if m.HasBatteryPower && math.Abs(m.BatteryPowerW) >= 0.5 {
+		watt = powerText(m.BatteryPowerW)
+	}
 	switch {
 	case m.Charging && m.BatteryPercent >= 99:
 		if wearKnown {
 			return "已充满"
 		}
 	case m.Charging:
+		if wearKnown && watt != "" {
+			return "充电中 · " + watt
+		}
 		if wearKnown {
 			return "充电中"
 		}
+		return watt
 	case m.BatteryMinutes > 0:
-		return spellMinutes(m.BatteryMinutes) + "续航"
+		base := spellMinutes(m.BatteryMinutes) + "续航"
+		if watt != "" {
+			return spellMinutes(m.BatteryMinutes) + " · " + watt
+		}
+		return base
+	default:
+		return watt
 	}
 	return ""
+}
+
+// powerText formats live battery wattage with an explicit sign ("+45.2 W" or
+// "-11.4 W") so charging and discharging read unambiguously at a glance.
+func powerText(watts float64) string {
+	if math.Abs(watts) < 0.05 {
+		return "0 W"
+	}
+	if watts > 0 {
+		return fmt.Sprintf("+%.1f W", watts)
+	}
+	return fmt.Sprintf("-%.1f W", -watts)
 }
 
 // spellMinutes writes a span of minutes as "3 小时 12 分", which reads as a

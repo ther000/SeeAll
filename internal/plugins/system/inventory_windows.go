@@ -19,6 +19,7 @@ var advapi32 = syscall.NewLazyDLL("advapi32.dll")
 var procRegGetValueW = advapi32.NewProc("RegGetValueW")
 
 const (
+	hkeyCurrentUser  = 0x80000001
 	hkeyLocalMachine = 0x80000002
 
 	rrfRTRegSz    = 0x00000002
@@ -46,6 +47,8 @@ type inventory struct {
 	// without a battery that reports both numbers.
 	BatteryHealth    float64
 	HasBatteryHealth bool
+	BatteryCycles    int
+	BatteryPath      string
 }
 
 // readInventory reads what the machine says about itself.
@@ -75,7 +78,9 @@ func readInventory() inventory {
 	}
 	inv.Drive, inv.DrivePath = drive, drive+`\`
 
-	inv.BatteryHealth, inv.HasBatteryHealth = batteryHealth()
+	bmeta := batteryMetadata()
+	inv.BatteryHealth, inv.HasBatteryHealth = bmeta.Health, bmeta.HasHealth
+	inv.BatteryCycles, inv.BatteryPath = bmeta.Cycles, bmeta.Path
 	return inv
 }
 
@@ -83,6 +88,14 @@ func readInventory() inventory {
 // there. The registry is the machine's own word, and a key that moved between
 // releases is a fact the page leaves out rather than one it guesses.
 func regString(key, name string) string {
+	return regStringRoot(hkeyLocalMachine, key, name)
+}
+
+func regCurrentUserString(key, name string) string {
+	return regStringRoot(hkeyCurrentUser, key, name)
+}
+
+func regStringRoot(root uintptr, key, name string) string {
 	sub, err := syscall.UTF16PtrFromString(key)
 	if err != nil {
 		return ""
@@ -93,7 +106,7 @@ func regString(key, name string) string {
 	}
 	buf := make([]uint16, 512)
 	size := uint32(len(buf) * 2)
-	status, _, _ := procRegGetValueW.Call(hkeyLocalMachine,
+	status, _, _ := procRegGetValueW.Call(root,
 		uintptr(unsafe.Pointer(sub)), uintptr(unsafe.Pointer(value)),
 		rrfRTRegSz, 0,
 		uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)))
@@ -105,6 +118,14 @@ func regString(key, name string) string {
 
 // regDword reads a number value, or 0 when it is not there.
 func regDword(key, name string) int {
+	return regDwordRoot(hkeyLocalMachine, key, name)
+}
+
+func regCurrentUserDword(key, name string) int {
+	return regDwordRoot(hkeyCurrentUser, key, name)
+}
+
+func regDwordRoot(root uintptr, key, name string) int {
 	sub, err := syscall.UTF16PtrFromString(key)
 	if err != nil {
 		return 0
@@ -115,7 +136,7 @@ func regDword(key, name string) int {
 	}
 	var out uint32
 	size := uint32(unsafe.Sizeof(out))
-	status, _, _ := procRegGetValueW.Call(hkeyLocalMachine,
+	status, _, _ := procRegGetValueW.Call(root,
 		uintptr(unsafe.Pointer(sub)), uintptr(unsafe.Pointer(value)),
 		rrfRTRegDword, 0,
 		uintptr(unsafe.Pointer(&out)), uintptr(unsafe.Pointer(&size)))

@@ -1,6 +1,7 @@
 package system
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -374,5 +375,75 @@ func TestMemoryPressureIsWorded(t *testing.T) {
 		if got := memPressure(percent); got != want {
 			t.Errorf("memPressure(%v) = %q, want %q", percent, got, want)
 		}
+	}
+}
+
+func TestBatteryPowerAndCyclesAppearInReading(t *testing.T) {
+	charging := metrics{
+		HasBattery: true, BatteryPercent: 62, Charging: true,
+		HasBatteryHealth: true, BatteryHealth: 85, BatteryCycles: 128,
+		HasBatteryPower: true, BatteryPowerW: 45.2,
+	}
+	r, ok := batteryReading(charging)
+	if !ok {
+		t.Fatal("batteryReading returned false")
+	}
+	if r.Detail != "充电中 · +45.2 W" {
+		t.Errorf("charging detail = %q, want %q", r.Detail, "充电中 · +45.2 W")
+	}
+	hasWatt, hasCycles := false, false
+	for _, f := range r.Details {
+		if f.Label == "实时功率" && f.Value == "+45.2 W" {
+			hasWatt = true
+		}
+		if f.Label == "循环次数" && f.Value == "128 次" {
+			hasCycles = true
+		}
+	}
+	if !hasWatt || !hasCycles {
+		t.Errorf("battery details missing power/cycles: %+v", r.Details)
+	}
+
+	draining := metrics{
+		HasBattery: true, BatteryPercent: 55, Charging: false,
+		BatteryMinutes: 192, HasBatteryPower: true, BatteryPowerW: -11.4,
+	}
+	r2, _ := batteryReading(draining)
+	if r2.Detail != "3 小时 12 分 · -11.4 W" {
+		t.Errorf("draining detail = %q, want %q", r2.Detail, "3 小时 12 分 · -11.4 W")
+	}
+}
+
+func TestDiskIOAndNetworkIPProxyDetails(t *testing.T) {
+	m := fullMetrics()
+	m.HasDiskIO = true
+	m.DiskReadRate = 24 * 1024 * 1024
+	m.DiskWriteRate = 8 * 1024 * 1024
+	m.NetIP = "192.168.1.24"
+	m.NetProxy = "127.0.0.1:7890"
+
+	dr, ok := diskReading(m)
+	if !ok {
+		t.Fatal("diskReading returned false")
+	}
+	if !strings.Contains(dr.Tooltip, "读 24 MB/s") || !strings.Contains(dr.Tooltip, "写 8 MB/s") {
+		t.Errorf("disk tooltip missing live IO: %q", dr.Tooltip)
+	}
+
+	nr := netReading(m)
+	if !strings.Contains(nr.Tooltip, "192.168.1.24") || !strings.Contains(nr.Tooltip, "127.0.0.1:7890") {
+		t.Errorf("net tooltip missing IP/proxy: %q", nr.Tooltip)
+	}
+	hasIP, hasProxy := false, false
+	for _, f := range nr.Details {
+		if f.Label == "内网 IP" && f.Value == "192.168.1.24" {
+			hasIP = true
+		}
+		if f.Label == "系统代理" && f.Value == "127.0.0.1:7890" {
+			hasProxy = true
+		}
+	}
+	if !hasIP || !hasProxy {
+		t.Errorf("net details missing IP/proxy: %+v", nr.Details)
 	}
 }

@@ -30,9 +30,9 @@ func TestTheMachineSamplesItself(t *testing.T) {
 
 	t.Logf("cpu=%q clock=%.0fMHz threads=%d uptime=%v", m.CPUName, m.CPUClockMHz, m.Threads, core.FormatSpan(m.Uptime))
 	t.Logf("mem=%.2fGB/%.2fGB (%.0f%%) os=%q platform=%q", m.MemUsed/(1<<30), m.MemTotal/(1<<30), m.MemUsedPercent, m.OSName, m.Platform)
-	t.Logf("disk=%v %q label=%q free=%.1fGB total=%.1fGB", m.HasDisk, m.DiskDrive, m.DiskLabel, m.DiskFree/(1<<30), m.DiskTotal/(1<<30))
-	t.Logf("temp=%v %.1f°C gpuTemp=%v net=%q", m.HasTemp, m.TempC, m.HasGPUTemp, m.NetKind)
-	t.Logf("battery=%v %.0f%% charging=%v health=%v %.0f%%", m.HasBattery, m.BatteryPercent, m.Charging, m.HasBatteryHealth, m.BatteryHealth)
+	t.Logf("disk=%v %q label=%q free=%.1fGB total=%.1fGB io=%v r=%.0fB/s w=%.0fB/s", m.HasDisk, m.DiskDrive, m.DiskLabel, m.DiskFree/(1<<30), m.DiskTotal/(1<<30), m.HasDiskIO, m.DiskReadRate, m.DiskWriteRate)
+	t.Logf("temp=%v %.1f°C gpuTemp=%v net=%q ip=%q proxy=%q", m.HasTemp, m.TempC, m.HasGPUTemp, m.NetKind, m.NetIP, m.NetProxy)
+	t.Logf("battery=%v %.0f%% charging=%v health=%v %.0f%% cycles=%d power=%v %.1fW", m.HasBattery, m.BatteryPercent, m.Charging, m.HasBatteryHealth, m.BatteryHealth, m.BatteryCycles, m.HasBatteryPower, m.BatteryPowerW)
 	t.Logf("cpu load %.1f%% (first sample %.1f%%), %d processes, sample took %v", m.CPUPercent, first.CPUPercent, len(m.Processes), elapsed)
 	if len(m.Processes) > 0 {
 		top := topProcesses(m.Processes, 3)

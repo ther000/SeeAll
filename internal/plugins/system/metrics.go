@@ -43,10 +43,17 @@ type metrics struct {
 	DiskFree  float64
 	// Volumes lists all fixed local volumes on the machine for hover and detail views.
 	Volumes []core.Volume
+	// DiskReadRate and DiskWriteRate are total physical disk throughput in bytes/sec.
+	HasDiskIO     bool
+	DiskReadRate  float64
+	DiskWriteRate float64
 
 	// NetKind names the link the machine is using: "Wi-Fi", "以太网", or ""
-	// when no adapter is up.
-	NetKind string
+	// when no adapter is up. NetIP is the primary IPv4 LAN address and NetProxy
+	// describes an active system proxy or TUN tunnel when present.
+	NetKind  string
+	NetIP    string
+	NetProxy string
 
 	HasBattery     bool
 	BatteryPercent float64
@@ -58,6 +65,11 @@ type metrics struct {
 	// battery does not report both numbers.
 	HasBatteryHealth bool
 	BatteryHealth    float64
+	// BatteryCycles is the firmware-reported charge cycle count (0 when unknown).
+	BatteryCycles int
+	// BatteryPowerW is live battery power in watts (+ charging, - discharging).
+	HasBatteryPower bool
+	BatteryPowerW   float64
 
 	// NetRxRate and NetTxRate are the bytes per second the machine is
 	// receiving and sending, over every interface that is not a loopback.

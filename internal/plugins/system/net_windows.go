@@ -3,6 +3,8 @@
 package system
 
 import (
+	"net"
+	"strings"
 	"syscall"
 	"unsafe"
 )
@@ -59,29 +61,107 @@ type adapterPrefix struct {
 	OperStatus            uint32
 }
 
+const internetSettingsKey = `Software\Microsoft\Windows\CurrentVersion\Internet Settings`
+
+// netStatus reports the active link kind ("Wi-Fi" / "以太网"), the primary LAN
+// IPv4 address, and whether a Windows system proxy or TUN tunnel is active.
+func netStatus() (kind, ip, proxy string) {
+	adapters := networkAdapters()
+	var bestIdx uint32
+	var hasBest bool
+	var bestIsTunnel bool
+	if len(adapters) > 0 {
+		if best, ok := bestInterfaceIndex(); ok {
+			bestIdx, hasBest = best, true
+			for _, a := range adapters {
+				if a.IfIndex == best {
+					kind = linkName(a)
+					bestIsTunnel = a.OperStatus == ifOperStatusUp && a.IfType == ifTypeTunnel
+					break
+				}
+			}
+		}
+		if kind == "" {
+			for _, a := range adapters {
+				if a.OperStatus == ifOperStatusUp && a.IfType != ifTypeLoopback && a.IfType != ifTypeTunnel {
+					if name := linkName(a); name != "" {
+						kind = name
+						if !hasBest || bestIsTunnel {
+							bestIdx, hasBest = a.IfIndex, true
+						}
+						break
+					}
+				}
+			}
+		}
+	}
+	if hasBest {
+		ip = interfaceIPv4(int(bestIdx))
+	}
+	if ip == "" {
+		ip = fallbackLANIPv4()
+	}
+	proxy = systemProxyStatus(bestIsTunnel)
+	return kind, ip, proxy
+}
+
 // netKind names the link carrying the machine's traffic, or "" when no adapter
 // is up. A machine with only a tunnel up has no wired or wireless link to
 // name, and the card then says "全部网卡".
 func netKind() string {
-	adapters := networkAdapters()
-	if len(adapters) == 0 {
+	kind, _, _ := netStatus()
+	return kind
+}
+
+func interfaceIPv4(index int) string {
+	iface, err := net.InterfaceByIndex(index)
+	if err != nil {
 		return ""
 	}
-	if best, ok := bestInterfaceIndex(); ok {
-		for _, a := range adapters {
-			if a.IfIndex == best {
-				return linkName(a)
-			}
+	addrs, err := iface.Addrs()
+	if err != nil {
+		return ""
+	}
+	for _, addr := range addrs {
+		ipNet, ok := addr.(*net.IPNet)
+		if !ok || ipNet.IP == nil {
+			continue
+		}
+		v4 := ipNet.IP.To4()
+		if v4 == nil || v4.IsLoopback() || v4.IsLinkLocalUnicast() {
+			continue
+		}
+		return v4.String()
+	}
+	return ""
+}
+
+func fallbackLANIPv4() string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return ""
+	}
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		if ip := interfaceIPv4(iface.Index); ip != "" {
+			return ip
 		}
 	}
-	// Windows could not say which route it uses: the first adapter that is
-	// really up answers the same question, less exactly.
-	for _, a := range adapters {
-		if a.OperStatus == ifOperStatusUp && a.IfType != ifTypeLoopback && a.IfType != ifTypeTunnel {
-			if name := linkName(a); name != "" {
-				return name
-			}
+	return ""
+}
+
+func systemProxyStatus(tunnelRoute bool) string {
+	if regCurrentUserDword(internetSettingsKey, "ProxyEnable") != 0 {
+		server := strings.TrimSpace(regCurrentUserString(internetSettingsKey, "ProxyServer"))
+		if server != "" {
+			return server
 		}
+		return "已开启"
+	}
+	if tunnelRoute {
+		return "TUN 通道"
 	}
 	return ""
 }
