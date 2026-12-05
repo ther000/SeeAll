@@ -413,6 +413,41 @@ func WriteConfig(intf Interface, payload []byte) error {
 	return nil
 }
 
+// SendOutputReport writes a complete HID output report (first byte = report ID)
+// to a collection, padding or sizing it to the interface's OutputReportByteLength
+// when needed, and closes the write handle immediately after the call.
+func SendOutputReport(intf Interface, report []byte) error {
+	if len(report) == 0 {
+		return fmt.Errorf("空报告")
+	}
+	outLen := int(intf.OutputReportByteLength)
+	if outLen <= 0 {
+		outLen = len(report)
+	}
+	if len(report) > outLen {
+		return fmt.Errorf("报告长度 %d 超过上限 %d", len(report), outLen)
+	}
+	buf := make([]byte, outLen)
+	copy(buf, report)
+
+	handle, err := openDevice(intf.Path, genericWrite, 0)
+	if err != nil {
+		return fmt.Errorf("打开写入通道失败（%v）", err)
+	}
+	defer syscall.CloseHandle(handle)
+
+	var written uint32
+	if err := syscall.WriteFile(handle, buf, &written, nil); err != nil {
+		// Fall back to HidD_SetOutputReport for receivers that accept control-pipe reports.
+		if ok, _, callErr := procHidDSetOutputReport.Call(
+			uintptr(handle), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)),
+		); ok == 0 {
+			return fmt.Errorf("发送输出报告失败（%v / %v）", err, callErr)
+		}
+	}
+	return nil
+}
+
 // RapooReportID is the report ID of a Rapoo vendor collection, by the length
 // of its output buffer: 32 bytes is 0xBA, 12 bytes 0xBC, 7 bytes 0xBB.
 func RapooReportID(outputReportByteLength int) byte {

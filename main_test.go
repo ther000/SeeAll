@@ -132,4 +132,25 @@ func TestTrayAlertOverrideTakesPriority(t *testing.T) {
 	if !ok || st.Level != 91 {
 		t.Fatalf("alert override with 91°C critical temp = (%+v, %v), want 91", st, ok)
 	}
+
+	// Healthy system + service outage -> service online percentage takes over in red.
+	h.Inject("system", core.Snapshot{
+		Status: core.StatusOK,
+		Health: 90,
+		Readings: []core.Reading{
+			{ID: "cpu", Value: 18, Unit: core.UnitPercent, Severity: core.SeverityOK},
+			{ID: "temp", Value: 54, Text: "54°C", Severity: core.SeverityOK},
+		},
+	})
+	h.Inject("services", core.Snapshot{
+		Status:  core.StatusError,
+		Primary: "online",
+		Readings: []core.Reading{
+			{ID: "online", Label: "在线", Value: 50, Unit: core.UnitPercent, Text: "1/2", Severity: core.SeverityCritical},
+		},
+	})
+	st, ok = trayMetric(h.Instances(), app.TrayCPU, true, true)
+	if !ok || st.Level != 50 {
+		t.Fatalf("service outage alert takeover = (%+v, %v), want level 50", st, ok)
+	}
 }

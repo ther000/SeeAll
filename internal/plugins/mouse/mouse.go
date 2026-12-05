@@ -113,7 +113,9 @@ func (in *instance) loop(quit <-chan struct{}) {
 // brand it is. The frame parser is the arbiter — a collection that does not
 // send a state frame never becomes a reading.
 func (in *instance) ensureReaders() {
-	intfs, err := hid.Enumerate(IsBatteryChannel)
+	intfs, err := hid.Enumerate(func(i hid.Interface) bool {
+		return IsBatteryChannel(i) || IsLogitechHIDPP(i)
+	})
 	if err != nil {
 		in.fail(fmt.Sprintf("枚举 HID 设备失败：%v", err))
 		return
@@ -150,7 +152,11 @@ func (in *instance) ensureReaders() {
 		in.problem = ""
 		in.mu.Unlock()
 		in.wg.Add(1)
-		go in.read(reader, name)
+		if IsLogitechHIDPP(intf) {
+			go in.readLogitech(reader, intf, name)
+		} else {
+			go in.read(reader, name)
+		}
 		if problemCleared != "" {
 			in.publish()
 		}

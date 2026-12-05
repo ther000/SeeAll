@@ -7,6 +7,14 @@
 
 ### 新增
 
+- **轻量服务探活插件与罗技 HID++ 2.0 外设协议**：
+  - **服务探活插件**（`internal/plugins/services`，`KindNetwork` 分组）：支持在设置页配置常用 HTTP(S)
+    网址或本地 `host:port`（支持 `名称=地址`），默认留空停用不占仪表盘位；启用后后台每 30 秒并发探活，
+    主卡显示在线数与平均延迟，详情页列出逐项状态，任一服务不可达时自动触发托盘圆环标红接管；
+  - **罗技 HID++ 2.0 无线接收器支持**（`internal/plugins/mouse/logitech.go`）：在保留雷柏 2.4G
+    被动广播的基础上，自动识别 Logitech Unifying / Bolt / Lightspeed 接收器（`0x046D`），支持
+    Unified Battery (`0x1004`)、Battery Status (`0x1000`) 与 Battery Voltage (`0x1001`) 三种标准
+    HID++ 2.0 电量特征。
 - **网络详情页升级为排障与端口速查台**：
   - **一键开关系统代理**：在网络详情页直接读写 `HKCU\...\Internet Settings\ProxyEnable` 并通过
     `WinINet` 广播刷新（未配置代理地址时拒绝误开）；

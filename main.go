@@ -608,6 +608,17 @@ func urgentTrayState(instances []*app.Instance, dark bool) (tray.State, bool) {
 			}
 		}
 	}
+	for _, in := range instances {
+		if in.Manifest().Kind != plugin.KindNetwork {
+			continue
+		}
+		snap := in.Snapshot()
+		if snap.Status == core.StatusError {
+			if r, ok := snap.Lead(); ok {
+				return tray.State{Level: r.Value, Color: severityColor(core.SeverityCritical, dark), Dark: dark}, true
+			}
+		}
+	}
 	return tray.State{}, false
 }
 
