@@ -12,179 +12,199 @@ import (
 	"seeall/internal/core"
 )
 
-// The dashboard is the panel: one page for the whole machine.
+// The dashboard is the panel: one high-contrast obsidian instrument for the
+// whole machine.
 //
-// The sky over the machine leads the top with the score beside it and the
-// machine's facts under them, the machine's six parts in cards under those, and
-// the battery and every other device the panel watches on the row after them —
-// the same size as any other card, because a mouse's level is the same kind of
-// fact as a processor's load. The programs behind the numbers close the page.
-// The only other page is the settings, which the header's gear opens and whose
-// own header leads back.
+// The sky over the machine leads the top with the health score pill and unified
+// utility toolbar beside it, followed by crisp hardware fact capsules, the
+// machine's six telemetry cards plus battery and peripheral device cards in a
+// uniform two-column grid, and the top-process table anchored at the foot.
 //
-// A machine with no service to ask about the sky leads with its own score
-// instead, in the size the sky would have taken, and a machine that does not
-// score itself leads with its name.
-//
-// The sizes below are the ones a 660×1110 panel — the design's own size, which
-// is 440×740 DIPs on a 150% display — holds with nothing pushed out of the
-// window: a lead line, the machine's facts, four rows of cards, the programs,
-// and the room under them. A narrower window keeps every size and gets narrower
-// cards; a display whose whole work area is smaller than the design gets a
-// smaller panel, and its page scrolls.
+// At the 660×1110 px design target (440×740 DIPs at 150% scaling), the entire
+// dashboard fits inside a single viewport with zero scrolling.
 const (
-	// dashGutter is the room a page keeps from its edges, and dashGap the room
-	// between two cards.
-	dashGutter = 16
-	dashGap    = 10
-	// dashBottom is the room the page keeps below its last card.
-	dashBottom = 16
-	// dashCardH is the height of a reading's card: its two lines of text, the
-	// shape of its recent values and the line under them, inside the padding.
-	dashCardH   = 108
-	dashCardPad = 12
-	dashCardR   = 20
-	dashChartH  = 14
-	// dashProcRowH is one program's line in the list, and dashProcPad the room
-	// the list keeps inside its card.
+	dashGutter = Gutter
+	dashGap    = CardGap
+	dashBottom = 14
+
+	dashCardH    = 108
+	dashCardPad  = 12
+	dashCardPadY = 10
+	dashCardR    = cardRadius
+	dashChartH   = 18
+
 	dashProcRowH = 19
 	dashProcPad  = 10
 
-	// dashValueSize is a card's number, dashUnitSize the unit beside it:
-	// the number is the card's subject, the unit only says what it counts.
-	dashValueSize = 28
-	dashUnitSize  = 14
-	dashBadgeSize = 11.5
-	dashLabelSize = 13.5
+	dashValueSize = 26
+	dashUnitSize  = 13
+	dashBadgeSize = 11
+	dashLabelSize = 13
 	dashDetailSZ  = 11.5
 	dashProcSize  = 12.5
-	dashScoreSize = 42
+	dashScoreSize = 40
 	dashNoteSize  = 13
-	// dashActionSize is the header's two icon buttons.
-	dashActionSize = 15
+	dashActionSize = 14.5
 )
 
-// dashPinButtonWidth is how wide the panel must be to carry the pin button in
-// the header. Below it, pin stays reachable from Ctrl+P and the tray menu.
-const dashPinButtonWidth = 400
+// Responsive header thresholds: narrower panels gracefully shed secondary mode
+// toggles (all reachable via keyboard shortcuts and tray menu) while keeping
+// Refresh and Settings always accessible.
+const (
+	dashPinButtonWidth   = 400
+	dashAwakeButtonWidth = 300
+)
 
-// dashAwakeButtonWidth is how wide the panel must be to carry the hold on the
-// screen, the action a small display loses after the pin. The header's floor is
-// the two buttons every page needs, the refresh and the settings: 400×400 DIPs
-// gives the panel 238, where those two are the whole room there is.
-const dashAwakeButtonWidth = 300
-
-// dashMetricIDs are the readings the dashboard makes a card of first, in the
-// order it puts them: the machine's six parts, widest to narrowest. A reading
-// that is not here still gets a card, after these, unless it is one of the
-// values the cards fold in: vram into the GPU's line, uptime into the header's
-// pills, battery into a card of its own after the machine's parts.
 var dashMetricIDs = []string{"cpu", "gpu", "mem", "disk", "net", "temp"}
-
-// dashFolded are the readings another part of the page says already.
 var dashFolded = map[string]bool{"vram": true, "uptime": true, "battery": true}
 
-// dash is the dashboard's look: a canvas of two colors with a warm light at
-// its foot, cards that lift a little off it, and the accents that color a
-// reading by what it measures.
-//
-// The colors are the dashboard's own rather than the desktop appearance's: it
-// is a dark panel by design, so it must not turn into a light one under a
-// light Windows.
+// dash is SeeAll's unified Obsidian Instrument visual system.
 type dash struct {
 	*ui.Theme
 
-	// canvas is the window's background, glow the warm light over its foot.
+	// canvas is the deep obsidian backdrop; glow is the cool zenith light wash
+	// across the top header region.
 	canvas, glow ui.LinearGradient
-	// card is the face of a card, badge and pill the two small surfaces on it.
-	card, badge, pill ui.Color
-	// hairline separates two groups inside a surface.
-	hairline ui.Color
-	// badgeText and pillText are the words on those surfaces.
-	badgeText, pillText ui.Color
-	// scorePill is the surface the machine's score sits on once the weather
-	// has the header: the facts' pill, tinted with the accent.
-	scorePill ui.Color
-	// secondary and muted are the second and third ranks of text.
-	secondary, muted ui.Color
-	// mint, teal, amber, gold and blue color what the cards measure.
-	mint, teal, amber, gold, blue ui.Color
-	// track is the unfilled part of a bar.
-	track ui.Color
+
+	// Layered elevation surfaces: L1 primary card (with top-lit gradient and
+	// hover state), L2 recessed well, L3 badges and pills.
+	card, cardTop, cardBot           ui.Color
+	cardHoverTop, cardHoverBot       ui.Color
+	well, wellBorder                 ui.Color
+	badge, badgeBorder               ui.Color
+	pill, pillBorder                 ui.Color
+	hairline, borderHover            ui.Color
+	glint, shadow                    ui.Color
+	badgeText, pillText              ui.Color
+	scorePill                        ui.Color
+	secondary, muted                 ui.Color
+	mint, teal, amber, gold, blue    ui.Color
+	violet                           ui.Color
+	track, trackBorder               ui.Color
 }
 
-// dashFor builds the dashboard's look and tells the widgets under it to draw
-// their text for a dark surface, so that a button or a scroll bar on this page
-// is the dashboard's too.
+// dashFor builds the unified dark theme and installs it on the UI context so
+// native widgets (switches, selects, inputs, scrollbars, toasts) inherit the
+// exact same obsidian surface tokens.
 func dashFor(c *ui.Context) dash {
 	base := *c.Theme()
 	base.Dark = true
-	base.Background = ui.Hex("#232840")
-	base.Surface = ui.RGBA(255, 255, 255, 0.06)
-	base.SurfaceHover = ui.RGBA(255, 255, 255, 0.1)
-	base.SurfacePressed = ui.RGBA(255, 255, 255, 0.14)
-	base.Border = ui.RGBA(255, 255, 255, 0.1)
-	base.Text = ui.Hex("#edecee")
-	base.TextMuted = ui.Hex("#9a9ba5")
-	base.Accent = ui.Hex("#4fd6a9")
-	base.AccentHover = ui.Hex("#63e0b6")
-	base.AccentPressed = ui.Hex("#3fc79b")
-	base.AccentText = ui.Hex("#0d1f1a")
-	base.Danger = ui.Hex("#f87171")
-	base.Warning = ui.Hex("#d9a26e")
-	base.Success = ui.Hex("#4fd6a9")
-	base.Selection = ui.RGBA(79, 214, 169, 0.3)
-	base.Focus = ui.Hex("#4fd6a9")
-	base.Scrollbar = ui.RGBA(255, 255, 255, 0.2)
-	base.Radius = 10
+	base.Background = ui.Hex("#0b0e14")
+	base.Surface = ui.Hex("#161c27")
+	base.SurfaceHover = ui.Hex("#1e2636")
+	base.SurfacePressed = ui.Hex("#253044")
+	base.Border = ui.Hex("#273245")
+	base.Text = ui.Hex("#f3f6fa")
+	base.TextMuted = ui.Hex("#8391a7")
+	base.Accent = ui.Hex("#34d399")
+	base.AccentHover = ui.Hex("#4ee2ad")
+	base.AccentPressed = ui.Hex("#22bd84")
+	base.AccentText = ui.Hex("#071c14")
+	base.Danger = ui.Hex("#fb7185")
+	base.Warning = ui.Hex("#f59e0b")
+	base.Success = ui.Hex("#34d399")
+	base.Selection = ui.RGBA(52, 211, 153, 0.28)
+	base.Focus = ui.Hex("#34d399")
+	base.Inverse = ui.Hex("#1b2332")
+	base.InverseText = ui.Hex("#f3f6fa")
+	base.Scrollbar = ui.RGBA(148, 163, 184, 0.26)
+	base.ScrollbarWidth = 5
+	base.Radius = controlRadius
 	base.Spacing = 4
 	c.SetTheme(&base)
 
-	d := dash{
+	return dash{
 		Theme: &base,
-		canvas: ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
-			{Color: ui.Hex("#2b2b43"), At: 0},
-			{Color: ui.Hex("#1f2f4b"), At: 1},
+		canvas: ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+			{Color: ui.Hex("#0f141d"), At: 0},
+			{Color: ui.Hex("#0b0e14"), At: 0.38},
+			{Color: ui.Hex("#080a0f"), At: 1},
 		}},
-		glow: ui.LinearGradient{Angle: 172, Stops: []ui.GradientStop{
-			{Color: ui.RGBA(58, 51, 43, 0), At: 0.76},
-			{Color: ui.RGBA(104, 84, 58, 0.85), At: 1},
+		glow: ui.LinearGradient{Angle: 145, Stops: []ui.GradientStop{
+			{Color: ui.RGBA(46, 79, 126, 0.22), At: 0},
+			{Color: ui.RGBA(30, 56, 86, 0.08), At: 0.26},
+			{Color: ui.RGBA(15, 20, 29, 0), At: 0.52},
 		}},
-		card:      ui.RGBA(255, 255, 255, 0.05),
-		badge:     ui.RGBA(255, 255, 255, 0.07),
-		pill:      ui.RGBA(255, 255, 255, 0.05),
-		hairline:  ui.RGBA(255, 255, 255, 0.08),
-		badgeText: ui.Hex("#b9bcc8"),
-		pillText:  ui.Hex("#a9adba"),
-		scorePill: ui.RGBA(79, 214, 169, 0.14),
-		secondary: ui.Hex("#bdbfc6"),
-		muted:     ui.Hex("#9a9ba5"),
-		mint:      ui.Hex("#4fd6a9"),
-		teal:      ui.Hex("#45b394"),
-		amber:     ui.Hex("#d9a26e"),
-		gold:      ui.Hex("#ebd18f"),
-		blue:      ui.Hex("#4a8fe7"),
-		track:     ui.RGBA(255, 255, 255, 0.1),
+		card:         ui.Hex("#131923"),
+		cardTop:      ui.Hex("#171e2a"),
+		cardBot:      ui.Hex("#11161f"),
+		cardHoverTop: ui.Hex("#1d2636"),
+		cardHoverBot: ui.Hex("#151c27"),
+		well:         ui.Hex("#0c1017"),
+		wellBorder:   ui.Hex("#1d2534"),
+		badge:        ui.RGBA(255, 255, 255, 0.055),
+		badgeBorder:  ui.RGBA(255, 255, 255, 0.08),
+		pill:         ui.Hex("#121722"),
+		pillBorder:   ui.Hex("#20293a"),
+		hairline:     ui.Hex("#212a3a"),
+		borderHover:  ui.Hex("#36455e"),
+		glint:        ui.RGBA(255, 255, 255, 0.055),
+		shadow:       ui.RGBA(0, 0, 0, 0.34),
+		badgeText:    ui.Hex("#b8c4d6"),
+		pillText:     ui.Hex("#a4b1c5"),
+		scorePill:    ui.RGBA(52, 211, 153, 0.13),
+		secondary:    ui.Hex("#b4c0d2"),
+		muted:        ui.Hex("#8391a7"),
+		mint:         ui.Hex("#34d399"),
+		teal:         ui.Hex("#2dd4bf"),
+		amber:        ui.Hex("#f59e0b"),
+		gold:         ui.Hex("#fbbf24"),
+		blue:         ui.Hex("#38bdf8"),
+		violet:       ui.Hex("#a78bfa"),
+		track:        ui.Hex("#0a0d13"),
+		trackBorder:  ui.RGBA(255, 255, 255, 0.07),
 	}
-	return d
 }
 
-// palette is the dashboard's look in the shape the settings page draws with.
+// palette translates dash into the token struct used by settings.go.
 func (d dash) palette() palette {
 	return palette{
 		Theme:      d.Theme,
 		Card:       d.card,
+		CardTop:    d.cardTop,
+		CardBottom: d.cardBot,
 		CardBorder: d.hairline,
+		Well:       d.well,
+		WellBorder: d.wellBorder,
+		Glint:      d.glint,
+		Shadow:     d.shadow,
 		OK:         d.mint,
 		Warn:       d.amber,
-		Critical:   ui.Hex("#f87171"),
+		Critical:   d.Danger,
 		Offline:    d.muted,
 		Track:      d.track,
 	}
 }
 
-// dashboard draws the whole window: the machine's page, or the settings when
-// they were asked for.
+// dashSurface builds an L1 architectural card with subtle vertical lighting,
+// top specular rim glint, and grounding shadow.
+func dashSurface(c *ui.Context, d dash) ui.Element {
+	return ui.Column(c).Shrink(0).Radius(dashCardR).
+		Gradient(d.cardTop, d.cardBot, 180).
+		Border(1, d.hairline).
+		InsetShadow(0, 1, 0, 0, d.glint).
+		Shadow(0, 3, 12, 0, d.shadow)
+}
+
+// dashWell builds a recessed L2 container inside an L1 card so nested groups
+// never look like duplicate floating cards.
+func dashWell(c *ui.Context, d dash) ui.Element {
+	return ui.Column(c).Shrink(0).Radius(11).
+		Background(d.well).
+		Border(1, d.wellBorder)
+}
+
+// dashIconChip draws a crisp tinted 18×18 icon badge that anchors a card title.
+func dashIconChip(c *ui.Context, icon *ui.SVG, color ui.Color) {
+	ui.Row(c).Shrink(0).Size(19, 19).Radius(6).Center().
+		Background(color.Alpha(0.13)).Border(1, color.Alpha(0.22)).
+		Children(func() {
+			ui.Icon(c, icon).FontSize(11.5).TextColor(color)
+		})
+}
+
+// dashboard draws the whole window: the compact mini bar, settings, a card
+// drill-down detail page, or the main live dashboard.
 func (a *App) dashboard(c *ui.Context) {
 	d := dashFor(c)
 	instances := a.sorted(a.Host.Instances())
@@ -223,11 +243,6 @@ func (a *App) dashboard(c *ui.Context) {
 	})
 }
 
-// dashSplit divides the panel's monitors into the machine the dashboard
-// composes and the devices it gives a card each. The machine is the monitor
-// that watches the machine itself; a plugin whose readings all describe one
-// device — a mouse and its battery — is a device, whichever order the panel
-// lists the monitors in.
 func dashSplit(instances []*app.Instance) (machine *app.Instance, devices []*app.Instance) {
 	for _, in := range instances {
 		if machine == nil && !in.Manifest().Combined {
@@ -239,59 +254,54 @@ func dashSplit(instances []*app.Instance) (machine *app.Instance, devices []*app
 	return machine, devices
 }
 
-// dashPage is the room a page scrolls in: everything under the header, clipped
-// at both ends so that a long page cannot draw over the header or run out of
-// the window's foot.
 func (a *App) dashPage(c *ui.Context, page func()) {
 	ui.Column(c).Grow(1).Shrink(1).Basis(0).Justify(ui.Start).Clip().Children(page)
 }
 
-// dashHeader is the top of the dashboard: the sky over the machine when a
-// service can say, how the machine itself is doing, the pills that say what the
-// machine is, and the two things the panel can do.
+// dashHeader is the top of the dashboard: weather (or score fallback) on the
+// left, health score pill + unified utility toolbar dock on the right, and the
+// one-click-copy hardware facts strip directly underneath.
 func (a *App) dashHeader(c *ui.Context, d dash, snap core.Snapshot) {
-	ui.Column(c).Shrink(0).Padding(8, dashGutter, 4, dashGutter).Gap(6).Children(func() {
-		ui.Row(c).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Grow(1).Shrink(1).Basis(0).Gap(8).AlignItems(ui.Baseline).Children(func() {
+	ui.Column(c).Shrink(0).Padding(10, dashGutter, 6, dashGutter).Gap(7).Children(func() {
+		ui.Row(c).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Grow(1).Shrink(1).Basis(0).Gap(7).AlignItems(ui.Baseline).Children(func() {
 				if w := snap.Weather; w != nil {
 					dashWeather(c, d, *w)
 					return
 				}
 				dashScore(c, d, snap)
 			})
-			// The score steps aside once the sky leads: it is still the one
-			// number about the machine, but it is a fact about the machine
-			// now rather than the page's subject, so it is set as a pill the
-			// way the machine's facts are.
 			if snap.Weather != nil && snap.Health > 0 {
 				dashScorePill(c, d, snap.Health, snap.HealthNote, snap.HealthDetail)
 			}
-			if dashIconButton(c, d, "刷新", "刷新全部（Ctrl+R）", iconRefresh, false).Clicked() {
-				a.Host.Refresh()
-			}
-			// Holding the screen on is a mode rather than a click that opens
-			// something, so its button stays lit for as long as it is on. A
-			// panel too narrow for it keeps the two actions with no other way
-			// in rather than squeezing one of them off its edge.
-			if a.Size.Width >= dashAwakeButtonWidth {
-				on, since, until := a.awakeState()
-				if dashIconButton(c, d, keepAwakeLabel, keepAwakeNote(on, since, until), iconAwake, on).Clicked() {
-					a.toggleKeepAwake(c)
+			// Unified recessed utility toolbar dock.
+			ui.Row(c).Shrink(0).Padding(2, 3).Gap(2).Radius(11).
+				Background(d.well).Border(1, d.wellBorder).
+				InsetShadow(0, 1, 0, 0, ui.RGBA(0, 0, 0, 0.35)).
+				AlignItems(ui.Center).Children(func() {
+				if dashIconButton(c, d, "刷新", "刷新全部（Ctrl+R）", iconRefresh, false).Clicked() {
+					a.Host.Refresh()
 				}
-			}
-			if a.Size.Width >= dashPinButtonWidth {
-				if dashIconButton(c, d, pinLabel, pinNote(a.Pinned), iconPin, a.Pinned).Clicked() {
-					a.togglePin()
+				if a.Size.Width >= dashAwakeButtonWidth {
+					on, since, until := a.awakeState()
+					if dashIconButton(c, d, keepAwakeLabel, keepAwakeNote(on, since, until), iconAwake, on).Clicked() {
+						a.toggleKeepAwake(c)
+					}
 				}
-			}
-			if a.Size.Width >= dashMiniButtonWidth {
-				if dashIconButton(c, d, miniLabel, "收起为迷你悬浮条（Ctrl+M）", iconMini, false).Clicked() {
-					a.SetMini(true)
+				if a.Size.Width >= dashPinButtonWidth {
+					if dashIconButton(c, d, pinLabel, pinNote(a.Pinned), iconPin, a.Pinned).Clicked() {
+						a.togglePin()
+					}
 				}
-			}
-			if dashIconButton(c, d, "打开设置", "设置", iconGear, false).Clicked() {
-				a.SetSelected(SettingsPage)
-			}
+				if a.Size.Width >= dashMiniButtonWidth {
+					if dashIconButton(c, d, miniLabel, "收起为迷你悬浮条（Ctrl+M）", iconMini, false).Clicked() {
+						a.SetMini(true)
+					}
+				}
+				if dashIconButton(c, d, "打开设置", "设置", iconGear, false).Clicked() {
+					a.SetSelected(SettingsPage)
+				}
+			})
 		})
 		if len(snap.Facts) > 0 {
 			caps := factCaps(c, a.Size.Width, snap.Facts)
@@ -314,18 +324,12 @@ func (a *App) dashHeader(c *ui.Context, d dash, snap core.Snapshot) {
 	})
 }
 
-// dashWeather leads the header with the sky: the shape it has, the temperature
-// in the score's own size, and then the sky and the city it is over in a word.
-// It is the same three things the score says — a mark, a number and a word —
-// about the place the machine is in rather than about the machine.
 func dashWeather(c *ui.Context, d dash, w core.Weather) {
 	ui.Icon(c, weatherIcon(w.Kind)).FontSize(20).TextColor(dashSkyColor(d, w.Kind))
-	ui.Text(c, fmt.Sprintf("%.0f°", w.TempC)).FontSize(dashScoreSize).Bold().
+	ui.Text(c, fmt.Sprintf("%.0f°", w.TempC)).FontSize(dashScoreSize).FontWeight(700).
+		LetterSpacing(-1.0).FontFeatures("tnum").
 		TextColor(d.Text).NoWrap().Tooltip(weatherTooltip(w))
 
-	// The sky and the place are one phrase — "多云 · 重庆" — so they are one
-	// text: the sky in the second rank of color, the city in the third, which
-	// is the order they matter in.
 	spans := make([]ui.Span, 0, 3)
 	if w.Text != "" {
 		spans = append(spans, ui.Span{Text: w.Text, Size: dashNoteSize, Color: d.secondary})
@@ -342,8 +346,6 @@ func dashWeather(c *ui.Context, d dash, w core.Weather) {
 	ui.RichText(c, spans...).MaxLines(1)
 }
 
-// weatherTooltip gives the daily range, apparent temperature, humidity and
-// update time on hover without adding another line to the header.
 func weatherTooltip(w core.Weather) string {
 	var parts []string
 	if w.HasRange {
@@ -361,9 +363,6 @@ func weatherTooltip(w core.Weather) string {
 	return strings.Join(parts, " · ")
 }
 
-// dashSkyColor colors the sky's shape by what it shows: the sun is the
-// dashboard's gold, what falls out of the cloud is its blue, and a covered sky
-// is the quietest rank of text.
 func dashSkyColor(d dash, kind string) ui.Color {
 	switch kind {
 	case "sun", "partly":
@@ -376,8 +375,6 @@ func dashSkyColor(d dash, kind string) ui.Color {
 	return d.secondary
 }
 
-// dashScoreColor maps the health score to mint (healthy), amber (degraded), or
-// danger (needs attention) so trouble is visible on the pill too.
 func dashScoreColor(d dash, health int) ui.Color {
 	switch {
 	case health < 60:
@@ -389,39 +386,28 @@ func dashScoreColor(d dash, health int) ui.Color {
 	}
 }
 
-// dashScorePill is the machine's score once the weather leads the header: the
-// facts' pill in the score's own color, because it is a judgement of the whole
-// machine rather than one of its parts.
-//
-// It sits on the header's first line, beside the two buttons, and not on the
-// facts' line: four facts fill a 440 DIP panel exactly, and a fifth pill there
-// would cut them. The score is the one thing on the page that may be made
-// smaller without losing anything.
 func dashScorePill(c *ui.Context, d dash, health int, note, detail string) {
 	text := fmt.Sprintf("%d", health)
 	if note != "" {
 		text += " " + note
 	}
 	fg := dashScoreColor(d, health)
-	pill := ui.Row(c).Shrink(0).Padding(4, dashFactPadX).Radius(12).Background(fg.Alpha(0.14))
+	pill := ui.Row(c).Shrink(0).Padding(4, 8).Gap(5).Radius(12).AlignItems(ui.Center).
+		Background(fg.Alpha(0.12)).Border(1, fg.Alpha(0.28))
 	if detail != "" {
 		pill.Tooltip(detail)
 	}
 	pill.Children(func() {
-		ui.Text(c, text).FontSize(12.5).TextColor(fg).MaxLines(1)
+		ui.Box(c).Shrink(0).Size(6, 6).Radius(3).Background(fg)
+		ui.Text(c, text).FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(fg).MaxLines(1)
 	})
 }
 
-// dashScore is the header's lead when there is no sky to show: how the machine
-// is doing in one number, or — for a source that does not score itself — what
-// is being watched and in what state.
 func dashScore(c *ui.Context, d dash, snap core.Snapshot) {
 	if snap.Health > 0 {
-		// A sun for the score's color, set on the number's own
-		// line: the eye reads "90 很好" as one phrase, not three.
 		ui.Icon(c, iconLogo).FontSize(20).TextColor(dashScoreColor(d, snap.Health))
-		num := ui.Text(c, fmt.Sprintf("%d", snap.Health)).FontSize(dashScoreSize).Bold().
-			TextColor(d.Text).NoWrap()
+		num := ui.Text(c, fmt.Sprintf("%d", snap.Health)).FontSize(dashScoreSize).FontWeight(700).
+			LetterSpacing(-1.0).FontFeatures("tnum").TextColor(d.Text).NoWrap()
 		if snap.HealthDetail != "" {
 			num.Tooltip(snap.HealthDetail)
 		}
@@ -430,9 +416,6 @@ func dashScore(c *ui.Context, d dash, snap core.Snapshot) {
 		}
 		return
 	}
-	// A machine that does not score itself still gets a heading:
-	// what is being watched, and in what state. With no monitor
-	// to name, the heading is the panel's own.
 	ui.Column(c).Grow(1).Gap(1).Children(func() {
 		title := snap.Title
 		if title == "" {
@@ -440,26 +423,52 @@ func dashScore(c *ui.Context, d dash, snap core.Snapshot) {
 		}
 		ui.Text(c, title).FontSize(20).Bold().MaxLines(1)
 		if snap.Subtitle != "" {
-			ui.Text(c, snap.Subtitle).FontSize(dashDetailSZ).TextColor(d.muted).
-				MaxLines(1)
+			ui.Text(c, snap.Subtitle).FontSize(dashDetailSZ).TextColor(d.muted).MaxLines(1)
 		}
 	})
 }
 
-// dashSettingsHeader is the settings page's heading: the way back to the
-// machine, and what the page is.
+// dashNavHeader renders the unified navigation bar shared by Settings and all
+// Detail drill-down pages: tactile back button, optional icon + title, optional
+// trailing badge, and a crisp bottom hairline separator.
+func (a *App) dashNavHeader(c *ui.Context, d dash, icon *ui.SVG, accent ui.Color, title, badge string, sev core.Severity, onBack func()) {
+	ui.Column(c).Shrink(0).Children(func() {
+		ui.Row(c).Shrink(0).Padding(10, dashGutter, 10, dashGutter).Gap(10).AlignItems(ui.Center).Children(func() {
+			if dashBackButton(c, d).Clicked() {
+				onBack()
+			}
+			if icon != nil {
+				dashIconChip(c, icon, accent)
+			}
+			ui.Text(c, title).FontSize(16.5).FontWeight(700).LetterSpacing(-0.2).
+				TextColor(d.Text).Grow(1).MaxLines(1)
+			if badge != "" {
+				dashBadge(c, d, badge, float32(a.Size.Width), sev)
+			}
+		})
+		ui.Box(c).Shrink(0).Height(1).Background(d.wellBorder)
+	})
+}
+
+func dashBackButton(c *ui.Context, d dash) ui.Element {
+	btn := ui.ButtonBase(c).Label("返回").Description("返回面板").Tooltip("返回").
+		Size(28, 28).Radius(9).Center().
+		Background(d.card).Border(1, d.hairline)
+	tint := d.secondary
+	if btn.Hovered() {
+		btn.Background(d.cardHoverTop).Border(1, d.borderHover)
+		tint = d.Text
+	}
+	btn.Children(func() {
+		ui.Icon(c, iconBack).FontSize(14).TextColor(tint)
+	})
+	return btn
+}
+
 func (a *App) dashSettingsHeader(c *ui.Context, d dash) {
-	ui.Row(c).Shrink(0).Padding(8, dashGutter, 4, dashGutter).Gap(8).AlignItems(ui.Center).Children(func() {
-		if dashIconButton(c, d, "返回", "返回", iconBack, false).Clicked() {
-			a.dashBack()
-		}
-		ui.Text(c, "设置").FontSize(20).Bold().Grow(1).NoWrap()
-	})
+	a.dashNavHeader(c, d, nil, d.Accent, "设置", "", core.SeverityNone, a.dashBack)
 }
 
-// dashBack leaves the settings for the machine's page. The dashboard is one
-// page, so "back" is the monitor the panel was on last: the app remembers that
-// when a monitor is chosen, and going to the settings does not overwrite it.
 func (a *App) dashBack() {
 	target := a.Host.LastInstance()
 	if a.Host.Instance(target) == nil {
@@ -474,20 +483,22 @@ func (a *App) dashBack() {
 	a.SetSelected(target)
 }
 
-// dashIconButton is one of the header's actions: an icon with no box around
-// it, because the header is the box. It brightens as the pointer finds it, and
-// an action that is on takes the accent instead, so a mode the panel is in
-// shows without a word.
+// dashIconButton is an action icon inside the header toolbar dock or mini bar.
+// Hovering gives a crisp subtle pill; an active mode illuminates with an accent
+// tinted pill so state is unmistakable at a glance.
 func dashIconButton(c *ui.Context, d dash, label, tooltip string, icon *ui.SVG, on bool) ui.Element {
 	button := ui.Button(c, "").Label(label).Description(tooltip).Tooltip(tooltip).
-		Padding(4, 6).Radius(10).Background(ui.Transparent).Border(0, ui.Transparent)
+		Padding(4, 5).Radius(8).Background(ui.Transparent).Border(0, ui.Transparent)
 	tint := d.muted
 	switch {
 	case on && button.Hovered():
+		button.Background(d.Accent.Alpha(0.24))
 		tint = d.AccentHover
 	case on:
+		button.Background(d.Accent.Alpha(0.16))
 		tint = d.Accent
 	case button.Hovered():
+		button.Background(ui.RGBA(255, 255, 255, 0.08))
 		tint = d.Text
 	}
 	button.Children(func() {
@@ -496,11 +507,7 @@ func dashIconButton(c *ui.Context, d dash, label, tooltip string, icon *ui.SVG, 
 	return button
 }
 
-// keepAwakeLabel names the header's hold on the screen: the label is what a
-// reader hears, and the note under it says what a click would do right now.
 const keepAwakeLabel = "保持屏幕常亮"
-
-// pinLabel names the header's pin action.
 const pinLabel = "固定面板"
 
 func pinNote(pinned bool) string {
@@ -517,8 +524,6 @@ func (a *App) awakeState() (on bool, since, until time.Time) {
 	return a.KeepAwake, time.Time{}, time.Time{}
 }
 
-// keepAwakeNote is what the button would do if it were pressed, including how
-// long the hold has lasted or how much time remains on a timed hold.
 func keepAwakeNote(on bool, since, until time.Time) string {
 	if !on {
 		return "让屏幕常亮、电脑不进入睡眠（托盘菜单可设定时）"
@@ -540,7 +545,6 @@ func keepAwakeNote(on bool, since, until time.Time) string {
 	return "屏幕常亮、电脑不睡，点一下交还给系统"
 }
 
-// formatFactsSummary joins the header pills into one clipboard-friendly line.
 func formatFactsSummary(facts []core.Fact) string {
 	parts := make([]string, 0, len(facts))
 	for _, f := range facts {
@@ -551,7 +555,6 @@ func formatFactsSummary(facts []core.Fact) string {
 	return strings.Join(parts, " · ")
 }
 
-// diskDriveRoot extracts "C:\" from a disk badge like "C: · 159 GB".
 func diskDriveRoot(badge string) string {
 	s := strings.TrimSpace(badge)
 	if len(s) >= 2 && s[1] == ':' && ((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= 'a' && s[0] <= 'z')) {
@@ -560,9 +563,6 @@ func diskDriveRoot(badge string) string {
 	return ""
 }
 
-// toggleKeepAwake holds the screen on, or lets the power plan have it back.
-// A machine that refuses says so rather than leaving a lit button over a screen
-// that still turns itself off.
 func (a *App) toggleKeepAwake(c *ui.Context) {
 	on := !a.KeepAwake
 	if err := a.OnKeepAwake(on); err != nil {
@@ -572,24 +572,11 @@ func (a *App) toggleKeepAwake(c *ui.Context) {
 	a.KeepAwake = on
 }
 
-// dashFactGap is the room between two pills, and dashFactPadX the room a pill
-// keeps to the left and right of its text.
-//
-// The padding is the width at which the four facts a machine usually shows —
-// the processor, its memory, the system and the uptime — fit a 440 DIP panel,
-// which is what a 150% display gives the design: reading "已运行 2天18小时" cut
-// to "已运行 2天18小…" would be the pill line paying for 2 DIP of padding it
-// never needed.
 const (
 	dashFactGap  = 6
 	dashFactPadX = 7
 )
 
-// factCaps is how wide each pill may be, in the order of the facts. A line
-// with room for its words gets no caps: every pill keeps the width its words
-// ask for. One without gets the room the short pills leave over, so that the
-// words that have to be cut are the longest ones, and are cut as little as the
-// line allows.
 func factCaps(c *ui.Context, width int, facts []core.Fact) []float32 {
 	if len(facts) < 2 {
 		return nil
@@ -598,8 +585,9 @@ func factCaps(c *ui.Context, width int, facts []core.Fact) []float32 {
 	need := make([]float32, len(facts))
 	total := float32(0)
 	for i, f := range facts {
-		w, _ := c.MeasureText(0, ui.Span{Text: f.Text(), Size: 12.5})
-		need[i] = w + 2*dashFactPadX
+		w, _ := c.MeasureText(0, ui.Span{Text: f.Text(), Size: 12})
+		// Include 2px horizontal border width in each pill's natural footprint.
+		need[i] = w + 2*dashFactPadX + 2
 		total += need[i]
 	}
 	if total <= room {
@@ -630,35 +618,27 @@ func factCaps(c *ui.Context, width int, facts []core.Fact) []float32 {
 	return caps
 }
 
-// dashFact is one pill: a fact about the machine, not a measurement of it, so
-// it is set smaller and quieter than the cards under it. A cap of zero means
-// the line has room for its words.
 func dashFact(c *ui.Context, d dash, text string, cap float32, hovered bool) ui.Element {
-	bg, fg := d.pill, d.pillText
+	bg, border, fg := d.pill, d.pillBorder, d.pillText
 	if hovered {
-		bg, fg = ui.RGBA(255, 255, 255, 0.09), d.Text
+		bg, border, fg = d.cardHoverTop, d.borderHover, d.Text
 	}
-	pill := ui.Row(c).Shrink(1).Padding(4, dashFactPadX).Radius(12).Background(bg)
+	pill := ui.Row(c).Shrink(1).Padding(3, dashFactPadX).Radius(9).
+		Background(bg).Border(1, border)
 	if cap > 0 {
 		pill.MaxWidth(cap)
 	}
 	pill.Children(func() {
-		// The words are what gives way: a box narrower than its text would
-		// draw the rest over the pill beside it. MaxLines ends the cut with
-		// an ellipsis, and NoWrap has to stay off — text that may not wrap is
-		// text the shaper never cuts.
-		label := ui.Text(c, text).FontSize(12.5).TextColor(fg).MaxLines(1)
-		if cap > 2*dashFactPadX {
-			label.MaxWidth(cap - 2*dashFactPadX)
+		lbl := ui.Text(c, text).FontSize(12).TextColor(fg).MaxLines(1)
+		if cap > 2*dashFactPadX+2 {
+			lbl.MaxWidth(cap - 2*dashFactPadX - 2)
 		}
 	})
 	return pill
 }
 
-// dashBody is the scrolling part of the dashboard, top to bottom: the cards,
-// and the programs behind the numbers.
 func (a *App) dashBody(c *ui.Context, d dash, machine *app.Instance, snap core.Snapshot, devices []*app.Instance) {
-	ui.Scroll(c).Fill().Padding(0, dashGutter, dashBottom, dashGutter).Gap(dashGap).Children(func() {
+	ui.Scroll(c).Fill().Padding(2, dashGutter, dashBottom, dashGutter).Gap(dashGap).Children(func() {
 		a.dashCards(c, d, machine, snap, devices)
 		if len(snap.Processes) > 0 {
 			a.dashProcesses(c, d, snap.Processes)
@@ -666,17 +646,11 @@ func (a *App) dashBody(c *ui.Context, d dash, machine *app.Instance, snap core.S
 	})
 }
 
-// dashItem is one card of the page: a reading of the machine's, or a device the
-// panel watches.
 type dashItem struct {
 	reading core.Reading
 	device  *app.Instance
 }
 
-// dashCards lays the page's cards out two to a row, all of them one size: the
-// machine's readings, then the battery, then a card for every other device.
-// The battery and a mouse are facts of the same weight as a processor's load,
-// so they are cards of the same size rather than strips across the page.
 func (a *App) dashCards(c *ui.Context, d dash, machine *app.Instance, snap core.Snapshot, devices []*app.Instance) {
 	items := dashItems(snap, devices)
 	half := float32(a.Size.Width-2*dashGutter-dashGap) / 2
@@ -694,9 +668,6 @@ func (a *App) dashCards(c *ui.Context, d dash, machine *app.Instance, snap core.
 	}
 }
 
-// dashItems is the page's cards in the order it shows them: the machine's six
-// parts as it has them, any other reading it reports, the battery, and then the
-// devices beside the machine.
 func dashItems(snap core.Snapshot, devices []*app.Instance) []dashItem {
 	readings := dashReadings(snap)
 	items := make([]dashItem, 0, len(readings)+1+len(devices))
@@ -715,9 +686,6 @@ func dashItems(snap core.Snapshot, devices []*app.Instance) []dashItem {
 	return items
 }
 
-// dashReadings is the machine's own cards, in the dashboard's order: the six
-// parts of it as it has them, then any other reading it reports that no other
-// part of the page already says.
 func dashReadings(snap core.Snapshot) []core.Reading {
 	out := make([]core.Reading, 0, len(snap.Readings))
 	used := map[string]bool{}
@@ -736,16 +704,23 @@ func dashReadings(snap core.Snapshot) []core.Reading {
 	return out
 }
 
-// dashCard is one reading: what it is and its badge across the top, the number
-// under them, the shape of its recent values, and the line that explains them.
-// Every card is the same height, so a row of them is a row.
 func (a *App) dashCard(c *ui.Context, d dash, in *app.Instance, snap core.Snapshot, r core.Reading, width float32) {
 	color := dashColor(d, r)
+	border := d.hairline
+	if r.Severity == core.SeverityCritical {
+		border = d.Danger.Alpha(0.45)
+	} else if r.Severity == core.SeverityWarn {
+		border = d.Warning.Alpha(0.38)
+	}
 	card := ui.Column(c).Shrink(0).Width(width).Height(dashCardH).MaxHeight(dashCardH).
-		Padding(dashCardPad).Gap(2).Radius(dashCardR).Background(d.card).Border(1, d.hairline).
+		Padding(dashCardPadY, dashCardPad).Gap(2).Radius(dashCardR).
+		Gradient(d.cardTop, d.cardBot, 180).
+		Border(1, border).
+		InsetShadow(0, 1, 0, 0, d.glint).
+		Shadow(0, 3, 10, 0, d.shadow).
 		Label("查看" + r.Label + "详情")
 	if card.Hovered() {
-		card.Background(ui.RGBA(255, 255, 255, 0.08)).Border(1, ui.RGBA(255, 255, 255, 0.16))
+		card.Gradient(d.cardHoverTop, d.cardHoverBot, 180).Border(1, color.Alpha(0.48))
 	}
 	tip := r.Tooltip
 	if tip != "" {
@@ -756,8 +731,8 @@ func (a *App) dashCard(c *ui.Context, d dash, in *app.Instance, snap core.Snapsh
 	card.Tooltip(tip)
 	card.Children(func() {
 		ui.Row(c).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, dashIcon(r.ID)).FontSize(13).TextColor(color)
-			ui.Text(c, r.Label).FontSize(dashLabelSize).TextColor(d.muted).
+			dashIconChip(c, dashIcon(r.ID), color)
+			ui.Text(c, r.Label).FontSize(dashLabelSize).FontWeight(500).TextColor(d.secondary).
 				MaxLines(1).Grow(1)
 			if r.Badge != "" {
 				dashBadge(c, d, r.Badge, width, r.Severity)
@@ -766,8 +741,7 @@ func (a *App) dashCard(c *ui.Context, d dash, in *app.Instance, snap core.Snapsh
 		dashNumber(c, d, r)
 		dashChart(c, d, in, r, color)
 		if detail := dashDetail(snap, r); detail != "" {
-			ui.Text(c, detail).FontSize(dashDetailSZ).TextColor(d.muted).
-				MaxLines(1)
+			ui.Text(c, detail).FontSize(dashDetailSZ).TextColor(d.muted).MaxLines(1)
 		}
 	})
 	if card.Clicked() {
@@ -775,11 +749,6 @@ func (a *App) dashCard(c *ui.Context, d dash, in *app.Instance, snap core.Snapsh
 	}
 }
 
-// dashDeviceCard is a device the panel watches besides the machine, as a card
-// among the machine's: what it is called, how it is connected, its level, the
-// shape of that level, and what the device is and says besides. A device that
-// is not answering still gets its card — a card that vanishes is a device the
-// user forgets the panel watches.
 func (a *App) dashDeviceCard(c *ui.Context, d dash, in *app.Instance, width float32) {
 	snap := in.Snapshot()
 	primary, reported := snap.Lead()
@@ -789,11 +758,24 @@ func (a *App) dashDeviceCard(c *ui.Context, d dash, in *app.Instance, width floa
 	}
 	aside, detail := dashDeviceLines(snap, primary, reported)
 	color := dashColor(d, primary)
+	if !reported || snap.Status == core.StatusOffline {
+		color = d.muted
+	}
+	border := d.hairline
+	if primary.Severity == core.SeverityCritical {
+		border = d.Danger.Alpha(0.45)
+	} else if primary.Severity == core.SeverityWarn {
+		border = d.Warning.Alpha(0.38)
+	}
 	card := ui.Column(c).Shrink(0).Width(width).Height(dashCardH).MaxHeight(dashCardH).
-		Padding(dashCardPad).Gap(2).Radius(dashCardR).Background(d.card).Border(1, d.hairline).
+		Padding(dashCardPadY, dashCardPad).Gap(2).Radius(dashCardR).
+		Gradient(d.cardTop, d.cardBot, 180).
+		Border(1, border).
+		InsetShadow(0, 1, 0, 0, d.glint).
+		Shadow(0, 3, 10, 0, d.shadow).
 		Label("查看" + in.Name + "详情")
 	if card.Hovered() {
-		card.Background(ui.RGBA(255, 255, 255, 0.08)).Border(1, ui.RGBA(255, 255, 255, 0.16))
+		card.Gradient(d.cardHoverTop, d.cardHoverBot, 180).Border(1, color.Alpha(0.48))
 	}
 	tip := primary.Tooltip
 	if tip != "" {
@@ -804,8 +786,8 @@ func (a *App) dashDeviceCard(c *ui.Context, d dash, in *app.Instance, width floa
 	card.Tooltip(tip)
 	card.Children(func() {
 		ui.Row(c).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, iconFor(in.Manifest().Icon)).FontSize(13).TextColor(color)
-			ui.Text(c, in.Name).FontSize(dashLabelSize).TextColor(d.muted).
+			dashIconChip(c, iconFor(in.Manifest().Icon), color)
+			ui.Text(c, in.Name).FontSize(dashLabelSize).FontWeight(500).TextColor(d.secondary).
 				MaxLines(1).Grow(1)
 			if badge := dashDeviceBadge(snap); badge != "" {
 				sev := primary.Severity
@@ -815,18 +797,15 @@ func (a *App) dashDeviceCard(c *ui.Context, d dash, in *app.Instance, width floa
 				dashBadge(c, d, badge, width, sev)
 			}
 		})
-		// The level leads; the device's other number sits at the far end of the
-		// same line, where it reads as a property of that level.
 		ui.Row(c).Shrink(0).AlignItems(ui.Baseline).Justify(ui.SpaceBetween).Children(func() {
 			dashBig(c, d, value, unit)
 			if aside != "" {
-				ui.Text(c, aside).FontSize(dashDetailSZ).TextColor(d.muted).MaxLines(1)
+				ui.Text(c, aside).FontSize(dashDetailSZ).FontFeatures("tnum").TextColor(d.muted).MaxLines(1)
 			}
 		})
 		dashChart(c, d, in, primary, color)
 		if detail != "" {
-			ui.Text(c, detail).FontSize(dashDetailSZ).TextColor(d.muted).
-				MaxLines(1)
+			ui.Text(c, detail).FontSize(dashDetailSZ).TextColor(d.muted).MaxLines(1)
 		}
 	})
 	if card.Clicked() {
@@ -834,8 +813,6 @@ func (a *App) dashDeviceCard(c *ui.Context, d dash, in *app.Instance, width floa
 	}
 }
 
-// dashDeviceBadge is how a device is connected, in the device's own words: a
-// mouse says "无线". A device that has stopped answering says so instead.
 func dashDeviceBadge(snap core.Snapshot) string {
 	if len(snap.Readings) == 0 || snap.Status == core.StatusOffline {
 		return "未连接"
@@ -851,10 +828,6 @@ func dashDeviceBadge(snap core.Snapshot) string {
 	return snap.Status.String()
 }
 
-// dashDeviceLines splits what a device reports into the two places its card
-// has: the aside beside the level — the device's other number, such as a
-// mouse's DPI — and the one line under it, which names the device and says
-// whatever neither the level, the badge nor the aside does.
 func dashDeviceLines(snap core.Snapshot, primary core.Reading, reported bool) (aside, detail string) {
 	parts := make([]string, 0, len(snap.Readings)+1)
 	if snap.Title != "" {
@@ -880,79 +853,60 @@ func dashDeviceLines(snap core.Snapshot, primary core.Reading, reported bool) (a
 	return aside, strings.Join(parts, " · ")
 }
 
-// dashNumber is a reading's value set large, with its unit beside it: the one
-// thing on a card that is read from across the room.
 func dashNumber(c *ui.Context, d dash, r core.Reading) {
 	value, unit := dashValue(r)
 	dashBig(c, d, value, unit)
 }
 
-// dashBig is a card's number and its unit, set on one baseline. Symbols like %
-// and °C hug the digits; word units like GB or KB/s get a 2 DIP breath so they
-// do not collide with the number.
 func dashBig(c *ui.Context, d dash, value, unit string) {
-	gap := float32(0)
+	gap := float32(1)
 	if unit != "" && unit != "%" && !strings.HasPrefix(unit, "°") {
-		gap = 2
+		gap = 3
 	}
 	ui.Row(c).Shrink(0).AlignItems(ui.Baseline).Gap(gap).Children(func() {
-		ui.Text(c, value).FontSize(dashValueSize).Bold().TextColor(d.Text).
-			NoWrap().MaxLines(1)
+		ui.Text(c, value).FontSize(dashValueSize).FontWeight(700).
+			LetterSpacing(-0.6).FontFeatures("tnum").
+			TextColor(d.Text).NoWrap().MaxLines(1)
 		if unit != "" {
-			ui.Text(c, unit).FontSize(dashUnitSize).TextColor(d.muted).NoWrap()
+			ui.Text(c, unit).FontSize(dashUnitSize).FontWeight(500).TextColor(d.muted).NoWrap()
 		}
 	})
 }
 
-// dashBadge is the small tag beside a card's title: a frequency, a model, a
-// state in two words. It gives way before the title does: a card whose label
-// had been pushed out by its badge would not say what it measures.
 func dashBadge(c *ui.Context, d dash, text string, cardWidth float32, severity core.Severity) ui.Element {
-	// The badge's own padding, which is what its words have less of.
-	const padX, padY = 7, 1
+	const padX, padY = 6, 1.5
 	max := float32(0)
 	if cardWidth > 0 {
 		if room := cardWidth*0.5 - dashCardPad; room > 0 {
 			max = room
 		}
 	}
-	bg, fg := d.badge, d.badgeText
+	bg, border, fg := d.badge, d.badgeBorder, d.badgeText
 	switch severity {
 	case core.SeverityCritical:
-		bg, fg = d.Danger.Alpha(0.18), d.Danger
+		bg, border, fg = d.Danger.Alpha(0.15), d.Danger.Alpha(0.32), d.Danger
 	case core.SeverityWarn:
-		bg, fg = d.Warning.Alpha(0.18), d.Warning
+		bg, border, fg = d.Warning.Alpha(0.15), d.Warning.Alpha(0.32), d.Warning
 	}
-	badge := ui.Row(c).Shrink(0).Padding(padY, padX).Radius(8).Background(bg)
+	badge := ui.Row(c).Shrink(0).Padding(padY, padX).Radius(7).
+		Background(bg).Border(1, border)
 	shown := text
 	if max > 0 {
 		badge.MaxWidth(max)
-		shown = fitBadge(c, text, max-2*padX)
+		shown = fitBadge(c, text, max-2*padX-2)
 	}
 	badge.Children(func() {
-		// The badge's own box is only as wide as its text, so the text is what
-		// has to give way: a box that kept its natural width would draw the
-		// model over the card's edge. MaxLines ends the cut with an ellipsis,
-		// and NoWrap has to stay off — text that may not wrap is text the
-		// shaper never cuts, however narrow its box.
-		label := ui.Text(c, shown).FontSize(dashBadgeSize).TextColor(fg).
-			MaxLines(1)
-		if max > 2*padX {
-			label.MaxWidth(max - 2*padX)
+		lbl := ui.Text(c, shown).FontSize(dashBadgeSize).FontWeight(500).TextColor(fg).MaxLines(1)
+		if max > 2*padX+2 {
+			lbl.MaxWidth(max - 2*padX - 2)
 		}
 		if shown != text {
-			// The badge says less than the card knows; what a reader cannot
-			// see, assistive technology still gets whole.
-			label.Description(text)
+			lbl.Description(text)
 		}
 	})
 	return badge
 }
 
-// fitBadge shortens a badge to fit max, dropping whole words where it can, so
-// that a model reads "RTX 3060…" rather than "RTX 3060 La…". Text that does not
-// break at spaces — a Chinese state, a volume label — is left whole for the
-// shaper to end with its own ellipsis.
 func fitBadge(c *ui.Context, text string, max float32) string {
 	if max <= 0 {
 		return text
@@ -979,12 +933,6 @@ func fitBadge(c *ui.Context, text string, max float32) string {
 	return text
 }
 
-// dashProcesses names the programs behind the numbers, heaviest first. It is
-// a list rather than a chart because a machine's problem is usually a name.
-//
-// Its two number columns keep their room and the name takes what is left, so
-// that a panel narrower than the design shortens the names rather than running
-// its columns out of the card.
 func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process) {
 	sorted := append([]core.Process(nil), procs...)
 	sort.SliceStable(sorted, func(i, j int) bool {
@@ -1008,9 +956,21 @@ func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process) {
 	if len(sorted) > 5 {
 		sorted = sorted[:5]
 	}
+
+	maxMetric := 0.0
+	for _, p := range sorted {
+		v := p.Mem
+		if a.procSortByCPU {
+			v = p.CPU
+		}
+		if v > maxMetric {
+			maxMetric = v
+		}
+	}
+
 	const (
-		colMem  = 76
-		colCPU  = 48
+		colMem  = 74
+		colCPU  = 46
 		colGap  = 8
 		twoCols = 2 * colGap
 	)
@@ -1033,22 +993,26 @@ func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process) {
 			col = d.Text
 		}
 		btn.Children(func() {
-			ui.Text(c, text).FontSize(12).TextColor(col).Width(w).
-				TextAlign(ui.End).NoWrap()
+			txt := ui.Text(c, text).FontSize(11.5).TextColor(col).Width(w).TextAlign(ui.End).NoWrap()
+			if active {
+				txt.FontWeight(600)
+			}
 		})
 		return btn.Clicked()
 	}
-	ui.Column(c).Shrink(0).Padding(dashProcPad, dashGutter).Radius(dashCardR).
-		Background(d.card).Border(1, d.hairline).Gap(4).Children(func() {
-		ui.Row(c).Shrink(0).Gap(colGap).AlignItems(ui.Center).Children(func() {
+	dashSurface(c, d).Padding(dashProcPad, dashCardPad).Gap(3).Children(func() {
+		ui.Row(c).Shrink(0).Gap(colGap).AlignItems(ui.Center).Padding(0, 4, 3, 4).Children(func() {
 			ui.Row(c).Grow(1).Shrink(1).Basis(0).Gap(6).AlignItems(ui.Center).Children(func() {
 				titleBtn := ui.ButtonBase(c).Label("打开任务管理器").Tooltip("点击打开任务管理器").Shrink(0)
-				titleColor := d.muted
+				titleColor := d.secondary
 				if titleBtn.Hovered() {
 					titleColor = d.Text
 				}
 				titleBtn.Children(func() {
-					ui.Text(c, "高占用进程").FontSize(13).TextColor(titleColor).NoWrap()
+					ui.Row(c).Shrink(0).Gap(3).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, "高占用进程").FontSize(12.5).FontWeight(600).TextColor(titleColor).NoWrap()
+						ui.Icon(c, iconChevron).FontSize(11).TextColor(d.muted)
+					})
 				})
 				if titleBtn.Clicked() && a.OnOpen != nil {
 					if err := a.OnOpen("taskmgr.exe"); err != nil {
@@ -1057,14 +1021,14 @@ func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process) {
 				}
 				if len(procs) > 5 {
 					allBtn := ui.ButtonBase(c).Label("查看全部进程").Tooltip("在面板内展开并筛选全部进程").
-						Padding(1, 6).Radius(7).Background(ui.RGBA(255, 255, 255, 0.05)).Shrink(0)
+						Padding(1, 7).Radius(7).Background(d.well).Border(1, d.wellBorder).Shrink(0)
 					allCol := d.muted
 					if allBtn.Hovered() {
-						allBtn.Background(ui.RGBA(255, 255, 255, 0.11))
+						allBtn.Background(d.cardHoverTop).Border(1, d.borderHover)
 						allCol = d.Text
 					}
 					allBtn.Children(func() {
-						ui.Text(c, "全部").FontSize(11).TextColor(allCol).NoWrap()
+						ui.Text(c, "全部").FontSize(10.5).FontWeight(500).TextColor(allCol).NoWrap()
 					})
 					if allBtn.Clicked() {
 						a.OpenDetail("procs")
@@ -1078,6 +1042,8 @@ func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process) {
 				a.procSortByCPU = true
 			}
 		})
+		ui.Box(c).Shrink(0).Height(1).Background(d.wellBorder)
+
 		if a.confirmKill != "" && !a.confirmKillAt.IsZero() && time.Since(a.confirmKillAt) > 4*time.Second {
 			a.confirmKill = ""
 		}
@@ -1087,14 +1053,32 @@ func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process) {
 			canKill := !core.IsProtectedProcess(p.Name) && len(p.PIDs) > 0 && a.OnKillProcess != nil
 			confirming := a.confirmKill == p.Name && canKill
 
+			frac := 0.0
+			if maxMetric > 0 {
+				v := p.Mem
+				if a.procSortByCPU {
+					v = p.CPU
+				}
+				frac = clamp01(v / maxMetric)
+			}
+
 			row := ui.Row(c).Shrink(0).Height(dashProcRowH).Gap(colGap).AlignItems(ui.Center).
-				Radius(6).Padding(0, 2)
+				Radius(7).Padding(0, 4)
 			if tip := processTooltip(p); tip != "" {
 				row.Tooltip(tip)
 			}
 			hovered := row.Hovered()
 			if hovered || confirming {
 				row.Background(ui.RGBA(255, 255, 255, 0.06))
+			} else if frac > 0.02 {
+				barFrac := float32(frac)
+				barCol := d.Accent.Alpha(0.065)
+				row.Draw(func(pt *ui.Painter, rect ui.Rect) {
+					w := rect.W * barFrac
+					if w > 2 {
+						pt.Fill(ui.Rect{X: rect.X, Y: rect.Y, W: w, H: rect.H}, barCol, 7)
+					}
+				})
 			}
 			row.Children(func() {
 				if p.Count > 1 {
@@ -1118,9 +1102,9 @@ func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process) {
 					ui.Row(c).Shrink(0).Width(actionsW).Gap(6).AlignItems(ui.Center).Justify(ui.End).Children(func() {
 						confirmBtn := ui.ButtonBase(c).Label("确认结束 " + p.Name).
 							Tooltip("再次点击以立即结束 " + p.Name).
-							Padding(1, 6).Radius(6).Background(d.Danger.Alpha(0.22))
+							Padding(1, 7).Radius(6).Background(d.Danger.Alpha(0.20)).Border(1, d.Danger.Alpha(0.4))
 						confirmBtn.Children(func() {
-							ui.Text(c, "确认结束").FontSize(11).Bold().TextColor(d.Danger).NoWrap()
+							ui.Text(c, "确认结束").FontSize(11).FontWeight(600).TextColor(d.Danger).NoWrap()
 						})
 						if confirmBtn.Clicked() {
 							a.confirmKill = ""
@@ -1141,17 +1125,18 @@ func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process) {
 						}
 					})
 				case hovered && (canReveal || canKill):
-					ui.Row(c).Shrink(0).Width(actionsW).Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
+					ui.Row(c).Shrink(0).Width(actionsW).Gap(6).AlignItems(ui.Center).Justify(ui.End).Children(func() {
 						if canReveal {
 							btn := ui.ButtonBase(c).Label("打开目录 " + p.Name).
 								Tooltip("打开 " + p.Name + " 所在目录").
-								Padding(2, 4).Radius(6)
-							col := d.muted
+								Padding(2, 5).Radius(6).Background(d.well).Border(1, d.wellBorder)
+							col := d.secondary
 							if btn.Hovered() {
+								btn.Background(d.cardHoverTop).Border(1, d.borderHover)
 								col = d.Text
 							}
 							btn.Children(func() {
-								ui.Icon(c, iconFolder).FontSize(12.5).TextColor(col)
+								ui.Icon(c, iconFolder).FontSize(12).TextColor(col)
 							})
 							if btn.Clicked() {
 								a.OnReveal(p.Path)
@@ -1160,13 +1145,13 @@ func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process) {
 						if canKill {
 							btn := ui.ButtonBase(c).Label("结束进程 " + p.Name).
 								Tooltip("结束 " + p.Name + "（需二次确认）").
-								Padding(2, 4).Radius(6)
-							col := d.muted
+								Padding(2, 5).Radius(6).Background(d.Danger.Alpha(0.10)).Border(1, d.Danger.Alpha(0.24))
+							col := d.Danger
 							if btn.Hovered() {
-								col = d.Danger
+								btn.Background(d.Danger.Alpha(0.22))
 							}
 							btn.Children(func() {
-								ui.Icon(c, iconClose).FontSize(12.5).TextColor(col)
+								ui.Icon(c, iconClose).FontSize(12).TextColor(col)
 							})
 							if btn.Clicked() {
 								a.confirmKill = p.Name
@@ -1175,9 +1160,15 @@ func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process) {
 						}
 					})
 				default:
-					ui.Text(c, core.FormatBytes(p.Mem)).FontSize(12).TextColor(d.secondary).
+					memCol, cpuCol := d.secondary, d.muted
+					if a.procSortByCPU {
+						memCol, cpuCol = d.muted, d.Text
+					} else {
+						memCol, cpuCol = d.Text, d.muted
+					}
+					ui.Text(c, core.FormatBytes(p.Mem)).FontSize(12).FontFeatures("tnum").TextColor(memCol).
 						Width(memW).TextAlign(ui.End).NoWrap()
-					ui.Text(c, fmt.Sprintf("%.1f", p.CPU)).FontSize(12).TextColor(d.secondary).
+					ui.Text(c, fmt.Sprintf("%.1f", p.CPU)).FontSize(12).FontFeatures("tnum").TextColor(cpuCol).
 						Width(cpuW).TextAlign(ui.End).NoWrap()
 				}
 			})

@@ -12,12 +12,14 @@ import (
 	"seeall/internal/plugin"
 )
 
-// settings is the panel's settings page: how the app itself behaves, and what
-// each monitor watches.
+// settings renders the unified preferences screen: general app controls,
+// tray & mini HUD behavior, and per-plugin configuration cards.
 func (a *App) settings(c *ui.Context, p palette, instances []*app.Instance) {
-	ui.Scroll(c).Fill().Padding(CardGap, Gutter).Gap(CardGap).Children(func() {
+	ui.Scroll(c).Fill().Padding(CardGap, Gutter, dashBottom, Gutter).Gap(CardGap).Children(func() {
+		// Group 1: Core application behavior & appearance.
 		card(c, p).Children(func() {
-			label(c, p, "应用")
+			settingsSectionHeader(c, p, iconSliders, p.Accent, "应用", "")
+			hline(c, p)
 			controlRow(c, p, "开机自启", "登录后在托盘里待命", func() {
 				on := a.Host.StartAtLogin()
 				if ui.Switch(c, &on).Label("开机自启").Changed() {
@@ -29,22 +31,25 @@ func (a *App) settings(c *ui.Context, p palette, instances []*app.Instance) {
 				}
 			})
 			hline(c, p)
+			a.hotkeyRow(c, p)
+			hline(c, p)
 			a.opacityRow(c, p)
+		})
+
+		// Group 2: Tray ring & floating mini HUD preferences.
+		card(c, p).Children(func() {
+			settingsSectionHeader(c, p, iconMini, ui.Hex("#38bdf8"), "托盘与悬浮条", "")
 			hline(c, p)
 			a.trayModeRow(c, p)
 			hline(c, p)
 			a.trayAlertRow(c, p)
-			hline(c, p)
-			a.hotkeyRow(c, p)
 			hline(c, p)
 			a.miniPresetRow(c, p)
 			hline(c, p)
 			a.fullscreenHideRow(c, p)
 		})
 
-		// A monitor with nothing to set is not a card: this page offers what
-		// can be changed, and a plugin that finds its own device — the mouse
-		// finds its receiver — has no question to ask.
+		// Group 3+: Built-in monitor plugins that declare editable settings.
 		for _, in := range a.sorted(instances) {
 			if len(in.Manifest().Settings) == 0 {
 				continue
@@ -54,24 +59,32 @@ func (a *App) settings(c *ui.Context, p palette, instances []*app.Instance) {
 	})
 }
 
-// opacityRow is how solid the panel is. It is "不透明度" rather than
-// "透明度" because 100% has to mean "the panel as it always was": a
-// transparency of 100% would be an invisible panel, which nothing else on this
-// page offers.
-//
-// The window fades while the pointer is down, so the person dragging sees what
-// they are choosing; the value is written to the file once they let go, rather
-// than on every frame of a drag.
+func settingsSectionHeader(c *ui.Context, p palette, icon *ui.SVG, accent ui.Color, title, summary string) {
+	ui.Row(c).Shrink(0).Gap(9).AlignItems(ui.Center).Children(func() {
+		dashIconChip(c, icon, accent)
+		ui.Column(c).Grow(1).Shrink(1).Basis(0).Gap(1).Children(func() {
+			ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(p.Text).NoWrap()
+			if summary != "" {
+				ui.Text(c, summary).FontSize(11).TextColor(p.TextMuted).Wrap()
+			}
+		})
+	})
+}
+
+// opacityRow adjusts window opacity (40%–100%), applying live preview while
+// dragging and persisting only on pointer release.
 func (a *App) opacityRow(c *ui.Context, p palette) {
-	ui.Column(c).Gap(6).Children(func() {
+	ui.Column(c).Gap(7).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "不透明度").FontSize(12).Grow(1)
-			ui.Text(c, fmt.Sprintf("%d%%", int(a.Opacity*100+0.5))).FontSize(12).
-				TextColor(p.TextMuted).Width(34).TextAlign(ui.End)
+			ui.Text(c, "不透明度").FontSize(12.5).FontWeight(500).TextColor(p.Text).Grow(1)
+			ui.Row(c).Shrink(0).Padding(2, 7).Radius(7).
+				Background(p.Well).Border(1, p.WellBorder).Children(func() {
+				ui.Text(c, fmt.Sprintf("%d%%", int(a.Opacity*100+0.5))).
+					FontSize(11.5).FontWeight(600).FontFeatures("tnum").
+					TextColor(p.Accent).NoWrap()
+			})
 		})
 		value := a.Opacity * 100
-		// The control is named for what it does rather than for the row it
-		// sits in: assistive technology reads "面板不透明度" beside the number.
 		slider := ui.Slider(c, &value, app.MinPanelOpacity*100, 100).Label("面板不透明度").
 			Step(1).FillWidth()
 		if slider.Changed() {
@@ -82,8 +95,6 @@ func (a *App) opacityRow(c *ui.Context, p palette) {
 	})
 }
 
-// setOpacity asks the window to fade now, and remembers the value once the
-// user has finished choosing it.
 func (a *App) setOpacity(v float64, dragging bool) {
 	a.Opacity = clamp01(v)
 	a.OnOpacity(a.Opacity)
@@ -181,29 +192,45 @@ func (a *App) fullscreenHideRow(c *ui.Context, p palette) {
 	})
 }
 
-// instanceCard is one monitor's settings: the fields its plugin declares.
+func pluginIconAccent(icon string, p palette) ui.Color {
+	switch icon {
+	case "server":
+		return ui.Hex("#a78bfa")
+	case "service":
+		return ui.Hex("#38bdf8")
+	case "mouse", "bluetooth":
+		return p.OK
+	default:
+		return ui.Hex("#2dd4bf")
+	}
+}
+
 func (a *App) instanceCard(c *ui.Context, p palette, in *app.Instance) {
 	m := in.Manifest()
 	drafts := a.draftsFor(in)
 
 	card(c, p).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, iconFor(m.Icon)).FontSize(13).TextColor(p.TextMuted)
-			ui.Column(c).Grow(1).Gap(0).Children(func() {
-				ui.Text(c, in.Name).FontSize(12).Bold().NoWrap()
-				ui.Text(c, m.Summary).FontSize(11).TextColor(p.TextMuted).Wrap()
-			})
-		})
-
+		settingsSectionHeader(c, p, iconFor(m.Icon), pluginIconAccent(m.Icon, p), in.Name, m.Summary)
+		rendered := 0
 		for _, def := range m.Settings {
+			if def.Type == plugin.SettingChoice {
+				options := choiceOptions(def)
+				current := drafts[def.Key]
+				if _, ok := labelOf(options, current); !ok && current != "" {
+					options = append(options, plugin.Option{Value: current, Label: missingChoice})
+				}
+				if len(options) < 2 {
+					continue
+				}
+			}
+			hline(c, p)
 			a.settingField(c, p, in, def, drafts)
+			rendered++
 		}
+		_ = rendered
 	})
 }
 
-// draftsFor gives each instance a scratch copy of its values, which the text
-// fields edit: a keystroke changes the draft, and the value is written when the
-// field loses the focus or when it is a number that parses.
 func (a *App) draftsFor(in *app.Instance) map[string]string {
 	if a.drafts == nil {
 		a.drafts = map[string]string{}
@@ -232,9 +259,6 @@ func (a *App) commit(in *app.Instance, key, value string) {
 	in.Settings().Set(key, value)
 }
 
-// commitDrafts flushes any typed text drafts that differ from the stored
-// settings when leaving the settings page, so clicking Back never silently
-// drops an edit the user did not press Enter on.
 func (a *App) commitDrafts() {
 	if len(a.drafts) == 0 || a.Host == nil {
 		return
@@ -267,17 +291,10 @@ func (a *App) settingField(c *ui.Context, p palette, in *app.Instance, def plugi
 		})
 	case plugin.SettingChoice:
 		options := choiceOptions(def)
-		// A value the machine no longer offers — a graphics card that was
-		// taken out — stays in the row, with nothing to call it. Quietly
-		// showing another value would hide the reason the page beside it says
-		// the card is gone, and leave the user nothing to change.
 		current := drafts[def.Key]
 		if _, ok := labelOf(options, current); !ok && current != "" {
 			options = append(options, plugin.Option{Value: current, Label: missingChoice})
 		}
-		// A choice with nothing to choose — a machine with no graphics card
-		// to pick — is not a row: the page would be asking a question with one
-		// answer.
 		if len(options) < 2 {
 			return
 		}
@@ -289,22 +306,13 @@ func (a *App) settingField(c *ui.Context, p palette, in *app.Instance, def plugi
 			}
 		})
 	default:
-		// A typed setting sits on its row the way a choice does: the name
-		// and the note that explains it on the left, the field on the
-		// right. A field across the whole card would be a column of its
-		// own, and the page would read as two different layouts.
 		value := drafts[def.Key]
 		fieldKey := in.ID + "/" + def.Key
 		controlRow(c, p, def.Label, def.Description, func() {
-			// The field is as wide as a choice rather than as wide as the
-			// card: what it holds — a city, a port — is short.
 			field := ui.TextInput(c, &value).Placeholder(def.Placeholder).Label(def.Label).
 				Width(controlW)
 			if value != drafts[def.Key] {
 				a.drafts[fieldKey] = value
-				// Numbers are written as they parse; text is written when the
-				// user presses Enter or leaves the field, so a half-typed
-				// name does not fire intermediate lookups.
 				if def.Type == plugin.SettingNumber && (value == "" || parsesNumber(value)) {
 					a.commit(in, def.Key, value)
 				}
@@ -324,16 +332,11 @@ func (a *App) settingField(c *ui.Context, p palette, in *app.Instance, def plugi
 	}
 }
 
-// controlRow is one line of a settings card: what it is and what it does on
-// the left, its control on the right. The text grows and the control keeps its
-// own width, so every control on the page ends on the card's inner edge.
 func controlRow(c *ui.Context, p palette, title, detail string, control func()) {
 	ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
-		ui.Column(c).Grow(1).Gap(1).Children(func() {
-			ui.Text(c, title).FontSize(12)
+		ui.Column(c).Grow(1).Gap(2).Children(func() {
+			ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(p.Text)
 			if detail != "" {
-				// The detail wraps rather than running under the control on
-				// its right: a long one would be read as part of the choice.
 				ui.Text(c, detail).FontSize(11).TextColor(p.TextMuted).Wrap()
 			}
 		})
@@ -341,9 +344,6 @@ func controlRow(c *ui.Context, p palette, title, detail string, control func()) 
 	})
 }
 
-// choiceOptions is what a choice offers right now. A setting whose list only
-// the running machine knows — the cards it has — fills it in here, once per
-// frame; the rest keep the list their manifest declared.
 func choiceOptions(def plugin.Setting) []plugin.Option {
 	if def.OptionsFor != nil {
 		return def.OptionsFor()
@@ -351,8 +351,6 @@ func choiceOptions(def plugin.Setting) []plugin.Option {
 	return def.Options
 }
 
-// optionLabels is the list of labels the drop-down shows, and the way back
-// from a label to the value it stands for.
 func optionLabels(options []plugin.Option) ([]string, map[string]string) {
 	labels := make([]string, 0, len(options))
 	lookup := make(map[string]string, len(options))
@@ -363,7 +361,6 @@ func optionLabels(options []plugin.Option) ([]string, map[string]string) {
 	return labels, lookup
 }
 
-// labelOf finds the label a value is shown under.
 func labelOf(options []plugin.Option, value string) (string, bool) {
 	for _, o := range options {
 		if o.Value == value {
@@ -373,7 +370,6 @@ func labelOf(options []plugin.Option, value string) (string, bool) {
 	return "", false
 }
 
-// missingChoice is what a choice calls a value the machine no longer offers.
 const missingChoice = "未找到"
 
 func parsesNumber(s string) bool {

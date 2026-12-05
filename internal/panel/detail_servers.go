@@ -26,40 +26,37 @@ func (a *App) detailServersBody(c *ui.Context, d dash, in *app.Instance, snap co
 	srv := servers[selIdx]
 	accent := serverAccent(d, srv)
 
-	ui.Scroll(c).Fill().Padding(6, dashGutter, dashBottom, dashGutter).Gap(dashGap).Children(func() {
-		// Host switcher pills when monitoring 2+ servers (at most 3 per row).
+	ui.Scroll(c).Fill().Padding(10, dashGutter, dashBottom, dashGutter).Gap(dashGap).Children(func() {
 		if len(servers) > 1 {
 			const perRow = 3
 			ui.Column(c).Shrink(0).Gap(6).Children(func() {
 				for i := 0; i < len(servers); i += perRow {
 					row := servers[i:min(i+perRow, len(servers))]
-					ui.Row(c).Shrink(0).Gap(6).Children(func() {
+					ui.Row(c).Shrink(0).Padding(3).Gap(4).Radius(12).
+						Background(d.well).Border(1, d.wellBorder).Children(func() {
 						for j, s := range row {
 							idx := i + j
 							active := idx == selIdx
 							dotCol := serverAccent(d, s)
-							bg := d.card
-							border := d.hairline
-							fg := d.secondary
-							if active {
-								bg = dotCol.Alpha(0.16)
-								border = dotCol.Alpha(0.55)
-								fg = d.Text
-							}
+							fg := d.muted
 							btn := ui.ButtonBase(c).Label("切换服务器 " + s.Name).
-								Grow(1).Shrink(1).Basis(0).Padding(7, 10).Radius(12).
-								Background(bg).Border(1, border)
-							if !active && btn.Hovered() {
-								btn.Background(ui.RGBA(255, 255, 255, 0.08))
+								Grow(1).Shrink(1).Basis(0).Padding(7, 10).Radius(9)
+							if active {
+								btn.Gradient(d.cardHoverTop, d.cardTop, 180).
+									Border(1, dotCol.Alpha(0.5)).
+									InsetShadow(0, 1, 0, 0, d.glint)
+								fg = d.Text
+							} else if btn.Hovered() {
+								btn.Background(ui.RGBA(255, 255, 255, 0.05))
 								fg = d.Text
 							}
 							btn.Children(func() {
 								ui.Row(c).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
-									ui.Box(c).Shrink(0).Width(7).Height(7).Radius(4).Background(dotCol)
+									ui.Box(c).Shrink(0).Size(7, 7).Radius(4).Background(dotCol)
 									txt := ui.Text(c, s.Name).FontSize(12.5).TextColor(fg).
 										Grow(1).Shrink(1).Basis(0).MaxLines(1)
 									if active {
-										txt.Bold()
+										txt.FontWeight(600)
 									}
 								})
 							})
@@ -73,22 +70,24 @@ func (a *App) detailServersBody(c *ui.Context, d dash, in *app.Instance, snap co
 		}
 
 		// Hero overview card.
-		ui.Column(c).Shrink(0).Padding(14).Gap(6).Radius(dashCardR).
-			Background(d.card).Border(1, d.hairline).Children(func() {
+		dashSurface(c, d).Padding(14).Gap(6).Children(func() {
 			ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
-				ui.Text(c, srv.Name).FontSize(13).Bold().TextColor(d.secondary).
-					Grow(1).Shrink(1).Basis(0).MaxLines(1)
+				ui.Row(c).Grow(1).Shrink(1).Basis(0).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Box(c).Shrink(0).Size(7, 7).Radius(4).Background(accent)
+					ui.Text(c, srv.Name).FontSize(13).FontWeight(600).TextColor(d.secondary).
+						Grow(1).Shrink(1).Basis(0).MaxLines(1)
+				})
 				refreshBtn := ui.ButtonBase(c).Label("刷新服务器 " + srv.Name).
-					Shrink(0).Padding(2, 8).Radius(8).Background(ui.RGBA(255, 255, 255, 0.06))
+					Shrink(0).Padding(3, 9).Radius(8).Background(d.well).Border(1, d.wellBorder)
 				if refreshBtn.Hovered() {
-					refreshBtn.Background(ui.RGBA(255, 255, 255, 0.12))
+					refreshBtn.Background(d.cardHoverTop).Border(1, d.borderHover)
 				}
 				refreshBtn.Children(func() {
-					label := "刷新"
+					lbl := "刷新"
 					if !srv.Online {
-						label = "立即重连"
+						lbl = "立即重连"
 					}
-					ui.Text(c, label).FontSize(11.5).TextColor(d.Accent).NoWrap()
+					ui.Text(c, lbl).FontSize(11).FontWeight(500).TextColor(d.Accent).NoWrap()
 				})
 				if refreshBtn.Clicked() {
 					a.Host.RefreshOne(in.ID)
@@ -101,9 +100,9 @@ func (a *App) detailServersBody(c *ui.Context, d dash, in *app.Instance, snap co
 				if reason == "" {
 					reason = "无法连接"
 				}
-				ui.Text(c, reason).FontSize(28).Bold().TextColor(d.Danger).MaxLines(1)
+				ui.Text(c, reason).FontSize(26).FontWeight(700).TextColor(d.Danger).MaxLines(1)
 				if srv.Addr != "" {
-					ui.Text(c, srv.Addr).FontSize(12).TextColor(d.muted).MaxLines(1)
+					ui.Text(c, srv.Addr).FontSize(12).FontFeatures("tnum").TextColor(d.muted).MaxLines(1)
 				}
 				return
 			}
@@ -111,17 +110,19 @@ func (a *App) detailServersBody(c *ui.Context, d dash, in *app.Instance, snap co
 			ui.Row(c).Shrink(0).AlignItems(ui.Baseline).Justify(ui.SpaceBetween).Gap(8).Children(func() {
 				ui.Row(c).Shrink(0).AlignItems(ui.Baseline).Gap(2).Children(func() {
 					if srv.HasCPU {
-						ui.Text(c, fmt.Sprintf("%.0f", math.Round(srv.CPU))).FontSize(38).Bold().TextColor(d.Text).NoWrap()
-						ui.Text(c, "%").FontSize(16).TextColor(d.muted).NoWrap()
+						ui.Text(c, fmt.Sprintf("%.0f", math.Round(srv.CPU))).FontSize(38).
+							FontWeight(700).LetterSpacing(-1.0).FontFeatures("tnum").TextColor(d.Text).NoWrap()
+						ui.Text(c, "%").FontSize(16).FontWeight(500).TextColor(d.muted).NoWrap()
 					} else {
-						ui.Text(c, fmt.Sprintf("%.2f", srv.Load1)).FontSize(34).Bold().TextColor(d.Text).NoWrap()
-						ui.Text(c, "Load").FontSize(14).TextColor(d.muted).NoWrap()
+						ui.Text(c, fmt.Sprintf("%.2f", srv.Load1)).FontSize(34).
+							FontWeight(700).LetterSpacing(-0.8).FontFeatures("tnum").TextColor(d.Text).NoWrap()
+						ui.Text(c, "Load").FontSize(14).FontWeight(500).TextColor(d.muted).NoWrap()
 					}
 				})
 				if srv.MemTotal > 0 {
 					memPct := serverPct(srv.MemUsed, srv.MemTotal)
 					ui.Text(c, fmt.Sprintf("内存 %.0f%%", math.Round(memPct))).
-						FontSize(13).TextColor(d.secondary).Shrink(0).NoWrap()
+						FontSize(13).FontWeight(500).FontFeatures("tnum").TextColor(d.secondary).Shrink(0).NoWrap()
 				}
 			})
 
@@ -140,7 +141,8 @@ func (a *App) detailServersBody(c *ui.Context, d dash, in *app.Instance, snap co
 				}
 			}
 			if len(meta) > 0 {
-				ui.Text(c, strings.Join(meta, " · ")).FontSize(12).TextColor(d.muted).MaxLines(1)
+				ui.Text(c, strings.Join(meta, " · ")).FontSize(12).FontFeatures("tnum").
+					TextColor(d.muted).MaxLines(1)
 			}
 		})
 
@@ -149,9 +151,7 @@ func (a *App) detailServersBody(c *ui.Context, d dash, in *app.Instance, snap co
 		}
 
 		// Compute & memory bars card.
-		ui.Column(c).Shrink(0).Padding(14).Gap(10).Radius(dashCardR).
-			Background(d.card).Border(1, d.hairline).Children(func() {
-			// CPU & load averages.
+		dashSurface(c, d).Padding(14).Gap(10).Children(func() {
 			cpuRight := fmt.Sprintf("Load %.2f / %.2f / %.2f", srv.Load1, srv.Load5, srv.Load15)
 			if srv.Cores > 0 {
 				cpuRight = fmt.Sprintf("%d 核 · %s", srv.Cores, cpuRight)
@@ -162,15 +162,13 @@ func (a *App) detailServersBody(c *ui.Context, d dash, in *app.Instance, snap co
 			}
 			detailMetricBar(c, d, "CPU", cpuRight, cpuPct, serverBarColor(d, cpuPct, 80, 95, d.mint))
 
-			// Memory.
 			if srv.MemTotal > 0 {
 				memPct := serverPct(srv.MemUsed, srv.MemTotal)
 				memRight := fmt.Sprintf("%s / %s · %.0f%%",
 					core.FormatBytes(srv.MemUsed), core.FormatBytes(srv.MemTotal), math.Round(memPct))
-				detailMetricBar(c, d, "内存", memRight, memPct, serverBarColor(d, memPct, 85, 95, d.teal))
+				detailMetricBar(c, d, "内存", memRight, memPct, serverBarColor(d, memPct, 85, 95, d.violet))
 			}
 
-			// Swap (shown only when configured on the host).
 			if srv.SwapTotal > 0 {
 				swapPct := serverPct(srv.SwapUsed, srv.SwapTotal)
 				swapRight := fmt.Sprintf("%s / %s · %.0f%%",
@@ -179,7 +177,6 @@ func (a *App) detailServersBody(c *ui.Context, d dash, in *app.Instance, snap co
 			}
 		})
 
-		// Per-host CPU trend chart.
 		if len(srv.CPUHistory) >= 2 {
 			curCPU := sanitizePct(srv.CPU)
 			if !srv.HasCPU {
@@ -194,17 +191,15 @@ func (a *App) detailServersBody(c *ui.Context, d dash, in *app.Instance, snap co
 			detailChartCard(c, d, r, srv.CPUHistory, accent)
 		}
 
-		// Network throughput card.
 		if srv.NetIface != "" || srv.HasNetRate {
-			ui.Column(c).Shrink(0).Padding(14).Gap(10).Radius(dashCardR).
-				Background(d.card).Border(1, d.hairline).Children(func() {
+			dashSurface(c, d).Padding(14).Gap(10).Children(func() {
 				ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
-					ui.Text(c, "网络吞吐").FontSize(12.5).TextColor(d.muted).Shrink(0).NoWrap()
+					ui.Text(c, "网络吞吐").FontSize(12).FontWeight(600).TextColor(d.secondary).Shrink(0).NoWrap()
 					if srv.NetIface != "" {
 						ui.Text(c, srv.NetIface).FontSize(11.5).TextColor(d.muted).Shrink(0).NoWrap()
 					}
 				})
-				ui.Row(c).Shrink(0).Gap(10).Children(func() {
+				ui.Row(c).Shrink(0).Gap(8).Children(func() {
 					rxVal := "—"
 					txVal := "—"
 					if srv.HasNetRate {
@@ -217,11 +212,9 @@ func (a *App) detailServersBody(c *ui.Context, d dash, in *app.Instance, snap co
 			})
 		}
 
-		// Disk mounts card.
 		if len(srv.Disks) > 0 {
-			ui.Column(c).Shrink(0).Padding(14).Gap(10).Radius(dashCardR).
-				Background(d.card).Border(1, d.hairline).Children(func() {
-				ui.Text(c, "磁盘分区").FontSize(12.5).TextColor(d.muted)
+			dashSurface(c, d).Padding(14).Gap(10).Children(func() {
+				ui.Text(c, "磁盘分区").FontSize(12).FontWeight(600).TextColor(d.secondary)
 				for _, dk := range srv.Disks {
 					if dk.Total <= 0 {
 						continue
@@ -234,7 +227,6 @@ func (a *App) detailServersBody(c *ui.Context, d dash, in *app.Instance, snap co
 			})
 		}
 
-		// Host facts card.
 		var facts []core.Fact
 		if srv.Addr != "" {
 			facts = append(facts, core.Fact{Label: "主机地址", Value: srv.Addr})
@@ -258,22 +250,21 @@ func detailMetricBar(c *ui.Context, d dash, title, right string, pct float64, ba
 	pct = sanitizePct(pct)
 	ui.Column(c).Shrink(0).Gap(5).Children(func() {
 		ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
-			ui.Text(c, title).FontSize(12.5).Bold().TextColor(d.Text).MaxWidth(150).MaxLines(1)
-			ui.Text(c, right).FontSize(11.5).TextColor(d.secondary).
+			ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(d.Text).MaxWidth(150).MaxLines(1)
+			ui.Text(c, right).FontSize(11.5).FontFeatures("tnum").TextColor(d.secondary).
 				Grow(1).Shrink(1).Basis(0).TextAlign(ui.End).MaxLines(1)
 		})
 		ui.Box(c).Shrink(0).Height(7).Draw(func(pt *ui.Painter, rect ui.Rect) {
-			drawBar(pt, rect, d.track, clamp01(pct/100), barColor)
+			drawBar(pt, rect, d.track, d.trackBorder, clamp01(pct/100), barColor)
 		})
 	})
 }
 
-func serverNetTile(c *ui.Context, d dash, label, rate, total string, accent ui.Color) {
-	ui.Column(c).Grow(1).Shrink(1).Basis(0).Padding(10, 12).Gap(3).Radius(12).
-		Background(ui.RGBA(255, 255, 255, 0.03)).Border(1, d.hairline).Children(func() {
-		ui.Text(c, label).FontSize(11.5).TextColor(accent).NoWrap()
-		ui.Text(c, rate).FontSize(16).Bold().TextColor(d.Text).MaxLines(1)
-		ui.Text(c, total).FontSize(11).TextColor(d.muted).MaxLines(1)
+func serverNetTile(c *ui.Context, d dash, lbl, rate, total string, accent ui.Color) {
+	dashWell(c, d).Grow(1).Shrink(1).Basis(0).Padding(10, 12).Gap(3).Children(func() {
+		ui.Text(c, lbl).FontSize(11.5).FontWeight(600).TextColor(accent).NoWrap()
+		ui.Text(c, rate).FontSize(16).FontWeight(700).FontFeatures("tnum").TextColor(d.Text).MaxLines(1)
+		ui.Text(c, total).FontSize(11).FontFeatures("tnum").TextColor(d.muted).MaxLines(1)
 	})
 }
 

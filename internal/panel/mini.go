@@ -11,16 +11,11 @@ import (
 	"seeall/internal/core"
 )
 
-// miniLabel names the header toggle that collapses the panel into the floating
-// mini HUD bar, and expandLabel names the control that brings the full panel back.
 const (
 	miniLabel   = "迷你悬浮条"
 	expandLabel = "展开面板"
 )
 
-// dashMiniButtonWidth is how wide the full panel must be to carry the mini HUD
-// toggle in the header. Below it, mini mode stays reachable from Ctrl+M and the
-// tray menu.
 const dashMiniButtonWidth = 420
 
 type miniMetric struct {
@@ -31,9 +26,9 @@ type miniMetric struct {
 	valColor ui.Color
 }
 
-// miniBar renders the compact floating HUD strip: a draggable body carrying the
-// five highest-signal live numbers, followed by an expand button back to the
-// full dashboard.
+// miniBar renders the compact floating obsidian HUD strip: a sleek smoked-glass
+// hardware instrument bar carrying five tabular live telemetry readings with
+// crisp hairline ticks and an expand button back to the full dashboard.
 func (a *App) miniBar(c *ui.Context, d dash, instances []*app.Instance) {
 	machine, devices := dashSplit(instances)
 	var snap core.Snapshot
@@ -42,30 +37,41 @@ func (a *App) miniBar(c *ui.Context, d dash, instances []*app.Instance) {
 	}
 	metrics := miniMetrics(d, a.Host.MiniPreset(), snap, devices)
 
-	ui.Row(c).Fill().AlignItems(ui.Center).Padding(0, 6, 0, 8).Gap(6).
-		Border(1, d.hairline).
-		Draw(func(pt *ui.Painter, r ui.Rect) {
-			pt.FillGradient(r, d.canvas, 0)
-			pt.FillGradient(r, d.glow, 0)
-		}).Children(func() {
+	bar := ui.Row(c).Fill().AlignItems(ui.Center).Padding(0, 6, 0, 8).Gap(6).
+		Gradient(ui.Hex("#151b26"), ui.Hex("#0c1017"), 180).
+		Border(1, ui.Hex("#283347")).
+		InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.08))
+	bar.Children(func() {
 		drag := ui.Row(c).Grow(1).Shrink(1).Basis(0).FillHeight().Clip().
-			AlignItems(ui.Center).Gap(11).DragWindow().
+			AlignItems(ui.Center).Gap(7).DragWindow().
 			Tooltip("按住拖动悬浮条到任意位置")
+		gripCol := d.muted.Alpha(0.55)
+		if drag.Hovered() {
+			gripCol = d.secondary
+		}
 		drag.Children(func() {
-			ui.Icon(c, iconGrip).FontSize(12).TextColor(d.muted.Alpha(0.55))
-			for _, m := range metrics {
-				item := ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4)
-				if m.tooltip != "" {
-					item.Tooltip(m.tooltip)
+			ui.Icon(c, iconGrip).FontSize(11).TextColor(gripCol)
+			ui.Row(c).Grow(1).Shrink(1).Basis(0).AlignItems(ui.Center).
+				Justify(ui.SpaceBetween).Padding(0, 4, 0, 1).Children(func() {
+				for i, m := range metrics {
+					if i > 0 {
+						ui.Box(c).Shrink(0).Width(1).Height(11).Background(d.wellBorder)
+					}
+					item := ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4)
+					if m.tooltip != "" {
+						item.Tooltip(m.tooltip)
+					}
+					item.Children(func() {
+						ui.Icon(c, m.icon).FontSize(12.5).TextColor(m.color)
+						ui.Text(c, m.value).FontSize(12.5).FontWeight(700).
+							LetterSpacing(-0.2).FontFeatures("tnum").
+							TextColor(m.valColor).NoWrap()
+					})
 				}
-				item.Children(func() {
-					ui.Icon(c, m.icon).FontSize(13).TextColor(m.color)
-					ui.Text(c, m.value).FontSize(12.5).Bold().TextColor(m.valColor).NoWrap()
-				})
-			}
+			})
 		})
 
-		ui.Box(c).Shrink(0).Width(1).Height(16).Background(d.hairline)
+		ui.Box(c).Shrink(0).Width(1).Height(18).Background(d.hairline)
 
 		if dashIconButton(c, d, expandLabel, "展开完整面板（Ctrl+M）", iconExpand, false).Clicked() {
 			a.SetMini(false)
@@ -73,8 +79,6 @@ func (a *App) miniBar(c *ui.Context, d dash, instances []*app.Instance) {
 	})
 }
 
-// miniMetrics picks up to five compact readings for the floating HUD according
-// to the user's chosen preset while keeping every token within the 368 DIP bar.
 func miniMetrics(d dash, preset string, snap core.Snapshot, devices []*app.Instance) []miniMetric {
 	out := make([]miniMetric, 0, 5)
 	addReading := func(id string, fmtVal func(core.Reading) string) bool {
@@ -126,7 +130,7 @@ func miniMetrics(d dash, preset string, snap core.Snapshot, devices []*app.Insta
 					icon:     iconNet,
 					value:    "↑" + up,
 					tooltip:  r.Detail,
-					color:    d.blue,
+					color:    d.teal,
 					valColor: d.Text,
 				})
 			}
@@ -144,8 +148,6 @@ func miniMetrics(d dash, preset string, snap core.Snapshot, devices []*app.Insta
 	return out
 }
 
-// miniUploadToken extracts a compact upload rate token from the network
-// reading's Detail line (e.g. "上传 2.4 MB/s" -> "2.4M", "上传 0 B/s" -> "0").
 func miniUploadToken(r core.Reading) string {
 	s := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(r.Detail), "上传"))
 	s = strings.TrimSpace(s)
@@ -210,8 +212,6 @@ func miniTemp(r core.Reading) string {
 	return fmt.Sprintf("%.0f°", math.Round(r.Value))
 }
 
-// miniRate compresses a network byte rate into a compact HUD token such as
-// "<1K", "52K", or "2.4M" so the bar stays fixed-width under fast downloads.
 func miniRate(r core.Reading) string {
 	b := r.Value
 	if b <= 0 && r.Text != "" {

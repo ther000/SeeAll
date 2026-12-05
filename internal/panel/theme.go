@@ -6,46 +6,47 @@ import (
 	"seeall/internal/core"
 )
 
-// The panel's spacing is one scale, so that every edge on the page lines up
-// with the edges beside it: the header, the cards and the settings all start at
-// the same gutter and end at the same one.
+// Unified layout scale shared across the dashboard, detail drill-down views,
+// and settings page so every screen aligns on the exact same vertical rails
+// and corner geometry.
 const (
-	// Gutter is the room between the panel's edges and what it shows.
-	Gutter = 14
-	// CardGap is the room between two cards on the settings page.
+	// Gutter is the horizontal margin between the window edge and page content.
+	Gutter = 16
+	// CardGap is the vertical and horizontal spacing between sibling cards.
 	CardGap = 10
-	// cardPadX and cardPadY are the room a card leaves inside itself.
-	cardPadX, cardPadY = 14, 12
-	// cardRadius rounds a settings card; controlRadius rounds the controls on
-	// it.
-	cardRadius    = 12
-	controlRadius = 8
-	// controlW is how wide a typed setting's field is: the room a choice
-	// takes (ui.Select opens at 35 units of the theme's spacing, 140 here),
-	// so a field and a drop-down end on the same edge.
+	// cardPadX and cardPadY are the inner padding of grouped section cards.
+	cardPadX, cardPadY = 14, 13
+	// cardRadius matches dashCardR so dashboard, detail, and settings share one
+	// unmistakable architectural silhouette.
+	cardRadius    = 16
+	controlRadius = 10
+	// controlW matches ui.Select's default width (35 * Theme.Spacing = 140) so
+	// text inputs and dropdowns end cleanly on the same inner edge.
 	controlW = 140
 )
 
-// palette is the look the settings page draws with: the dashboard's surfaces in
-// the names the rows and cards of a settings page use. The dashboard itself
-// draws with dash, which is the same colors under the names a card of readings
-// uses.
+// palette carries the settings page's surface and semantic tokens, derived
+// directly from dash so settings and dashboard are two faces of one system.
 type palette struct {
 	*ui.Theme
 
-	// Card fills a card, and CardBorder outlines it faintly.
 	Card       ui.Color
+	CardTop    ui.Color
+	CardBottom ui.Color
 	CardBorder ui.Color
-	// OK, Warn, Critical and Offline color a reading by its severity.
+	Well       ui.Color
+	WellBorder ui.Color
+	Glint      ui.Color
+	Shadow     ui.Color
+
 	OK       ui.Color
 	Warn     ui.Color
 	Critical ui.Color
 	Offline  ui.Color
-	// Track is the unfilled part of a bar.
-	Track ui.Color
+	Track    ui.Color
 }
 
-// severityColor colors a reading.
+// severityColor colors a reading by its severity tier.
 func (p palette) severityColor(s core.Severity) ui.Color {
 	switch s {
 	case core.SeverityOK:
@@ -63,19 +64,23 @@ func (p palette) severityColor(s core.Severity) ui.Color {
 	}
 }
 
-// card is the panel's surface with a faint outline, at the one padding and
-// radius every card on the settings page uses.
+// card renders an elevated primary surface (L1) with subtle top-lit sheen,
+// crisp 1px rim, inner top specular glint, and soft grounding shadow.
 func card(c *ui.Context, p palette) ui.Element {
-	return ui.Column(c).Padding(cardPadY, cardPadX).Gap(CardGap).Radius(cardRadius).
-		Background(p.Card).Border(1, p.CardBorder)
+	return ui.Column(c).Padding(cardPadY, cardPadX).Gap(10).Radius(cardRadius).
+		Gradient(p.CardTop, p.CardBottom, 180).
+		Border(1, p.CardBorder).
+		InsetShadow(0, 1, 0, 0, p.Glint).
+		Shadow(0, 3, 12, 0, p.Shadow)
 }
 
-// label is the small, muted text of a card's heading.
+// label renders a crisp section heading inside a settings card.
 func label(c *ui.Context, p palette, text string) ui.Element {
-	return ui.Text(c, text).FontSize(11).TextColor(p.TextMuted).NoWrap()
+	return ui.Text(c, text).FontSize(11.5).FontWeight(600).LetterSpacing(0.3).
+		TextColor(p.TextMuted).NoWrap()
 }
 
-// hline is a hairline between two groups of content.
+// hline is a recessed hairline divider between sibling rows inside a card.
 func hline(c *ui.Context, p palette) ui.Element {
-	return ui.Box(c).Height(1).MarginY(2).Background(p.CardBorder)
+	return ui.Box(c).Height(1).MarginY(1).Background(p.WellBorder)
 }
