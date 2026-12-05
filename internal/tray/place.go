@@ -29,6 +29,28 @@ func Dock(area mygo.Rectangle, width, height int) (int, int) {
 	return x, y
 }
 
+// Clamp keeps a floating window of size width×height completely inside area,
+// so a position remembered on a second monitor never strands the HUD off-screen
+// after that monitor is disconnected.
+func Clamp(area mygo.Rectangle, x, y, width, height int) (int, int) {
+	if area.Width <= 0 || area.Height <= 0 {
+		return x, y
+	}
+	maxX := area.X + maxInt(0, area.Width-width)
+	maxY := area.Y + maxInt(0, area.Height-height)
+	if x < area.X {
+		x = area.X
+	} else if x > maxX {
+		x = maxX
+	}
+	if y < area.Y {
+		y = area.Y
+	} else if y > maxY {
+		y = maxY
+	}
+	return x, y
+}
+
 func maxInt(a, b int) int {
 	if a > b {
 		return a

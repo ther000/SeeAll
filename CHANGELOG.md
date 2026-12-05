@@ -7,6 +7,10 @@
 
 ### 新增
 
+- **迷你悬浮条（Mini HUD）与自由拖动停靠**：头部新增胶囊图标（`Ctrl+M` / 托盘菜单），可将面板
+  收成一条 368×38 DIP 的半透明浮条，实时展示 CPU / GPU / 内存 / 网速及优先外设电量（异常同步变色）。
+  支持按住浮条任意拖动并持久化位置（`ui.miniMode` / `ui.miniPos`），拔掉副屏时自动钳回当前工作区；
+  迷你态下失焦不自动收起且跳过进程枚举以省电，点展开按钮或 `Ctrl+M` 瞬间恢复完整面板。
 - **通用蓝牙设备电量插件**（`internal/plugins/bluetooth`）：通过 Windows `setupapi` 读取标准
   `DEVPKEY_Bluetooth_Battery` 与连接状态，支持蓝牙耳机、键鼠、手柄等外设，无驱动、无 cgo。
   未连接时不占仪表盘卡片位（`Manifest.HideWhenOffline`），连上后自动出现，多台设备按最低电量

@@ -188,6 +188,10 @@ func (d dash) palette() palette {
 func (a *App) dashboard(c *ui.Context) {
 	d := dashFor(c)
 	instances := a.sorted(a.Host.Instances())
+	if a.Mini {
+		a.miniBar(c, d, instances)
+		return
+	}
 
 	ui.Column(c).Fill().Draw(func(pt *ui.Painter, r ui.Rect) {
 		pt.FillGradient(r, d.canvas, 0)
@@ -274,6 +278,11 @@ func (a *App) dashHeader(c *ui.Context, d dash, snap core.Snapshot) {
 			if a.Size.Width >= dashPinButtonWidth {
 				if dashIconButton(c, d, pinLabel, pinNote(a.Pinned), iconPin, a.Pinned).Clicked() {
 					a.togglePin()
+				}
+			}
+			if a.Size.Width >= dashMiniButtonWidth {
+				if dashIconButton(c, d, miniLabel, "收起为迷你悬浮条（Ctrl+M）", iconMini, false).Clicked() {
+					a.SetMini(true)
 				}
 			}
 			if dashIconButton(c, d, "打开设置", "设置", iconGear, false).Clicked() {

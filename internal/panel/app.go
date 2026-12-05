@@ -52,6 +52,10 @@ type App struct {
 	Pinned bool
 	OnPin  func(bool)
 
+	// Mini collapses the panel into a draggable compact HUD bar.
+	Mini   bool
+	OnMini func(bool)
+
 	// OnCopy writes text to the clipboard and OnOpen launches a path or tool.
 	// Both default to MyGo's desktop hooks and are replaceable in tests.
 	OnCopy func(string)
@@ -78,6 +82,7 @@ func New(host *app.Host) *App {
 		// real request here.
 		OnKeepAwake: func(bool) error { return nil },
 		OnPin:       func(bool) {},
+		OnMini:      func(bool) {},
 		OnCopy:      func(s string) { mygo.Clipboard.WriteText(s) },
 		OnOpen:      func(p string) error { return mygo.Shell.OpenPath(p) },
 	}
@@ -135,12 +140,26 @@ func (a *App) handleKeys(c *ui.Context) {
 	if c.Shortcut(ui.Cmd, ui.KeyP) {
 		a.togglePin()
 	}
+	if c.Shortcut(ui.Cmd, ui.KeyM) {
+		a.SetMini(!a.Mini)
+	}
 }
 
 func (a *App) togglePin() {
 	a.Pinned = !a.Pinned
 	if a.OnPin != nil {
 		a.OnPin(a.Pinned)
+	}
+}
+
+// SetMini switches between the full dashboard and the compact floating HUD bar.
+func (a *App) SetMini(on bool) {
+	if a.Mini == on {
+		return
+	}
+	a.Mini = on
+	if a.OnMini != nil {
+		a.OnMini(on)
 	}
 }
 

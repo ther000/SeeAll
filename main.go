@@ -11,6 +11,7 @@ import (
 	"log"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -41,6 +42,10 @@ type state struct {
 	// request belongs to one of its threads, so the keeper lives with the app
 	// rather than inside a page that is redrawn sixty times a second.
 	keepAwake *awake.Keeper
+
+	applyingBounds bool
+	moveMu         sync.Mutex
+	moveTimer      *time.Timer
 }
 
 func main() {
@@ -103,6 +108,7 @@ func main() {
 			s.win.Invalidate()
 		}
 	}
+	s.panel.OnMini = s.applyMini
 
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		s.quitting = true
@@ -130,6 +136,7 @@ func (s *state) ready() {
 	// The panel was made before the settings file was read, so how solid it
 	// should be is only known now.
 	s.panel.SyncOpacity()
+	s.panel.Mini = s.host.MiniMode()
 
 	// Apply the saved choice; a machine that has never run SeeAll starts
 	// with it on, as the panel's switch shows.
@@ -176,12 +183,35 @@ func (s *state) dockArea(d mygo.Display) mygo.Rectangle {
 	return tray.Inset(d.WorkArea, panel.MarginDIP(d.ScaleFactor))
 }
 
-func (s *state) createWindow() {
+func (s *state) windowBounds(mini bool) (panel.Metrics, int, int) {
+	if mini {
+		if sx, sy, ok := s.host.MiniPos(); ok {
+			d := mygo.Screen.DisplayNearestPoint(mygo.Point{
+				X: sx + panel.MiniWidth/2,
+				Y: sy + panel.MiniHeight/2,
+			})
+			area := s.dockArea(d)
+			m := panel.FitMini(area.Width, area.Height)
+			x, y := tray.Clamp(area, sx, sy, m.Width, m.Height)
+			return m, x, y
+		}
+		d := s.display()
+		area := s.dockArea(d)
+		m := panel.FitMini(area.Width, area.Height)
+		x, y := tray.Dock(area, m.Width, m.Height)
+		return m, x, y
+	}
 	d := s.display()
 	area := s.dockArea(d)
-	s.metrics = panel.Fit(area.Width, area.Height, d.ScaleFactor)
+	m := panel.Fit(area.Width, area.Height, d.ScaleFactor)
+	x, y := tray.Dock(area, m.Width, m.Height)
+	return m, x, y
+}
+
+func (s *state) createWindow() {
+	m, x, y := s.windowBounds(s.panel.Mini)
+	s.metrics = m
 	s.panel.SetSize(s.metrics)
-	x, y := tray.Dock(area, s.metrics.Width, s.metrics.Height)
 
 	s.win = mygo.NewWindow(mygo.WindowOptions{
 		Title:             "SeeAll",
@@ -203,12 +233,19 @@ func (s *state) createWindow() {
 	})
 	s.win.SetOpacity(s.panel.Opacity)
 	s.win.OnBlur(func() {
-		if !s.panel.Pinned {
+		if !s.panel.Pinned && !s.panel.Mini {
 			s.win.Hide()
 		}
 	})
-	s.win.OnShow(func() { s.host.SetVisible(true) })
+	s.win.OnShow(func() { s.host.SetVisible(!s.panel.Mini) })
 	s.win.OnHide(func() { s.host.SetVisible(false) })
+	s.win.OnMove(func() {
+		if !s.panel.Mini || s.applyingBounds || s.win == nil || !s.win.IsVisible() {
+			return
+		}
+		mx, my := s.win.Position()
+		s.scheduleMiniPosSave(mx, my)
+	})
 	s.win.OnClose(func(e *mygo.CloseEvent) {
 		// Alt+F4 and Escape put the panel away; quitting still closes it.
 		if !s.quitting {
@@ -225,21 +262,48 @@ func (s *state) createWindow() {
 	})
 }
 
-// refit re-measures the display and keeps the panel in its corner.
-func (s *state) refit() {
-	d := s.display()
-	area := s.dockArea(d)
-	if area.Width == 0 {
+func (s *state) scheduleMiniPosSave(x, y int) {
+	s.moveMu.Lock()
+	defer s.moveMu.Unlock()
+	if s.moveTimer != nil {
+		s.moveTimer.Stop()
+	}
+	s.moveTimer = time.AfterFunc(300*time.Millisecond, func() {
+		s.host.SetMiniPos(x, y)
+	})
+}
+
+func (s *state) applyMini(on bool) {
+	s.host.SetMiniMode(on)
+	if s.win == nil {
 		return
 	}
-	m := panel.Fit(area.Width, area.Height, d.ScaleFactor)
+	s.refit()
+	if s.win.IsVisible() {
+		s.host.SetVisible(!on)
+		if !on {
+			s.win.Focus()
+		}
+	}
+}
+
+// refit re-measures the display and keeps the panel in its corner or saved mini HUD spot.
+func (s *state) refit() {
+	if s.win == nil {
+		return
+	}
+	m, x, y := s.windowBounds(s.panel.Mini)
+	if m.Width == 0 || m.Height == 0 {
+		return
+	}
+	s.applyingBounds = true
 	if m.Width != s.metrics.Width || m.Height != s.metrics.Height {
 		s.metrics = m
 		s.panel.SetSize(m)
 		s.win.SetSize(m.Width, m.Height)
 	}
-	x, y := tray.Dock(area, s.metrics.Width, s.metrics.Height)
 	s.win.SetPosition(x, y)
+	s.applyingBounds = false
 	s.win.Invalidate()
 }
 
@@ -564,6 +628,7 @@ func (s *state) buildMenu() *mygo.Menu {
 		items = append(items, &mygo.MenuItem{
 			Label: label,
 			Click: func(*mygo.MenuItem, *mygo.Window) {
+				s.panel.SetMini(false)
 				s.panel.SetSelected(id)
 				s.show()
 			},
@@ -601,6 +666,16 @@ func (s *state) buildMenu() *mygo.Menu {
 			},
 		},
 		&mygo.MenuItem{
+			Label:       "迷你悬浮条",
+			Accelerator: "CmdOrCtrl+M",
+			Type:        mygo.MenuItemCheckbox,
+			Checked:     s.panel.Mini,
+			Click: func(*mygo.MenuItem, *mygo.Window) {
+				s.panel.SetMini(!s.panel.Mini)
+				s.show()
+			},
+		},
+		&mygo.MenuItem{
 			Label: awakeLabel,
 			Submenu: []*mygo.MenuItem{
 				{Label: "关闭", Disabled: !awakeOn, Click: func(*mygo.MenuItem, *mygo.Window) { s.setAwakeFor(-1) }},
@@ -615,6 +690,7 @@ func (s *state) buildMenu() *mygo.Menu {
 		&mygo.MenuItem{Label: "刷新全部", Accelerator: "CmdOrCtrl+R",
 			Click: func(*mygo.MenuItem, *mygo.Window) { s.host.Refresh() }},
 		&mygo.MenuItem{Label: "设置…", Click: func(*mygo.MenuItem, *mygo.Window) {
+			s.panel.SetMini(false)
 			s.panel.SetSelected(panel.SettingsPage)
 			s.show()
 		}},

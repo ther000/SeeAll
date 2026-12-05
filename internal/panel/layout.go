@@ -16,6 +16,12 @@ const (
 	// MarginPixels is the room the panel keeps from the screen edge and the
 	// taskbar, also in physical pixels.
 	MarginPixels = 8
+
+	// MiniWidth and MiniHeight are the floating mini HUD bar's size in DIPs:
+	// slim enough to float alongside work without blocking content, wide enough
+	// for five worst-case live metrics plus the expand control without truncation.
+	MiniWidth  = 368
+	MiniHeight = 38
 )
 
 // Metrics is the panel's size, worked out from the room it may fill.
@@ -46,6 +52,19 @@ func Fit(availWidth, availHeight int, scale float64) Metrics {
 		height = int(math.Round(float64(width) * DesignHeight / DesignWidth))
 	}
 	return Metrics{Width: maxInt(width, 1), Height: maxInt(height, 1)}
+}
+
+// FitMini sizes the floating mini HUD bar in DIPs, shrinking only if the
+// display's work area is narrower than the bar itself.
+func FitMini(availWidth, availHeight int) Metrics {
+	w, h := MiniWidth, MiniHeight
+	if availWidth > 0 && w > availWidth {
+		w = availWidth
+	}
+	if availHeight > 0 && h > availHeight {
+		h = availHeight
+	}
+	return Metrics{Width: maxInt(w, 1), Height: maxInt(h, 1)}
 }
 
 // MarginDIP is the margin the panel keeps from the screen edge, in DIPs on a

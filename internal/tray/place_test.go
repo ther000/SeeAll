@@ -68,6 +68,21 @@ func TestDockWithoutArea(t *testing.T) {
 	}
 }
 
+// TestClampKeepsFloatingHUDInsideWorkArea checks saved floating coordinates
+// stay inside the current display after a monitor unplug or resolution drop.
+func TestClampKeepsFloatingHUDInsideWorkArea(t *testing.T) {
+	area := rect(0, 0, 1700, 900)
+	if x, y := Clamp(area, 500, 200, 404, 38); x != 500 || y != 200 {
+		t.Errorf("in-bounds Clamp = (%d, %d), want (500, 200)", x, y)
+	}
+	if x, y := Clamp(area, -50, -20, 404, 38); x != 0 || y != 0 {
+		t.Errorf("negative Clamp = (%d, %d), want (0, 0)", x, y)
+	}
+	if x, y := Clamp(area, 2500, 1400, 404, 38); x != 1700-404 || y != 900-38 {
+		t.Errorf("off-right Clamp = (%d, %d), want (%d, %d)", x, y, 1700-404, 900-38)
+	}
+}
+
 // TestIconRenders checks the icon is a PNG of the tray size for every state,
 // including the ones with nothing to show.
 func TestIconRenders(t *testing.T) {

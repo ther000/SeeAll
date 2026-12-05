@@ -282,6 +282,11 @@ type savedEntry struct {
 	Settings map[string]string `json:"settings"`
 }
 
+type savedPos struct {
+	X int `json:"x"`
+	Y int `json:"y"`
+}
+
 type savedUI struct {
 	LastInstance string `json:"lastInstance"`
 	StartAtLogin *bool  `json:"startAtLogin"`
@@ -290,6 +295,10 @@ type savedUI struct {
 	Opacity *float64 `json:"opacity,omitempty"`
 	// TrayMode picks what number the tray ring shows when the panel is closed.
 	TrayMode string `json:"trayMode,omitempty"`
+	// MiniMode keeps the panel collapsed into a draggable mini HUD bar.
+	MiniMode bool `json:"miniMode,omitempty"`
+	// MiniPos remembers where the user last dragged the mini HUD bar (in DIPs).
+	MiniPos *savedPos `json:"miniPos,omitempty"`
 }
 
 func (h *Host) readState() (fileState, error) {
@@ -503,6 +512,47 @@ func (h *Host) SetTrayMode(mode string) {
 	h.mu.Unlock()
 	h.save()
 	h.OnChange()
+}
+
+// MiniMode reports whether the panel is collapsed into the floating mini HUD.
+func (h *Host) MiniMode() bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.saved.UI.MiniMode
+}
+
+// SetMiniMode persists whether the floating mini HUD is active.
+func (h *Host) SetMiniMode(on bool) {
+	h.mu.Lock()
+	if h.saved.UI.MiniMode == on {
+		h.mu.Unlock()
+		return
+	}
+	h.saved.UI.MiniMode = on
+	h.mu.Unlock()
+	h.save()
+}
+
+// MiniPos returns the saved top-left position of the mini HUD in DIPs.
+func (h *Host) MiniPos() (x, y int, ok bool) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.saved.UI.MiniPos == nil {
+		return 0, 0, false
+	}
+	return h.saved.UI.MiniPos.X, h.saved.UI.MiniPos.Y, true
+}
+
+// SetMiniPos persists the mini HUD's top-left screen position in DIPs.
+func (h *Host) SetMiniPos(x, y int) {
+	h.mu.Lock()
+	if h.saved.UI.MiniPos != nil && h.saved.UI.MiniPos.X == x && h.saved.UI.MiniPos.Y == y {
+		h.mu.Unlock()
+		return
+	}
+	h.saved.UI.MiniPos = &savedPos{X: x, Y: y}
+	h.mu.Unlock()
+	h.save()
 }
 
 // LastInstance returns the instance the panel showed last, or "".

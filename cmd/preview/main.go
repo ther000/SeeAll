@@ -57,23 +57,34 @@ func main() {
 	shots := []struct {
 		name string
 		row  string
+		mini bool
 	}{
 		// No row: the dashboard is one page whichever monitor the app
 		// remembers.
-		{"panel-dashboard", ""},
-		{"panel-dashboard-settings", panel.SettingsPage},
+		{"panel-dashboard", "", false},
+		{"panel-dashboard-settings", panel.SettingsPage, false},
+		{"panel-mini", "", true},
 	}
 	for _, shot := range shots {
-		_, p := fixture(fitted)
+		size := fitted
+		if shot.mini {
+			size = panel.FitMini(area.Width, area.Height)
+		}
+		_, p := fixture(size)
 		if shot.row != "" {
 			p.SetSelected(shot.row)
 		}
-		w, h := fitted.Width, fitted.Height
-		if *width != 0 {
-			w = *width
+		if shot.mini {
+			p.Mini = true
 		}
-		if *height != 0 {
-			h = *height
+		w, h := size.Width, size.Height
+		if !shot.mini {
+			if *width != 0 {
+				w = *width
+			}
+			if *height != 0 {
+				h = *height
+			}
 		}
 		img := ui.Render(p.View, w, h, shotScale)
 		path := filepath.Join(*out, shot.name+".png")
