@@ -69,6 +69,33 @@ type Peripheral struct {
 	Detail  string
 }
 
+// NetProbe is one latency probe result shown on the network detail page.
+type NetProbe struct {
+	Label  string
+	Target string
+	RTTMs  int
+	OK     bool
+}
+
+// ListeningPort describes one local TCP socket in LISTEN state.
+type ListeningPort struct {
+	Port    uint16
+	Address string
+	PID     uint32
+	Process string
+}
+
+// NetDiag bundles on-demand network diagnostics (proxy toggle state, gateway &
+// public latency probes, and active local TCP listeners) so the main 2-second
+// sampler pays zero overhead when the network detail page is closed.
+type NetDiag struct {
+	ProxyEnabled bool
+	ProxyServer  string
+	Probes       []NetProbe
+	Ports        []ListeningPort
+	At           time.Time
+}
+
 var protectedProcesses = map[string]bool{
 	"system":             true,
 	"registry":           true,

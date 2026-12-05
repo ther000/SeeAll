@@ -2,6 +2,7 @@ package panel
 
 import (
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -63,10 +64,12 @@ type App struct {
 	// OnCopy writes text to the clipboard, OnOpen launches a path or tool,
 	// OnReveal highlights a file in Explorer, and OnKillProcess terminates the
 	// OS processes behind a process row. All are replaceable in tests.
-	OnCopy        func(string)
-	OnOpen        func(string) error
-	OnReveal      func(string)
-	OnKillProcess func(core.Process) error
+	OnCopy         func(string)
+	OnOpen         func(string) error
+	OnReveal       func(string)
+	OnKillProcess  func(core.Process) error
+	OnSetProxy     func(bool) error
+	OnFetchNetDiag func(deliver func(core.NetDiag))
 
 	// detailTarget selects the drill-down detail page ("reading:<id>" or
 	// "device:<instanceID>"), or "" for the main dashboard.
@@ -74,6 +77,13 @@ type App struct {
 	// confirmKill holds the program name awaiting a second click to terminate.
 	confirmKill   string
 	confirmKillAt time.Time
+	// confirmKillPort holds the port number awaiting a second click to release.
+	confirmKillPort   uint16
+	confirmKillPortAt time.Time
+
+	netDiagMu      sync.Mutex
+	netDiag        core.NetDiag
+	netDiagLoading bool
 
 	// procSortByCPU switches the process card between memory order (default)
 	// and CPU order when the user clicks the column header.
@@ -191,17 +201,52 @@ func (a *App) SetMini(on bool) {
 func (a *App) OpenDetail(target string) {
 	a.detailTarget = target
 	a.confirmKill = ""
+	a.confirmKillPort = 0
+	if target == "reading:net" {
+		a.refreshNetDiag()
+	}
 }
 
 // CloseDetail returns from a card drill-down page back to the dashboard.
 func (a *App) CloseDetail() {
 	a.detailTarget = ""
 	a.confirmKill = ""
+	a.confirmKillPort = 0
 }
 
 // ClearTransient resets transient confirmation state when the window hides.
 func (a *App) ClearTransient() {
 	a.confirmKill = ""
+	a.confirmKillPort = 0
+}
+
+// SetNetDiag stores the latest on-demand network diagnostic snapshot safely
+// from any goroutine.
+func (a *App) SetNetDiag(d core.NetDiag) {
+	a.netDiagMu.Lock()
+	a.netDiag = d
+	a.netDiagLoading = false
+	a.netDiagMu.Unlock()
+}
+
+func (a *App) netDiagState() (core.NetDiag, bool) {
+	a.netDiagMu.Lock()
+	defer a.netDiagMu.Unlock()
+	return a.netDiag, a.netDiagLoading
+}
+
+func (a *App) refreshNetDiag() {
+	if a.OnFetchNetDiag == nil {
+		return
+	}
+	a.netDiagMu.Lock()
+	if a.netDiagLoading {
+		a.netDiagMu.Unlock()
+		return
+	}
+	a.netDiagLoading = true
+	a.netDiagMu.Unlock()
+	a.OnFetchNetDiag(a.SetNetDiag)
 }
 
 // sorted puts the monitors in a stable order: by kind, then by name, so the

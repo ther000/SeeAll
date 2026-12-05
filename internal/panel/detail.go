@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -111,6 +112,13 @@ func (a *App) readingDetailBody(c *ui.Context, d dash, in *app.Instance, snap co
 		// Fixed drives list for the disk card: click any drive to open Explorer.
 		if r.ID == "disk" && len(snap.Volumes) > 0 {
 			a.detailVolumesCard(c, d, snap.Volumes)
+		}
+
+		// On-demand network diagnostics (proxy toggle, gateway/public ping,
+		// and active listening TCP ports) on the network detail page.
+		if r.ID == "net" {
+			a.detailNetDiagCard(c, d)
+			a.detailNetPortsCard(c, d)
 		}
 
 		// Structured sub-metrics card.
@@ -292,6 +300,180 @@ func detailPeripheralsCard(c *ui.Context, d dash, list []core.Peripheral) {
 						sub = dev.Link
 					}
 					ui.Text(c, sub).FontSize(11.5).TextColor(d.muted).MaxLines(1)
+				}
+			})
+		}
+	})
+}
+
+func (a *App) detailNetDiagCard(c *ui.Context, d dash) {
+	diag, loading := a.netDiagState()
+	ui.Column(c).Shrink(0).Padding(14).Gap(10).Radius(dashCardR).
+		Background(d.card).Border(1, d.hairline).Children(func() {
+		ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
+			ui.Text(c, "网络排障").FontSize(12.5).TextColor(d.muted).Shrink(0).NoWrap()
+			btnLabel := "重新检测"
+			if loading {
+				btnLabel = "检测中…"
+			}
+			btn := ui.ButtonBase(c).Label("重新检测网络").Padding(2, 8).Radius(8).
+				Background(ui.RGBA(255, 255, 255, 0.06))
+			if btn.Hovered() {
+				btn.Background(ui.RGBA(255, 255, 255, 0.12))
+			}
+			btn.Children(func() {
+				ui.Text(c, btnLabel).FontSize(11).TextColor(d.secondary).NoWrap()
+			})
+			if btn.Clicked() && !loading {
+				a.refreshNetDiag()
+			}
+		})
+
+		// System proxy one-click toggle.
+		ui.Row(c).Shrink(0).Padding(8, 10).Gap(10).Radius(12).AlignItems(ui.Center).
+			Background(ui.RGBA(255, 255, 255, 0.03)).Border(1, d.hairline).Children(func() {
+			ui.Column(c).Grow(1).Shrink(1).Basis(0).Gap(2).Children(func() {
+				ui.Text(c, "系统代理").FontSize(13).Bold().TextColor(d.Text).NoWrap()
+				sub := diag.ProxyServer
+				if sub == "" {
+					sub = "未配置代理地址"
+				}
+				ui.Text(c, sub).FontSize(11.5).TextColor(d.muted).MaxLines(1)
+			})
+			on := diag.ProxyEnabled
+			if ui.Switch(c, &on).Label("切换系统代理").Changed() {
+				if a.OnSetProxy == nil {
+					return
+				}
+				if err := a.OnSetProxy(on); err != nil {
+					c.Toast("切换系统代理失败：" + err.Error())
+				} else {
+					diag.ProxyEnabled = on
+					a.SetNetDiag(diag)
+					if on {
+						c.Toast("已开启系统代理")
+					} else {
+						c.Toast("已关闭系统代理")
+					}
+					a.Host.RefreshOne("system")
+				}
+			}
+		})
+
+		// Dual-hop latency probes (gateway + public DNS).
+		if len(diag.Probes) > 0 {
+			ui.Row(c).Shrink(0).Gap(8).Children(func() {
+				for _, p := range diag.Probes {
+					valText := "超时"
+					valColor := d.Danger
+					if p.OK {
+						if p.RTTMs <= 0 {
+							valText = "<1 ms"
+						} else {
+							valText = fmt.Sprintf("%d ms", p.RTTMs)
+						}
+						switch {
+						case p.RTTMs <= 50:
+							valColor = d.mint
+						case p.RTTMs <= 150:
+							valColor = d.Warning
+						default:
+							valColor = d.Danger
+						}
+					}
+					ui.Column(c).Grow(1).Shrink(1).Basis(0).Padding(8, 10).Gap(2).Radius(12).
+						Background(ui.RGBA(255, 255, 255, 0.03)).Border(1, d.hairline).Children(func() {
+						ui.Text(c, p.Label).FontSize(11.5).TextColor(d.muted).MaxLines(1)
+						ui.Text(c, valText).FontSize(16).Bold().TextColor(valColor).NoWrap()
+						if p.Target != "" {
+							ui.Text(c, p.Target).FontSize(11).TextColor(d.muted).MaxLines(1)
+						}
+					})
+				}
+			})
+		} else if loading {
+			ui.Text(c, "正在探测网关与公网延迟…").FontSize(12).TextColor(d.muted)
+		}
+	})
+}
+
+func (a *App) detailNetPortsCard(c *ui.Context, d dash) {
+	diag, loading := a.netDiagState()
+	if len(diag.Ports) == 0 && !loading {
+		return
+	}
+	if a.confirmKillPort != 0 && !a.confirmKillPortAt.IsZero() && time.Since(a.confirmKillPortAt) > 4*time.Second {
+		a.confirmKillPort = 0
+	}
+	ui.Column(c).Shrink(0).Padding(14).Gap(8).Radius(dashCardR).
+		Background(d.card).Border(1, d.hairline).Children(func() {
+		ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
+			ui.Text(c, "本地监听端口").FontSize(12.5).TextColor(d.muted).Shrink(0).NoWrap()
+			if len(diag.Ports) > 0 {
+				ui.Text(c, fmt.Sprintf("%d 个", len(diag.Ports))).FontSize(11).TextColor(d.muted).Shrink(0).NoWrap()
+			}
+		})
+		if len(diag.Ports) == 0 {
+			ui.Text(c, "正在扫描监听端口…").FontSize(12).TextColor(d.muted)
+			return
+		}
+		for i, lp := range diag.Ports {
+			if i > 0 {
+				ui.Box(c).Shrink(0).Height(1).Background(d.hairline)
+			}
+			canKill := lp.PID > 4 && !core.IsProtectedProcess(lp.Process) && a.OnKillProcess != nil
+			confirming := canKill && a.confirmKillPort == lp.Port
+			row := ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(8).Padding(3, 2).Radius(6)
+			if tip := fmt.Sprintf("%s:%d · %s (PID %d)", lp.Address, lp.Port, lp.Process, lp.PID); tip != "" {
+				row.Tooltip(tip)
+			}
+			hovered := row.Hovered()
+			if hovered || confirming {
+				row.Background(ui.RGBA(255, 255, 255, 0.05))
+			}
+			row.Children(func() {
+				ui.Text(c, fmt.Sprintf(":%d", lp.Port)).FontSize(12.5).Bold().TextColor(d.Accent).
+					Width(54).Shrink(0).NoWrap()
+				ui.Text(c, lp.Process).FontSize(12.5).TextColor(d.Text).
+					MaxLines(1).Grow(1).Shrink(1).Basis(0)
+				switch {
+				case confirming:
+					confirmBtn := ui.ButtonBase(c).Label(fmt.Sprintf("确认释放端口 %d", lp.Port)).
+						Padding(1, 6).Radius(6).Background(d.Danger.Alpha(0.22)).Shrink(0)
+					confirmBtn.Children(func() {
+						ui.Text(c, "确认释放").FontSize(11).Bold().TextColor(d.Danger).NoWrap()
+					})
+					if confirmBtn.Clicked() {
+						a.confirmKillPort = 0
+						proc := core.Process{Name: lp.Process, PID: lp.PID, PIDs: []uint32{lp.PID}}
+						if err := a.OnKillProcess(proc); err != nil {
+							c.Toast(fmt.Sprintf("释放 :%d 失败：%v", lp.Port, err))
+						} else {
+							c.Toast(fmt.Sprintf("已结束 %s（:%d）", lp.Process, lp.Port))
+							a.refreshNetDiag()
+						}
+					}
+					cancelBtn := ui.ButtonBase(c).Label(fmt.Sprintf("取消释放端口 %d", lp.Port)).
+						Padding(1, 4).Radius(6).Shrink(0)
+					cancelBtn.Children(func() {
+						ui.Text(c, "取消").FontSize(11).TextColor(d.muted).NoWrap()
+					})
+					if cancelBtn.Clicked() {
+						a.confirmKillPort = 0
+					}
+				case hovered && canKill:
+					btn := ui.ButtonBase(c).Label(fmt.Sprintf("释放端口 %d", lp.Port)).
+						Tooltip(fmt.Sprintf("结束 %s (PID %d) 以释放 :%d", lp.Process, lp.PID, lp.Port)).
+						Padding(2, 6).Radius(6).Background(d.Danger.Alpha(0.14)).Shrink(0)
+					btn.Children(func() {
+						ui.Text(c, "释放").FontSize(11).TextColor(d.Danger).NoWrap()
+					})
+					if btn.Clicked() {
+						a.confirmKillPort = lp.Port
+						a.confirmKillPortAt = time.Now()
+					}
+				default:
+					ui.Text(c, lp.Address).FontSize(11.5).TextColor(d.muted).Shrink(0).NoWrap()
 				}
 			})
 		}

@@ -116,6 +116,16 @@ func main() {
 	s.panel.OnKillProcess = func(p core.Process) error {
 		return system.TerminatePIDs(p.Name, p.PIDs)
 	}
+	s.panel.OnSetProxy = system.SetSystemProxy
+	s.panel.OnFetchNetDiag = func(deliver func(core.NetDiag)) {
+		go func() {
+			diag := system.CollectNetDiag()
+			deliver(diag)
+			if s.win != nil {
+				s.win.Invalidate()
+			}
+		}()
+	}
 
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		s.quitting = true

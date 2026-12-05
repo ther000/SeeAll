@@ -184,3 +184,91 @@ func TestProcessRowActionsRequireConfirmationAndProtectSystem(t *testing.T) {
 		t.Error("protected process unexpectedly exposed a kill button")
 	}
 }
+
+func TestNetworkDetailDiagnosticsAndPortRelease(t *testing.T) {
+	h, p := fixture(t)
+	h.Inject("system", core.Snapshot{
+		Status: core.StatusOK,
+		Health: 92,
+		Readings: []core.Reading{
+			{ID: "net", Label: "网络", Value: 12000, Unit: core.UnitBytes, Text: "12 KB/s", Badge: "以太网", Detail: "上传 4 KB/s"},
+		},
+	})
+	size := Fit(1920, 1040, 1.5)
+	p.SetSize(size)
+
+	fetched := 0
+	var proxyCalls []bool
+	var killed []core.Process
+	p.OnFetchNetDiag = func(deliver func(core.NetDiag)) {
+		fetched++
+		deliver(core.NetDiag{
+			ProxyEnabled: true,
+			ProxyServer:  "127.0.0.1:7890",
+			Probes: []core.NetProbe{
+				{Label: "默认网关", Target: "192.168.0.1", RTTMs: 1, OK: true},
+				{Label: "公网延迟", Target: "223.5.5.5", RTTMs: 24, OK: true},
+			},
+			Ports: []core.ListeningPort{
+				{Port: 3000, Address: "127.0.0.1", PID: 4200, Process: "node"},
+				{Port: 445, Address: "0.0.0.0", PID: 4, Process: "System"},
+			},
+		})
+	}
+	p.OnSetProxy = func(on bool) error {
+		proxyCalls = append(proxyCalls, on)
+		return nil
+	}
+	p.OnKillProcess = func(proc core.Process) error {
+		killed = append(killed, proc)
+		return nil
+	}
+
+	p.OpenDetail("reading:net")
+	if fetched != 1 {
+		t.Fatalf("opening network detail fetched %d times, want 1", fetched)
+	}
+
+	tt := ui.NewTester(p.View, size.Width, size.Height)
+	for _, want := range []string{"网络排障", "系统代理", "127.0.0.1:7890", "1 ms", "24 ms", ":3000", "node"} {
+		if !tt.HasText(want) {
+			t.Errorf("network detail missing %q; texts=%v", want, tt.Texts())
+		}
+	}
+
+	if err := tt.Click("切换系统代理"); err != nil {
+		t.Fatalf("failed to toggle system proxy switch: %v", err)
+	}
+	if len(proxyCalls) != 1 || proxyCalls[0] != false {
+		t.Fatalf("proxyCalls = %v, want [false]", proxyCalls)
+	}
+
+	// Hover user port :3000 -> two-step release.
+	portRect, ok := tt.Find(":3000")
+	if !ok {
+		t.Fatalf("cannot find :3000 row")
+	}
+	tt.Move(portRect.X+portRect.W/2, portRect.Y+portRect.H/2)
+	if err := tt.Click("释放端口 3000"); err != nil {
+		t.Fatalf("cannot click release button for :3000: %v", err)
+	}
+	if len(killed) != 0 {
+		t.Fatalf("first click killed port without confirmation")
+	}
+	if err := tt.Click("确认释放端口 3000"); err != nil {
+		t.Fatalf("cannot confirm release for :3000: %v", err)
+	}
+	if len(killed) != 1 || killed[0].PID != 4200 || killed[0].Name != "node" {
+		t.Fatalf("killed = %+v, want PID 4200 node", killed)
+	}
+
+	// Hover System port :445 -> must NOT expose release button.
+	sysPortRect, ok := tt.Find(":445")
+	if !ok {
+		t.Fatalf("cannot find :445 row")
+	}
+	tt.Move(sysPortRect.X+sysPortRect.W/2, sysPortRect.Y+sysPortRect.H/2)
+	if _, found := tt.Find("释放端口 445"); found {
+		t.Error("protected System port :445 exposed a release button")
+	}
+}
