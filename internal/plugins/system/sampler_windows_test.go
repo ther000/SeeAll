@@ -30,8 +30,9 @@ func TestTheMachineSamplesItself(t *testing.T) {
 
 	t.Logf("cpu=%q clock=%.0fMHz threads=%d uptime=%v", m.CPUName, m.CPUClockMHz, m.Threads, core.FormatSpan(m.Uptime))
 	t.Logf("mem=%.2fGB/%.2fGB (%.0f%%) os=%q platform=%q", m.MemUsed/(1<<30), m.MemTotal/(1<<30), m.MemUsedPercent, m.OSName, m.Platform)
-	t.Logf("disk=%v %q label=%q free=%.1fGB total=%.1fGB io=%v r=%.0fB/s w=%.0fB/s", m.HasDisk, m.DiskDrive, m.DiskLabel, m.DiskFree/(1<<30), m.DiskTotal/(1<<30), m.HasDiskIO, m.DiskReadRate, m.DiskWriteRate)
-	t.Logf("temp=%v %.1f°C gpuTemp=%v net=%q ip=%q proxy=%q", m.HasTemp, m.TempC, m.HasGPUTemp, m.NetKind, m.NetIP, m.NetProxy)
+	t.Logf("disk=%v %q label=%q free=%.1fGB total=%.1fGB io=%v r=%.0fB/s w=%.0fB/s temp=%v %.0f°C", m.HasDisk, m.DiskDrive, m.DiskLabel, m.DiskFree/(1<<30), m.DiskTotal/(1<<30), m.HasDiskIO, m.DiskReadRate, m.DiskWriteRate, m.HasDiskTemp, m.DiskTempC)
+	t.Logf("gpu=%v %q %.0f%% temp=%v %.0f°C power=%v %.1fW fan=%v %.0f%%", m.HasGPU, m.GPUName, m.GPUPercent, m.HasGPUTemp, m.GPUTempC, m.HasGPUPower, m.GPUPowerW, m.HasGPUFan, m.GPUFanPct)
+	t.Logf("temp=%v %.1f°C net=%q ip=%q proxy=%q", m.HasTemp, m.TempC, m.NetKind, m.NetIP, m.NetProxy)
 	t.Logf("battery=%v %.0f%% charging=%v health=%v %.0f%% cycles=%d power=%v %.1fW", m.HasBattery, m.BatteryPercent, m.Charging, m.HasBatteryHealth, m.BatteryHealth, m.BatteryCycles, m.HasBatteryPower, m.BatteryPowerW)
 	t.Logf("cpu load %.1f%% (first sample %.1f%%), %d processes, sample took %v", m.CPUPercent, first.CPUPercent, len(m.Processes), elapsed)
 	if len(m.Processes) > 0 {

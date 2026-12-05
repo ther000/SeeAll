@@ -92,8 +92,21 @@ func gpuReading(m metrics) (core.Reading, bool) {
 			// temperature is the one number worth the line of small print.
 			Badge: gpuModel(m.GPUName),
 		}
+		var gpuParts []string
 		if m.HasGPUTemp {
-			r.Detail = tempText(m.GPUTempC)
+			gpuParts = append(gpuParts, tempText(m.GPUTempC))
+		}
+		if m.HasGPUPower {
+			if p := gpuPowerText(m.GPUPowerW); p != "" {
+				gpuParts = append(gpuParts, p)
+			}
+		}
+		if m.HasGPUFan {
+			gpuParts = append(gpuParts, "风扇 "+percentText(m.GPUFanPct))
+		}
+		if len(gpuParts) > 0 {
+			r.Detail = strings.Join(gpuParts, " · ")
+			r.Tooltip = strings.Join(gpuParts, " · ")
 		}
 		if m.GPUName != "" {
 			r.Details = append(r.Details, core.Fact{Label: "显卡型号", Value: m.GPUName})
@@ -103,6 +116,14 @@ func gpuReading(m metrics) (core.Reading, bool) {
 		}
 		if m.HasGPUTemp {
 			r.Details = append(r.Details, core.Fact{Label: "GPU 温度", Value: tempText(m.GPUTempC)})
+		}
+		if m.HasGPUPower {
+			if p := gpuPowerText(m.GPUPowerW); p != "" {
+				r.Details = append(r.Details, core.Fact{Label: "实时功耗", Value: p})
+			}
+		}
+		if m.HasGPUFan {
+			r.Details = append(r.Details, core.Fact{Label: "风扇转速", Value: percentText(m.GPUFanPct)})
 		}
 		return r, true
 	case m.GPUProblem != "":
@@ -158,6 +179,15 @@ func diskReading(m metrics) (core.Reading, bool) {
 			tip = ioLine + "\n" + tip
 		} else {
 			tip = ioLine
+		}
+	}
+	if m.HasDiskTemp {
+		details = append(details, core.Fact{Label: "硬盘温度", Value: tempText(m.DiskTempC)})
+		tLine := "硬盘温度：" + tempText(m.DiskTempC)
+		if tip != "" {
+			tip = tip + "\n" + tLine
+		} else {
+			tip = tLine
 		}
 	}
 	return core.Reading{
@@ -226,23 +256,31 @@ func netReading(m metrics) core.Reading {
 }
 
 func tempReading(m metrics) (core.Reading, bool) {
-	if !m.HasTemp {
+	if !m.HasTemp && !m.HasGPUTemp {
 		return core.Reading{}, false
 	}
-	details := []core.Fact{
-		{Label: "系统温度", Value: tempText(m.TempC)},
-		{Label: "温控档位", Value: tempNote(m.TempC)},
+	leadC := m.TempC
+	if !m.HasTemp {
+		leadC = m.GPUTempC
+	}
+	var details []core.Fact
+	if m.HasTemp {
+		details = append(details, core.Fact{Label: "系统温度", Value: tempText(m.TempC)})
 	}
 	if m.HasGPUTemp {
 		details = append(details, core.Fact{Label: "GPU 温度", Value: tempText(m.GPUTempC)})
 	}
+	if m.HasDiskTemp {
+		details = append(details, core.Fact{Label: "硬盘温度", Value: tempText(m.DiskTempC)})
+	}
+	details = append(details, core.Fact{Label: "温控档位", Value: tempNote(leadC)})
 	return core.Reading{
 		ID: "temp", Label: "温度",
 		// The number is the degrees, which is what a bar of this card draws
 		// against 100; the words are exactly how the card writes it.
-		Value: m.TempC, Text: tempText(m.TempC),
-		Severity: tempSeverity(m.TempC),
-		Badge:    tempNote(m.TempC),
+		Value: leadC, Text: tempText(leadC),
+		Severity: tempSeverity(leadC),
+		Badge:    tempNote(leadC),
 		Detail:   tempDetail(m),
 		Details:  details,
 	}, true
@@ -377,12 +415,18 @@ func tempNote(celsius float64) string {
 	}
 }
 
-// tempDetail says which sensor the card's number came from: the machine's
-// thermal zones, and the graphics card's own sensor when it has one.
+// tempDetail says which sensors the card's number came from: the machine's
+// thermal zones, the graphics card's own sensor, and disk temperature when present.
 func tempDetail(m metrics) string {
-	parts := []string{"系统 " + core.FormatNumber(math.Round(m.TempC)) + "°"}
+	var parts []string
+	if m.HasTemp {
+		parts = append(parts, "系统 "+core.FormatNumber(math.Round(m.TempC))+"°")
+	}
 	if m.HasGPUTemp {
 		parts = append(parts, "GPU "+core.FormatNumber(math.Round(m.GPUTempC))+"°")
+	}
+	if len(parts) < 2 && m.HasDiskTemp {
+		parts = append(parts, "硬盘 "+core.FormatNumber(math.Round(m.DiskTempC))+"°")
 	}
 	return strings.Join(parts, " · ")
 }

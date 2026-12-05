@@ -71,8 +71,9 @@ type gpuAdapter struct {
 	// Key names the card across restarts, which a LUID cannot: it changes
 	// with every boot. A laptop can list one card twice, so the key is the
 	// card's IDs and which of them it is.
-	Key  string
-	Name string
+	Key      string
+	Name     string
+	VendorID uint32
 	// Luid is what the performance counters call the card; zero for a
 	// sampler that found no card at all.
 	Luid uint64
@@ -198,10 +199,11 @@ func enumAdapters() []gpuAdapter {
 		key := fmt.Sprintf("%s#%d", pair, seen[pair])
 		seen[pair]++
 		out = append(out, gpuAdapter{
-			Key:    key,
-			Name:   name,
-			Luid:   uint64(desc.AdapterLuid.High)<<32 | uint64(desc.AdapterLuid.Low),
-			Memory: float64(desc.DedicatedVideoMemory),
+			Key:      key,
+			Name:     name,
+			VendorID: desc.VendorID,
+			Luid:     uint64(desc.AdapterLuid.High)<<32 | uint64(desc.AdapterLuid.Low),
+			Memory:   float64(desc.DedicatedVideoMemory),
 		})
 	}
 	return out

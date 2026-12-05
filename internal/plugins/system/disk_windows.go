@@ -95,7 +95,11 @@ func fixedVolumes() []core.Volume {
 		if len(drive) >= 2 && drive[1] == ':' {
 			drive = drive[:2]
 		}
-		out = append(out, core.Volume{Drive: drive, Label: label, Free: free, Total: total})
+		tempC, hasTemp := volumeTemperature(drive)
+		out = append(out, core.Volume{
+			Drive: drive, Label: label, Free: free, Total: total,
+			HasTemp: hasTemp, TempC: tempC,
+		})
 	}
 	return out
 }

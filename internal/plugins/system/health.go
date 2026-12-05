@@ -40,6 +40,10 @@ func healthOf(m metrics) (int, string, string) {
 		BatteryPercent: m.BatteryPercent,
 		Charging:       m.Charging,
 	}
+	if !in.HasTemp && m.HasGPUTemp {
+		in.HasTemp = true
+		in.TempC = m.GPUTempC
+	}
 	if in.HasDisk {
 		in.DiskUsedPercent = 100 * (m.DiskTotal - m.DiskFree) / m.DiskTotal
 	}

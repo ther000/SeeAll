@@ -106,17 +106,17 @@ func TestSettingsChooseTheGPU(t *testing.T) {
 	// And the reading that setting drives is about that card: the plugin names
 	// it in the reading, the panel only shows it.
 	h.RefreshOne("system")
-	var named string
+	var badge string
 	for _, r := range in.Snapshot().Readings {
 		if r.ID == "gpu" {
-			named = r.Badge + r.Detail
+			badge = r.Badge
 		}
 	}
-	if named == "" {
+	if badge == "" {
 		t.Fatalf("the system page shows no GPU reading: %v", in.Snapshot().Readings)
 	}
-	if want := cardName(cards, other.Value); !strings.Contains(named, want) && !strings.Contains(want, named) {
-		t.Errorf("the GPU reading is about %q, want %q", named, want)
+	if want := cardName(cards, other.Value); !strings.Contains(badge, want) && !strings.Contains(want, badge) {
+		t.Errorf("the GPU reading badge is %q, want %q", badge, want)
 	}
 }
 

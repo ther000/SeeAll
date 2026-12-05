@@ -116,6 +116,9 @@ func (in *instance) Stop() {
 	in.started = false
 	close(in.quit)
 	in.quit = nil
+	in.collectMu.Lock()
+	in.sampler.close()
+	in.collectMu.Unlock()
 }
 
 // Poll implements plugin.Instance.

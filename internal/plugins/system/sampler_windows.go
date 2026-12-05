@@ -99,6 +99,7 @@ type sampler struct {
 	gpu      gpuAdapter
 	gpuFound bool
 	resolved bool
+	nvml     nvmlClient
 
 	// logf records what the page cannot say: a counter the machine does not
 	// have is a reading missing from a page that otherwise looks fine, and
@@ -121,6 +122,16 @@ func (s *sampler) init() {
 	s.procs.cores = float64(runtime.NumCPU())
 	s.sampleCPU()
 	s.initPerf()
+}
+
+func (s *sampler) close() {
+	s.nvml.close()
+	s.nvml.tried = false
+	if s.perf != nil {
+		s.perf.close()
+		s.perf = nil
+	}
+	s.inited = false
 }
 
 // initPerf opens the performance counters and takes the first reading of each
@@ -282,6 +293,9 @@ func (s *sampler) sampleWith(gpuKey string, includeProcs bool) metrics {
 		s.metaAt = now
 	}
 	m.Volumes = s.cachedVolumes
+	if t, ok := primaryDiskTemp(m.Volumes, m.DiskDrive); ok {
+		m.HasDiskTemp, m.DiskTempC = true, t
+	}
 	m.NetKind, m.NetIP, m.NetProxy = s.cachedNetKind, s.cachedNetIP, s.cachedNetProx
 
 	// The card is resolved whether or not the counters opened: a choice the
@@ -377,6 +391,31 @@ func (s *sampler) sampleGPU(m *metrics, card gpuAdapter, found bool, gpuKey stri
 	}
 	m.VRAMTotal = card.Memory
 	m.HasGPU = true
+
+	if nv, ok := s.nvml.sample(card); ok {
+		m.HasGPUTemp, m.GPUTempC = nv.HasTemp, nv.TempC
+		m.HasGPUPower, m.GPUPowerW = nv.HasPower, nv.PowerW
+		m.HasGPUFan, m.GPUFanPct = nv.HasFan, nv.FanPct
+	}
+}
+
+// primaryDiskTemp prefers the system drive's temperature and falls back to the
+// hottest fixed volume that reported a valid sensor reading.
+func primaryDiskTemp(vols []core.Volume, sysDrive string) (float64, bool) {
+	var hottest float64
+	found := false
+	for _, v := range vols {
+		if !v.HasTemp {
+			continue
+		}
+		if sysDrive != "" && v.Drive == sysDrive {
+			return v.TempC, true
+		}
+		if !found || v.TempC > hottest {
+			hottest, found = v.TempC, true
+		}
+	}
+	return hottest, found
 }
 
 // adapter resolves the card the page reports on: the one the settings name, or

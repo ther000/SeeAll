@@ -23,7 +23,8 @@ type sampler struct {
 	said map[string]bool
 }
 
-func (s *sampler) init() {}
+func (s *sampler) init()  {}
+func (s *sampler) close() {}
 
 func (s *sampler) sample(gpuKey string) metrics {
 	return s.sampleWith(gpuKey, true)

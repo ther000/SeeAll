@@ -7,6 +7,13 @@
 
 ### 新增
 
+- **硬件真值补完（GPU 功耗/温度/风扇与硬盘温度）**：
+  - 延迟加载用户态 `nvml.dll`（无需内核驱动或管理员权限），按 DXGI 显卡型号与 VendorID 精确匹配
+    NVIDIA 显卡，读取真实 GPU 核心温度、实时功耗（W）与风扇转速（%），接入 GPU 卡片悬停/详情页，
+    并在 ACPI 温度缺失的台式机上自动回退为温度卡主读数；
+  - 走 Windows 标准 `IOCTL_STORAGE_QUERY_PROPERTY`（`StorageDeviceTemperatureProperty = 52`）读取
+    NVMe/SATA 物理盘复合温度（优先 Sensor 0 Composite，避免控制器热点误报），展示在磁盘详情页、
+    各分区行与温度详情页中。
 - **全局快捷键可配置、托盘异常接管与后台降耗**：
   - 设置页「应用」卡新增「全局快捷键」下拉（`ui.hotkey`，支持 `Alt+Shift+S` / `Ctrl+Alt+S` / `Alt+Space` / `Ctrl+Shift+M` / 禁用，注册失败即时回滚并提示）与「异常优先提醒」开关（`ui.trayAlert`，默认开启：任一外设电量 ≤15% 或本机进入 critical 态时托盘圆环自动标红接管）；
   - 统一卡片、硬件胶囊与进程行的 hover 提亮反馈；

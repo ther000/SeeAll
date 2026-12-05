@@ -29,10 +29,14 @@ type metrics struct {
 	// then the page publishes no temperature at all rather than a zero.
 	HasTemp bool
 	TempC   float64
-	// HasGPUTemp is false nearly everywhere: no plain Windows API reports a
-	// graphics processor's temperature.
-	HasGPUTemp bool
-	GPUTempC   float64
+	// HasGPUTemp / HasGPUPower / HasGPUFan come from vendor user-mode APIs
+	// (such as NVIDIA NVML) when available for the selected adapter.
+	HasGPUTemp  bool
+	GPUTempC    float64
+	HasGPUPower bool
+	GPUPowerW   float64
+	HasGPUFan   bool
+	GPUFanPct   float64
 
 	// The volume Windows itself is installed on, which is the one whose free
 	// space the dashboard's progress bar is about.
@@ -47,6 +51,10 @@ type metrics struct {
 	HasDiskIO     bool
 	DiskReadRate  float64
 	DiskWriteRate float64
+	// DiskTempC is the temperature of the system drive (or hottest fixed drive)
+	// in degrees Celsius when reported by the storage driver.
+	HasDiskTemp bool
+	DiskTempC   float64
 
 	// NetKind names the link the machine is using: "Wi-Fi", "以太网", or ""
 	// when no adapter is up. NetIP is the primary IPv4 LAN address and NetProxy

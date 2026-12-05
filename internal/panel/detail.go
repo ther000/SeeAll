@@ -245,7 +245,11 @@ func (a *App) detailVolumesCard(c *ui.Context, d dash, vols []core.Volume) {
 			row.Children(func() {
 				ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
 					ui.Text(c, title).FontSize(13).Bold().TextColor(d.Text).MaxLines(1).Grow(1).Shrink(1).Basis(0)
-					ui.Text(c, fmt.Sprintf("可用 %s / %s", core.FormatBytes(v.Free), core.FormatBytes(v.Total))).
+					right := fmt.Sprintf("可用 %s / %s", core.FormatBytes(v.Free), core.FormatBytes(v.Total))
+					if v.HasTemp {
+						right += fmt.Sprintf(" · %.0f°C", math.Round(v.TempC))
+					}
+					ui.Text(c, right).
 						FontSize(11.5).TextColor(d.secondary).Shrink(0).NoWrap()
 				})
 				ui.Box(c).Shrink(0).Height(8).Draw(func(pt *ui.Painter, rect ui.Rect) {
