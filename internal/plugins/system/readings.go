@@ -70,6 +70,15 @@ func cpuReading(m metrics) core.Reading {
 	if m.Threads > 0 {
 		r.Detail = fmt.Sprintf("%d 线程", m.Threads)
 	}
+	if name := shortCPUName(m.CPUName); name != "" {
+		r.Details = append(r.Details, core.Fact{Label: "处理器", Value: name})
+	}
+	if r.Badge != "" {
+		r.Details = append(r.Details, core.Fact{Label: "实时频率", Value: r.Badge})
+	}
+	if m.Threads > 0 {
+		r.Details = append(r.Details, core.Fact{Label: "逻辑核心", Value: fmt.Sprintf("%d 线程", m.Threads)})
+	}
 	return r
 }
 
@@ -85,6 +94,15 @@ func gpuReading(m metrics) (core.Reading, bool) {
 		}
 		if m.HasGPUTemp {
 			r.Detail = tempText(m.GPUTempC)
+		}
+		if m.GPUName != "" {
+			r.Details = append(r.Details, core.Fact{Label: "显卡型号", Value: m.GPUName})
+		}
+		if m.VRAMTotal > 0 {
+			r.Details = append(r.Details, core.Fact{Label: "显存占用", Value: core.FormatBytes(m.VRAMUsed) + " / " + core.FormatBytes(m.VRAMTotal)})
+		}
+		if m.HasGPUTemp {
+			r.Details = append(r.Details, core.Fact{Label: "GPU 温度", Value: tempText(m.GPUTempC)})
 		}
 		return r, true
 	case m.GPUProblem != "":
@@ -106,6 +124,13 @@ func memReading(m metrics) core.Reading {
 	}
 	if m.MemTotal > 0 {
 		r.Detail = core.FormatBytes(m.MemUsed) + " / " + core.FormatBytes(m.MemTotal)
+		avail := math.Max(0, m.MemTotal-m.MemUsed)
+		r.Details = append(r.Details,
+			core.Fact{Label: "已用内存", Value: core.FormatBytes(m.MemUsed)},
+			core.Fact{Label: "可用内存", Value: core.FormatBytes(avail)},
+			core.Fact{Label: "物理总量", Value: core.FormatBytes(m.MemTotal)},
+			core.Fact{Label: "内存压力", Value: r.Badge},
+		)
 	}
 	return r
 }
@@ -122,12 +147,18 @@ func diskReading(m metrics) (core.Reading, bool) {
 		Badge:    diskBadge(m.DiskDrive, m.DiskLabel, m.DiskTotal),
 		Detail:   "已用 " + core.FormatBytes(used) + " · " + percentText(usedPercent),
 		Tooltip:  volumesTooltip(m.Volumes),
+		Details: []core.Fact{
+			{Label: "系统盘", Value: m.DiskDrive},
+			{Label: "可用空间", Value: core.FormatBytes(m.DiskFree)},
+			{Label: "已用空间", Value: core.FormatBytes(used) + "（" + percentText(usedPercent) + "）"},
+			{Label: "总容量", Value: core.FormatBytes(m.DiskTotal)},
+		},
 	}, true
 }
 
 // volumesTooltip lists every fixed drive on hover when the machine has more
 // than the system volume.
-func volumesTooltip(vols []volumeInfo) string {
+func volumesTooltip(vols []core.Volume) string {
 	if len(vols) <= 1 {
 		return ""
 	}
@@ -150,20 +181,33 @@ func volumesTooltip(vols []volumeInfo) string {
 // netReading is one reading for both directions: the page has a card for the
 // network, not two, and the upload rate is the second line of it.
 func netReading(m metrics) core.Reading {
+	badge := netBadge(m.NetKind)
 	return core.Reading{
 		ID: "net", Label: "网络",
 		// The number is the download rate, which is what a chart of this card
 		// plots; the words say it in the unit people read rates in.
 		Value: m.NetRxRate, Unit: core.UnitBytes, Text: rateText(m.NetRxRate),
 		Severity: core.SeverityNone,
-		Badge:    netBadge(m.NetKind),
+		Badge:    badge,
 		Detail:   "上传 " + rateText(m.NetTxRate),
+		Details: []core.Fact{
+			{Label: "出口类型", Value: badge},
+			{Label: "实时下载", Value: rateText(m.NetRxRate)},
+			{Label: "实时上传", Value: rateText(m.NetTxRate)},
+		},
 	}
 }
 
 func tempReading(m metrics) (core.Reading, bool) {
 	if !m.HasTemp {
 		return core.Reading{}, false
+	}
+	details := []core.Fact{
+		{Label: "系统温度", Value: tempText(m.TempC)},
+		{Label: "温控档位", Value: tempNote(m.TempC)},
+	}
+	if m.HasGPUTemp {
+		details = append(details, core.Fact{Label: "GPU 温度", Value: tempText(m.GPUTempC)})
 	}
 	return core.Reading{
 		ID: "temp", Label: "温度",
@@ -173,6 +217,7 @@ func tempReading(m metrics) (core.Reading, bool) {
 		Severity: tempSeverity(m.TempC),
 		Badge:    tempNote(m.TempC),
 		Detail:   tempDetail(m),
+		Details:  details,
 	}, true
 }
 
@@ -192,11 +237,28 @@ func batteryReading(m metrics) (core.Reading, bool) {
 	if !m.HasBattery {
 		return core.Reading{}, false
 	}
+	details := []core.Fact{
+		{Label: "当前电量", Value: percentText(m.BatteryPercent)},
+	}
+	switch {
+	case m.Charging && m.BatteryPercent >= 99:
+		details = append(details, core.Fact{Label: "电源状态", Value: "已充满（交流供电）"})
+	case m.Charging:
+		details = append(details, core.Fact{Label: "电源状态", Value: "充电中"})
+	case m.BatteryMinutes > 0:
+		details = append(details, core.Fact{Label: "预计续航", Value: spellMinutes(m.BatteryMinutes)})
+	default:
+		details = append(details, core.Fact{Label: "电源状态", Value: "电池供电"})
+	}
+	if m.HasBatteryHealth && m.BatteryHealth > 0 {
+		details = append(details, core.Fact{Label: "电池健康", Value: percentText(m.BatteryHealth)})
+	}
 	return core.Reading{
 		ID: "battery", Label: "电池", Value: m.BatteryPercent, Unit: core.UnitPercent,
 		Severity: batterySeverity(m.BatteryPercent, m.Charging),
 		Badge:    batteryBadge(m),
 		Detail:   batteryDetail(m),
+		Details:  details,
 	}, true
 }
 

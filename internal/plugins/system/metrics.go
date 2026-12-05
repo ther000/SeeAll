@@ -41,8 +41,8 @@ type metrics struct {
 	DiskLabel string
 	DiskTotal float64
 	DiskFree  float64
-	// Volumes lists all fixed local volumes on the machine for hover details.
-	Volumes []volumeInfo
+	// Volumes lists all fixed local volumes on the machine for hover and detail views.
+	Volumes []core.Volume
 
 	// NetKind names the link the machine is using: "Wi-Fi", "以太网", or ""
 	// when no adapter is up.
@@ -89,14 +89,6 @@ type metrics struct {
 	Processes []core.Process
 
 	Uptime time.Duration
-}
-
-// volumeInfo describes one fixed local drive's capacity.
-type volumeInfo struct {
-	Drive string
-	Label string
-	Free  float64
-	Total float64
 }
 
 // log writes a line, if anyone is listening. A sampler reports what it could

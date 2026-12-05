@@ -186,5 +186,6 @@ func (in *instance) collect() {
 		Weather:      in.weather(),
 		Facts:        facts(m),
 		Processes:    procs,
+		Volumes:      m.Volumes,
 	})
 }

@@ -55,15 +55,17 @@ func main() {
 	// be a third empty.
 	shotScale := float32(*scale) * float32(displayScale)
 	shots := []struct {
-		name string
-		row  string
-		mini bool
+		name   string
+		row    string
+		mini   bool
+		detail string
 	}{
 		// No row: the dashboard is one page whichever monitor the app
 		// remembers.
-		{"panel-dashboard", "", false},
-		{"panel-dashboard-settings", panel.SettingsPage, false},
-		{"panel-mini", "", true},
+		{"panel-dashboard", "", false, ""},
+		{"panel-dashboard-settings", panel.SettingsPage, false, ""},
+		{"panel-mini", "", true, ""},
+		{"panel-detail", "", false, "reading:gpu"},
 	}
 	for _, shot := range shots {
 		size := fitted
@@ -76,6 +78,9 @@ func main() {
 		}
 		if shot.mini {
 			p.Mini = true
+		}
+		if shot.detail != "" {
+			p.OpenDetail(shot.detail)
 		}
 		w, h := size.Width, size.Height
 		if !shot.mini {
@@ -160,17 +165,26 @@ func fixture(size panel.Metrics) (*app.Host, *panel.App) {
 			{Label: "已运行", Value: "2天2小时"},
 		},
 		Processes: []core.Process{
-			{Name: "QQ", Mem: 391 * 1024 * 1024, CPU: 0},
-			{Name: "DeepSeek Harness", Mem: 254 * 1024 * 1024, CPU: 0},
-			{Name: "Windows 服务主进程", Mem: 222 * 1024 * 1024, CPU: 3.3},
-			{Name: "Everything", Mem: 143 * 1024 * 1024, CPU: 0},
-			{Name: "Quicker", Mem: 128 * 1024 * 1024, CPU: 0},
+			{Name: "QQ", Mem: 391 * 1024 * 1024, CPU: 0, Count: 4, PID: 1024, PIDs: []uint32{1024}},
+			{Name: "DeepSeek Harness", Mem: 254 * 1024 * 1024, CPU: 0, Count: 2, PID: 2048, PIDs: []uint32{2048}},
+			{Name: "Windows 服务主进程", Mem: 222 * 1024 * 1024, CPU: 3.3, Count: 12, PID: 300},
+			{Name: "Everything", Mem: 143 * 1024 * 1024, CPU: 0, Count: 1, PID: 4096, PIDs: []uint32{4096}},
+			{Name: "Quicker", Mem: 128 * 1024 * 1024, CPU: 0, Count: 1, PID: 5120, PIDs: []uint32{5120}},
+		},
+		Volumes: []core.Volume{
+			{Drive: "C:", Label: "系统", Free: 63 * 1024 * 1024 * 1024, Total: 159 * 1024 * 1024 * 1024},
+			{Drive: "D:", Label: "数据", Free: 320 * 1024 * 1024 * 1024, Total: 512 * 1024 * 1024 * 1024},
 		},
 		Readings: []core.Reading{
 			{ID: "cpu", Label: "CPU", Value: 5, Unit: core.UnitPercent,
 				Severity: core.SeverityOK, Badge: "2.24 GHz", Detail: "16 线程"},
 			{ID: "gpu", Label: "GPU", Value: 4, Unit: core.UnitPercent,
-				Severity: core.SeverityOK, Badge: "RTX 3060", Detail: "50°C · 2.1 / 5.9 GB"},
+				Severity: core.SeverityOK, Badge: "RTX 3060", Detail: "50°C · 2.1 / 5.9 GB",
+				Details: []core.Fact{
+					{Label: "显卡型号", Value: "NVIDIA GeForce RTX 3060 Laptop GPU"},
+					{Label: "显存占用", Value: "2.1 GB / 5.9 GB"},
+					{Label: "GPU 温度", Value: "50°C"},
+				}},
 			{ID: "mem", Label: "内存", Value: 46, Unit: core.UnitPercent,
 				Severity: core.SeverityOK, Badge: "压力正常", Detail: "6.39 GB / 13.7 GB"},
 			{ID: "disk", Label: "可用空间", Value: 63 * 1024 * 1024 * 1024, Unit: core.UnitBytes,

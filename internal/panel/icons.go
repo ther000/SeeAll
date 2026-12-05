@@ -27,6 +27,10 @@ const (
 	expandSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>`
 	// gripSVG marks the draggable mini HUD handle.
 	gripSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg>`
+	// folderSVG reveals a process executable or drive in Explorer.
+	folderSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4H9l2 2.5h7.5A2.5 2.5 0 0 1 21 9v8.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/></svg>`
+	// closeSVG arms process termination from a process row.
+	closeSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>`
 	// The dashboard's cards are named by what they measure rather than by a
 	// word, so each of the six parts of a machine has a mark of its own.
 	gpuSVG     = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6.5" width="19" height="11" rx="2"/><circle cx="8.5" cy="12" r="2.3"/><circle cx="15.5" cy="12" r="2.3"/></svg>`
@@ -63,6 +67,8 @@ var (
 	iconMini    = ui.MustParseSVG([]byte(miniSVG))
 	iconExpand  = ui.MustParseSVG([]byte(expandSVG))
 	iconGrip    = ui.MustParseSVG([]byte(gripSVG))
+	iconFolder  = ui.MustParseSVG([]byte(folderSVG))
+	iconClose   = ui.MustParseSVG([]byte(closeSVG))
 	iconGPU     = ui.MustParseSVG([]byte(gpuSVG))
 	iconMem     = ui.MustParseSVG([]byte(memSVG))
 	iconDisk    = ui.MustParseSVG([]byte(diskSVG))

@@ -327,5 +327,13 @@ func (in *instance) publish() {
 		{Label: "连接", Value: link},
 		{Label: "DPI", Value: core.FormatNumber(float64(frame.DPI))},
 	}
+	snap.Peripherals = []core.Peripheral{
+		{
+			Name:    device,
+			Battery: int(frame.Battery),
+			Link:    link,
+			Detail:  fmt.Sprintf("DPI %s · %s", core.FormatNumber(float64(frame.DPI)), core.FormatDuration(age)),
+		},
+	}
 	in.env.Publish(snap)
 }

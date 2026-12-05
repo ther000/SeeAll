@@ -21,9 +21,10 @@ var (
 	procProcess32FirstW          = kernel32.NewProc("Process32FirstW")
 	procProcess32NextW           = kernel32.NewProc("Process32NextW")
 	procOpenProcess              = kernel32.NewProc("OpenProcess")
-	procCloseHandle              = kernel32.NewProc("CloseHandle")
-	procGetProcessTimes          = kernel32.NewProc("GetProcessTimes")
-	procGetProcessMemoryInfo     = psapi.NewProc("GetProcessMemoryInfo")
+	procCloseHandle                = kernel32.NewProc("CloseHandle")
+	procGetProcessTimes            = kernel32.NewProc("GetProcessTimes")
+	procQueryFullProcessImageNameW = kernel32.NewProc("QueryFullProcessImageNameW")
+	procGetProcessMemoryInfo       = psapi.NewProc("GetProcessMemoryInfo")
 )
 
 const (
@@ -95,12 +96,19 @@ func (p *processSampler) sample(now time.Time) []core.Process {
 		}
 		memory, hasMemory := processMemory(handle)
 		cpuTime, hasCPU := processCPUTime(handle)
+		exePath := processImagePath(handle)
 		closeHandle(handle)
 		if !hasMemory || !hasCPU {
 			continue
 		}
 		next[pid] = cpuTime
-		proc := core.Process{Name: names[i], Mem: memory}
+		proc := core.Process{
+			Name:  names[i],
+			Mem:   memory,
+			Count: 1,
+			PID:   pid,
+			Path:  exePath,
+		}
 		if previous, seen := p.prev[pid]; seen && measurable {
 			// GetProcessTimes counts in 100 nanosecond units, and the share
 			// is of the whole machine: a program on one core of sixteen
@@ -189,4 +197,16 @@ func filetimeTicks(ft syscall.Filetime) uint64 {
 
 func closeHandle(handle uintptr) {
 	procCloseHandle.Call(handle)
+}
+
+// processImagePath returns the full executable path for an opened process
+// handle, or "" when Windows refuses to disclose it.
+func processImagePath(handle uintptr) string {
+	var buf [1024]uint16
+	size := uint32(len(buf))
+	if ok, _, _ := procQueryFullProcessImageNameW.Call(handle, 0,
+		uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size))); ok == 0 || size == 0 {
+		return ""
+	}
+	return syscall.UTF16ToString(buf[:size])
 }

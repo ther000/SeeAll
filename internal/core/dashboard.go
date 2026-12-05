@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -39,6 +40,61 @@ type Process struct {
 	// CPU is its share of the whole machine, in percent, as Task Manager
 	// counts it: 100 means every core busy.
 	CPU float64
+	// Count is how many OS processes were merged into this program row.
+	Count int
+	// PID is the process ID of the largest instance in the group.
+	PID uint32
+	// PIDs holds every OS process ID merged into this program row.
+	PIDs []uint32
+	// Path is the executable path of the primary instance, when readable.
+	Path string
+}
+
+// Volume describes one fixed local drive's capacity.
+type Volume struct {
+	Drive string
+	Label string
+	Free  float64
+	Total float64
+}
+
+// Peripheral describes one connected external device (such as a Bluetooth
+// headset or mouse) for multi-device drill-down lists.
+type Peripheral struct {
+	Name    string
+	Battery int
+	Link    string
+	Detail  string
+}
+
+var protectedProcesses = map[string]bool{
+	"system":             true,
+	"registry":           true,
+	"idle":               true,
+	"smss":               true,
+	"csrss":              true,
+	"wininit":            true,
+	"services":           true,
+	"lsass":              true,
+	"lsaiso":             true,
+	"svchost":            true,
+	"winlogon":           true,
+	"dwm":                true,
+	"fontdrvhost":        true,
+	"explorer":           true,
+	"memory compression": true,
+	"seeall":             true,
+	"windows 服务主进程":      true,
+}
+
+// IsProtectedProcess reports whether name refers to a critical OS/shell
+// process or SeeAll itself, which must not be terminated from quick actions.
+func IsProtectedProcess(name string) bool {
+	s := strings.TrimSpace(name)
+	if len(s) > 4 && strings.EqualFold(s[len(s)-4:], ".exe") {
+		s = s[:len(s)-4]
+	}
+	return protectedProcesses[strings.ToLower(s)]
 }
 
 // FormatSpan writes how long something has lasted the way the dashboard's

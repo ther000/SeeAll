@@ -142,13 +142,22 @@ func snapshotFor(devices []Device, at time.Time) core.Snapshot {
 			Severity: core.SeverityNone,
 		})
 	}
+	peripherals := make([]core.Peripheral, 0, len(ordered))
+	for _, d := range ordered {
+		peripherals = append(peripherals, core.Peripheral{
+			Name:    d.Name,
+			Battery: d.Battery,
+			Link:    "蓝牙",
+		})
+	}
 	return core.Snapshot{
-		At:       at,
-		Status:   core.StatusOK,
-		Title:    lead.Name,
-		Subtitle: fmt.Sprintf("%s · %d%%", lead.Name, lead.Battery),
-		Primary:  "battery",
-		Readings: readings,
+		At:          at,
+		Status:      core.StatusOK,
+		Title:       lead.Name,
+		Subtitle:    fmt.Sprintf("%s · %d%%", lead.Name, lead.Battery),
+		Primary:     "battery",
+		Readings:    readings,
+		Peripherals: peripherals,
 	}
 }
 

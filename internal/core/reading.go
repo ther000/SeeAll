@@ -117,6 +117,9 @@ type Reading struct {
 	// Tooltip carries extra lines shown on hover when a card has more to say
 	// than fits on one line, such as the other disks on the machine.
 	Tooltip string
+	// Details holds structured key-value lines shown when the user clicks a
+	// card to open its drill-down detail page.
+	Details []Fact
 	// At is when the reading was taken; zero means the snapshot's time.
 	At time.Time
 }
@@ -303,6 +306,10 @@ type Snapshot struct {
 	// Processes are the programs worth naming, as the dashboard's list shows
 	// them: the ones using the most memory first.
 	Processes []Process
+	// Volumes lists all fixed local drives for disk drill-down and quick open.
+	Volumes []Volume
+	// Peripherals lists all connected external devices behind a device card.
+	Peripherals []Peripheral
 	// Err is the last poll's failure, if it failed.
 	Err string
 }

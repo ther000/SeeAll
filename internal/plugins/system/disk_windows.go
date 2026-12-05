@@ -5,6 +5,8 @@ package system
 import (
 	"syscall"
 	"unsafe"
+
+	"seeall/internal/core"
 )
 
 // A volume's free space and its name, through kernel32. Only the volume
@@ -60,13 +62,13 @@ func volumeSpace(path string) (free, total float64, label string, ok bool) {
 // fixedVolumes enumerates every fixed local drive (C:, D:, ...) so the disk
 // card can list all volumes on hover while keeping the system drive as its
 // main figure.
-func fixedVolumes() []volumeInfo {
+func fixedVolumes() []core.Volume {
 	var buf [512]uint16
 	n, _, _ := procGetLogicalDriveStringsW.Call(uintptr(len(buf)), uintptr(unsafe.Pointer(&buf[0])))
 	if n == 0 || n >= uintptr(len(buf)) {
 		return nil
 	}
-	var out []volumeInfo
+	var out []core.Volume
 	for i := 0; i < int(n); {
 		end := i
 		for end < int(n) && buf[end] != 0 {
@@ -93,7 +95,7 @@ func fixedVolumes() []volumeInfo {
 		if len(drive) >= 2 && drive[1] == ':' {
 			drive = drive[:2]
 		}
-		out = append(out, volumeInfo{Drive: drive, Label: label, Free: free, Total: total})
+		out = append(out, core.Volume{Drive: drive, Label: label, Free: free, Total: total})
 	}
 	return out
 }

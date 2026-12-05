@@ -17,25 +17,52 @@ func topProcesses(list []core.Process, n int) []core.Process {
 	if n <= 0 || len(list) == 0 {
 		return nil
 	}
-	merged := make(map[string]core.Process, len(list))
+	type acc struct {
+		proc   core.Process
+		maxMem float64
+	}
+	merged := make(map[string]acc, len(list))
 	order := make([]string, 0, len(list))
 	for _, p := range list {
 		name := programName(p.Name)
 		if name == "" {
 			continue
 		}
-		sum, seen := merged[name]
+		entry, seen := merged[name]
 		if !seen {
 			order = append(order, name)
+			entry.proc.Name = name
+			entry.maxMem = -1
 		}
-		sum.Name = name
-		sum.Mem += p.Mem
-		sum.CPU += p.CPU
-		merged[name] = sum
+		entry.proc.Mem += p.Mem
+		entry.proc.CPU += p.CPU
+		inc := p.Count
+		if inc <= 0 {
+			inc = 1
+		}
+		entry.proc.Count += inc
+		if p.PID != 0 {
+			entry.proc.PIDs = append(entry.proc.PIDs, p.PID)
+		}
+		if len(p.PIDs) > 0 {
+			entry.proc.PIDs = append(entry.proc.PIDs, p.PIDs...)
+		}
+		if p.Mem > entry.maxMem {
+			entry.maxMem = p.Mem
+			if p.PID != 0 {
+				entry.proc.PID = p.PID
+			}
+			if p.Path != "" {
+				entry.proc.Path = p.Path
+			}
+		} else if entry.proc.Path == "" && p.Path != "" {
+			entry.proc.Path = p.Path
+		}
+		merged[name] = entry
 	}
 	out := make([]core.Process, 0, len(order))
 	for _, name := range order {
-		p := merged[name]
+		p := merged[name].proc
 		if p.CPU > 100 {
 			p.CPU = 100
 		}
@@ -104,4 +131,10 @@ func programName(name string) string {
 		name = name[:len(name)-4]
 	}
 	return name
+}
+
+// IsProtectedProcess reports whether name refers to a critical system process
+// or SeeAll itself.
+func IsProtectedProcess(name string) bool {
+	return core.IsProtectedProcess(name)
 }

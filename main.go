@@ -23,6 +23,7 @@ import (
 	"seeall/internal/panel"
 	"seeall/internal/paths"
 	"seeall/internal/plugin"
+	"seeall/internal/plugins/system"
 	"seeall/internal/tray"
 )
 
@@ -109,6 +110,9 @@ func main() {
 		}
 	}
 	s.panel.OnMini = s.applyMini
+	s.panel.OnKillProcess = func(p core.Process) error {
+		return system.TerminatePIDs(p.PIDs)
+	}
 
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		s.quitting = true
@@ -238,7 +242,10 @@ func (s *state) createWindow() {
 		}
 	})
 	s.win.OnShow(func() { s.host.SetVisible(!s.panel.Mini) })
-	s.win.OnHide(func() { s.host.SetVisible(false) })
+	s.win.OnHide(func() {
+		s.panel.ClearTransient()
+		s.host.SetVisible(false)
+	})
 	s.win.OnMove(func() {
 		if !s.panel.Mini || s.applyingBounds || s.win == nil || !s.win.IsVisible() {
 			return

@@ -133,3 +133,33 @@ func TestDashboardProcessesKeepsHighCPULowMemoryPrograms(t *testing.T) {
 		t.Errorf("high-CPU low-memory process dropped from dashboardProcesses: %v", got)
 	}
 }
+
+func TestTopProcessesMergesCountPIDsAndPrimaryPath(t *testing.T) {
+	got := topProcesses([]core.Process{
+		{Name: "chrome.exe", Mem: 100 << 20, PID: 101, Path: `C:\Chrome\helper.exe`},
+		{Name: "chrome.exe", Mem: 500 << 20, PID: 202, Path: `C:\Chrome\chrome.exe`},
+		{Name: "chrome.exe", Mem: 200 << 20, PID: 303},
+	}, 5)
+	if len(got) != 1 {
+		t.Fatalf("got %d rows, want 1", len(got))
+	}
+	if got[0].Count != 3 || got[0].PID != 202 || len(got[0].PIDs) != 3 {
+		t.Errorf("merged count/pids = %+v, want Count=3 PID=202 len(PIDs)=3", got[0])
+	}
+	if got[0].Path != `C:\Chrome\chrome.exe` {
+		t.Errorf("primary path = %q, want largest instance path", got[0].Path)
+	}
+}
+
+func TestProtectedProcessesCannotBeKilled(t *testing.T) {
+	for _, name := range []string{"System", "svchost.exe", "explorer.exe", "csrss", "SeeAll.exe", "Windows 服务主进程"} {
+		if !IsProtectedProcess(name) {
+			t.Errorf("IsProtectedProcess(%q) = false, want true", name)
+		}
+	}
+	for _, name := range []string{"QQ.exe", "chrome", "node.exe"} {
+		if IsProtectedProcess(name) {
+			t.Errorf("IsProtectedProcess(%q) = true, want false", name)
+		}
+	}
+}

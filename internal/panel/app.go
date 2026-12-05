@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"seeall/internal/app"
+	"seeall/internal/core"
 )
 
 // App is the panel's state. The view is a function of it, and it changes only
@@ -56,10 +57,20 @@ type App struct {
 	Mini   bool
 	OnMini func(bool)
 
-	// OnCopy writes text to the clipboard and OnOpen launches a path or tool.
-	// Both default to MyGo's desktop hooks and are replaceable in tests.
-	OnCopy func(string)
-	OnOpen func(string) error
+	// OnCopy writes text to the clipboard, OnOpen launches a path or tool,
+	// OnReveal highlights a file in Explorer, and OnKillProcess terminates the
+	// OS processes behind a process row. All are replaceable in tests.
+	OnCopy        func(string)
+	OnOpen        func(string) error
+	OnReveal      func(string)
+	OnKillProcess func(core.Process) error
+
+	// detailTarget selects the drill-down detail page ("reading:<id>" or
+	// "device:<instanceID>"), or "" for the main dashboard.
+	detailTarget string
+	// confirmKill holds the program name awaiting a second click to terminate.
+	confirmKill   string
+	confirmKillAt time.Time
 
 	// procSortByCPU switches the process card between memory order (default)
 	// and CPU order when the user clicks the column header.
@@ -83,8 +94,9 @@ func New(host *app.Host) *App {
 		OnKeepAwake: func(bool) error { return nil },
 		OnPin:       func(bool) {},
 		OnMini:      func(bool) {},
-		OnCopy:      func(s string) { mygo.Clipboard.WriteText(s) },
-		OnOpen:      func(p string) error { return mygo.Shell.OpenPath(p) },
+		OnCopy:   func(s string) { mygo.Clipboard.WriteText(s) },
+		OnOpen:   func(p string) error { return mygo.Shell.OpenPath(p) },
+		OnReveal: func(p string) { mygo.Shell.ShowItemInFolder(p) },
 	}
 }
 
@@ -119,6 +131,10 @@ func (a *App) SetSelected(id string) {
 		a.focusedField = ""
 	}
 	a.selected = id
+	if id == SettingsPage {
+		a.detailTarget = ""
+		a.confirmKill = ""
+	}
 	if id != SettingsPage {
 		a.Host.SetLastInstance(id)
 	}
@@ -158,9 +174,30 @@ func (a *App) SetMini(on bool) {
 		return
 	}
 	a.Mini = on
+	if on {
+		a.detailTarget = ""
+		a.confirmKill = ""
+	}
 	if a.OnMini != nil {
 		a.OnMini(on)
 	}
+}
+
+// OpenDetail switches the dashboard into a drill-down detail page for one card.
+func (a *App) OpenDetail(target string) {
+	a.detailTarget = target
+	a.confirmKill = ""
+}
+
+// CloseDetail returns from a card drill-down page back to the dashboard.
+func (a *App) CloseDetail() {
+	a.detailTarget = ""
+	a.confirmKill = ""
+}
+
+// ClearTransient resets transient confirmation state when the window hides.
+func (a *App) ClearTransient() {
+	a.confirmKill = ""
 }
 
 // sorted puts the monitors in a stable order: by kind, then by name, so the

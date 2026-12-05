@@ -214,6 +214,10 @@ func (a *App) dashboard(c *ui.Context) {
 		if machine != nil {
 			snap = machine.Snapshot()
 		}
+		if a.detailTarget != "" {
+			a.dashDetailView(c, d, machine, snap, devices)
+			return
+		}
 		a.dashHeader(c, d, snap)
 		a.dashPage(c, func() { a.dashBody(c, d, machine, snap, devices) })
 	})
@@ -733,22 +737,18 @@ func dashReadings(snap core.Snapshot) []core.Reading {
 func (a *App) dashCard(c *ui.Context, d dash, in *app.Instance, snap core.Snapshot, r core.Reading, width float32) {
 	color := dashColor(d, r)
 	card := ui.Column(c).Shrink(0).Width(width).Height(dashCardH).MaxHeight(dashCardH).
-		Padding(dashCardPad).Gap(2).Radius(dashCardR).Background(d.card).Border(1, d.hairline)
-	driveRoot := ""
-	if r.ID == "disk" {
-		driveRoot = diskDriveRoot(r.Badge)
+		Padding(dashCardPad).Gap(2).Radius(dashCardR).Background(d.card).Border(1, d.hairline).
+		Label("查看" + r.Label + "详情")
+	if card.Hovered() {
+		card.Background(ui.RGBA(255, 255, 255, 0.08)).Border(1, ui.RGBA(255, 255, 255, 0.16))
 	}
 	tip := r.Tooltip
-	if driveRoot != "" {
-		if tip != "" {
-			tip += "\n点击打开 " + driveRoot[:2]
-		} else {
-			tip = "点击打开 " + driveRoot[:2]
-		}
-	}
 	if tip != "" {
-		card.Tooltip(tip)
+		tip += "\n点击查看详情"
+	} else {
+		tip = "点击查看" + r.Label + "详情"
 	}
+	card.Tooltip(tip)
 	card.Children(func() {
 		ui.Row(c).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, dashIcon(r.ID)).FontSize(13).TextColor(color)
@@ -765,10 +765,8 @@ func (a *App) dashCard(c *ui.Context, d dash, in *app.Instance, snap core.Snapsh
 				MaxLines(1)
 		}
 	})
-	if driveRoot != "" && card.Clicked() && a.OnOpen != nil {
-		if err := a.OnOpen(driveRoot); err != nil {
-			c.Toast("打不开 " + driveRoot[:2] + "：" + err.Error())
-		}
+	if card.Clicked() {
+		a.OpenDetail("reading:" + r.ID)
 	}
 }
 
@@ -787,10 +785,18 @@ func (a *App) dashDeviceCard(c *ui.Context, d dash, in *app.Instance, width floa
 	aside, detail := dashDeviceLines(snap, primary, reported)
 	color := dashColor(d, primary)
 	card := ui.Column(c).Shrink(0).Width(width).Height(dashCardH).MaxHeight(dashCardH).
-		Padding(dashCardPad).Gap(2).Radius(dashCardR).Background(d.card).Border(1, d.hairline)
-	if primary.Tooltip != "" {
-		card.Tooltip(primary.Tooltip)
+		Padding(dashCardPad).Gap(2).Radius(dashCardR).Background(d.card).Border(1, d.hairline).
+		Label("查看" + in.Name + "详情")
+	if card.Hovered() {
+		card.Background(ui.RGBA(255, 255, 255, 0.08)).Border(1, ui.RGBA(255, 255, 255, 0.16))
 	}
+	tip := primary.Tooltip
+	if tip != "" {
+		tip += "\n点击查看详情"
+	} else {
+		tip = "点击查看" + in.Name + "详情"
+	}
+	card.Tooltip(tip)
 	card.Children(func() {
 		ui.Row(c).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, iconFor(in.Manifest().Icon)).FontSize(13).TextColor(color)
@@ -818,6 +824,9 @@ func (a *App) dashDeviceCard(c *ui.Context, d dash, in *app.Instance, width floa
 				MaxLines(1)
 		}
 	})
+	if card.Clicked() {
+		a.OpenDetail("device:" + in.ID)
+	}
 }
 
 // dashDeviceBadge is how a device is connected, in the device's own words: a
@@ -1050,18 +1059,126 @@ func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process) {
 				a.procSortByCPU = true
 			}
 		})
+		if a.confirmKill != "" && !a.confirmKillAt.IsZero() && time.Since(a.confirmKillAt) > 4*time.Second {
+			a.confirmKill = ""
+		}
+		actionsW := memW + cpuW + colGap
 		for _, p := range sorted {
-			ui.Row(c).Shrink(0).Height(dashProcRowH).Gap(colGap).AlignItems(ui.Center).Children(func() {
-				name := ui.Text(c, p.Name).FontSize(dashProcSize).TextColor(d.Text).
-					MaxLines(1).Grow(1)
-				if nameW > 0 {
-					name.MaxWidth(nameW)
+			canReveal := p.Path != "" && a.OnReveal != nil
+			canKill := !core.IsProtectedProcess(p.Name) && len(p.PIDs) > 0 && a.OnKillProcess != nil
+			confirming := a.confirmKill == p.Name && canKill
+
+			row := ui.Row(c).Shrink(0).Height(dashProcRowH).Gap(colGap).AlignItems(ui.Center).
+				Radius(6).Padding(0, 2)
+			if tip := processTooltip(p); tip != "" {
+				row.Tooltip(tip)
+			}
+			hovered := row.Hovered()
+			if hovered || confirming {
+				row.Background(ui.RGBA(255, 255, 255, 0.06))
+			}
+			row.Children(func() {
+				if p.Count > 1 {
+					nameBox := ui.RichText(c,
+						ui.Span{Text: p.Name, Size: dashProcSize, Color: d.Text},
+						ui.Span{Text: fmt.Sprintf(" · %d", p.Count), Size: 11, Color: d.muted},
+					).MaxLines(1).Grow(1)
+					if nameW > 0 {
+						nameBox.MaxWidth(nameW)
+					}
+				} else {
+					name := ui.Text(c, p.Name).FontSize(dashProcSize).TextColor(d.Text).
+						MaxLines(1).Grow(1)
+					if nameW > 0 {
+						name.MaxWidth(nameW)
+					}
 				}
-				ui.Text(c, core.FormatBytes(p.Mem)).FontSize(12).TextColor(d.secondary).
-					Width(memW).TextAlign(ui.End).NoWrap()
-				ui.Text(c, fmt.Sprintf("%.1f", p.CPU)).FontSize(12).TextColor(d.secondary).
-					Width(cpuW).TextAlign(ui.End).NoWrap()
+
+				switch {
+				case confirming:
+					ui.Row(c).Shrink(0).Width(actionsW).Gap(6).AlignItems(ui.Center).Justify(ui.End).Children(func() {
+						confirmBtn := ui.ButtonBase(c).Label("确认结束 " + p.Name).
+							Tooltip("再次点击以立即结束 " + p.Name).
+							Padding(1, 6).Radius(6).Background(d.Danger.Alpha(0.22))
+						confirmBtn.Children(func() {
+							ui.Text(c, "确认结束").FontSize(11).Bold().TextColor(d.Danger).NoWrap()
+						})
+						if confirmBtn.Clicked() {
+							a.confirmKill = ""
+							if err := a.OnKillProcess(p); err != nil {
+								c.Toast("结束 " + p.Name + " 失败：" + err.Error())
+							} else {
+								c.Toast("已结束 " + p.Name)
+								a.Host.Refresh()
+							}
+						}
+						cancelBtn := ui.ButtonBase(c).Label("取消结束 " + p.Name).
+							Padding(1, 4).Radius(6)
+						cancelBtn.Children(func() {
+							ui.Text(c, "取消").FontSize(11).TextColor(d.muted).NoWrap()
+						})
+						if cancelBtn.Clicked() {
+							a.confirmKill = ""
+						}
+					})
+				case hovered && (canReveal || canKill):
+					ui.Row(c).Shrink(0).Width(actionsW).Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
+						if canReveal {
+							btn := ui.ButtonBase(c).Label("打开目录 " + p.Name).
+								Tooltip("打开 " + p.Name + " 所在目录").
+								Padding(2, 4).Radius(6)
+							col := d.muted
+							if btn.Hovered() {
+								col = d.Text
+							}
+							btn.Children(func() {
+								ui.Icon(c, iconFolder).FontSize(12.5).TextColor(col)
+							})
+							if btn.Clicked() {
+								a.OnReveal(p.Path)
+							}
+						}
+						if canKill {
+							btn := ui.ButtonBase(c).Label("结束进程 " + p.Name).
+								Tooltip("结束 " + p.Name + "（需二次确认）").
+								Padding(2, 4).Radius(6)
+							col := d.muted
+							if btn.Hovered() {
+								col = d.Danger
+							}
+							btn.Children(func() {
+								ui.Icon(c, iconClose).FontSize(12.5).TextColor(col)
+							})
+							if btn.Clicked() {
+								a.confirmKill = p.Name
+								a.confirmKillAt = time.Now()
+							}
+						}
+					})
+				default:
+					ui.Text(c, core.FormatBytes(p.Mem)).FontSize(12).TextColor(d.secondary).
+						Width(memW).TextAlign(ui.End).NoWrap()
+					ui.Text(c, fmt.Sprintf("%.1f", p.CPU)).FontSize(12).TextColor(d.secondary).
+						Width(cpuW).TextAlign(ui.End).NoWrap()
+				}
 			})
 		}
 	})
+}
+
+func processTooltip(p core.Process) string {
+	var parts []string
+	if p.Count > 1 {
+		parts = append(parts, fmt.Sprintf("共 %d 个进程", p.Count))
+	}
+	if p.PID != 0 {
+		parts = append(parts, fmt.Sprintf("主 PID %d", p.PID))
+	}
+	if p.Path != "" {
+		parts = append(parts, p.Path)
+	}
+	if core.IsProtectedProcess(p.Name) {
+		parts = append(parts, "系统关键进程（受保护）")
+	}
+	return strings.Join(parts, "\n")
 }
