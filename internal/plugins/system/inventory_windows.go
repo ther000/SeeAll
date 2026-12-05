@@ -49,6 +49,7 @@ type inventory struct {
 	HasBatteryHealth bool
 	BatteryCycles    int
 	BatteryPath      string
+	BatteryRelative  bool
 }
 
 // readInventory reads what the machine says about itself.
@@ -80,7 +81,7 @@ func readInventory() inventory {
 
 	bmeta := batteryMetadata()
 	inv.BatteryHealth, inv.HasBatteryHealth = bmeta.Health, bmeta.HasHealth
-	inv.BatteryCycles, inv.BatteryPath = bmeta.Cycles, bmeta.Path
+	inv.BatteryCycles, inv.BatteryPath, inv.BatteryRelative = bmeta.Cycles, bmeta.Path, bmeta.Relative
 	return inv
 }
 

@@ -36,6 +36,7 @@ const (
 	ioctlBatteryQueryStatus      = 0x29404C
 
 	batteryInformationLevel = 0
+	batteryCapacityRelative = 0x40000000
 	batteryUnknownRate      = -2147483648 // 0x80000000 (BATTERY_UNKNOWN_RATE)
 
 	genericRead        = 0x80000000
@@ -67,6 +68,7 @@ type batteryMeta struct {
 	Health    float64
 	HasHealth bool
 	Cycles    int
+	Relative  bool
 }
 
 // batteryQueryInformation is the input of IOCTL_BATTERY_QUERY_INFORMATION.
@@ -91,14 +93,24 @@ type batteryInformation struct {
 }
 
 // batteryMetadata reads static battery properties (wear health, cycle count)
-// and remembers the device interface path for live power queries.
+// and remembers the device interface path for live power queries. When a
+// machine has multiple battery slots, it prefers the first reporting capacities.
 func batteryMetadata() batteryMeta {
+	var fallback batteryMeta
+	haveFallback := false
 	for _, path := range batteryInterfaces() {
-		if meta, ok := batteryMetadataAt(path); ok {
+		meta, ok := batteryMetadataAt(path)
+		if !ok {
+			continue
+		}
+		if meta.HasHealth {
 			return meta
 		}
+		if !haveFallback {
+			fallback, haveFallback = meta, true
+		}
 	}
-	return batteryMeta{}
+	return fallback
 }
 
 // batteryHealth reads how much of its original capacity the battery still
@@ -171,7 +183,11 @@ func batteryMetadataAt(path string) (batteryMeta, bool) {
 		return batteryMeta{}, false
 	}
 
-	meta := batteryMeta{Path: path, Cycles: int(info.CyclesCount)}
+	meta := batteryMeta{
+		Path:     path,
+		Cycles:   int(info.CyclesCount),
+		Relative: info.Capabilities&batteryCapacityRelative != 0,
+	}
 	if info.DesignedCapacity > 0 && info.FullChargedCapacity > 0 {
 		health := 100 * float64(info.FullChargedCapacity) / float64(info.DesignedCapacity)
 		// A driver that reports the two capacities the wrong way round would make

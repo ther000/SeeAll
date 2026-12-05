@@ -47,6 +47,8 @@ type state struct {
 	applyingBounds bool
 	moveMu         sync.Mutex
 	moveTimer      *time.Timer
+	pendingMiniPos *mygo.Point
+	hotkey         string
 }
 
 func main() {
@@ -110,12 +112,14 @@ func main() {
 		}
 	}
 	s.panel.OnMini = s.applyMini
+	s.panel.OnHotkey = s.applyHotkey
 	s.panel.OnKillProcess = func(p core.Process) error {
-		return system.TerminatePIDs(p.PIDs)
+		return system.TerminatePIDs(p.Name, p.PIDs)
 	}
 
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		s.quitting = true
+		s.flushMiniPosSave()
 		mygo.GlobalShortcut.UnregisterAll()
 		s.host.Stop()
 		if s.keepAwake != nil {
@@ -150,8 +154,8 @@ func (s *state) ready() {
 
 	s.createTray()
 	s.createWindow()
-	if err := mygo.GlobalShortcut.Register("Alt+Shift+S", s.toggle); err != nil {
-		log.Printf("注册全局快捷键 Alt+Shift+S 失败：%v", err)
+	if err := s.applyHotkey(s.host.Hotkey()); err != nil {
+		log.Printf("注册全局快捷键 %s 失败：%v", s.host.Hotkey(), err)
 	}
 	s.refresh()
 
@@ -162,6 +166,26 @@ func (s *state) ready() {
 	} else {
 		s.host.SetVisible(false)
 	}
+}
+
+func (s *state) applyHotkey(hk string) error {
+	mygo.GlobalShortcut.UnregisterAll()
+	if hk == "" || hk == app.HotkeyNone {
+		s.hotkey = app.HotkeyNone
+		return nil
+	}
+	if err := mygo.GlobalShortcut.Register(hk, s.toggle); err != nil {
+		if s.hotkey != "" && s.hotkey != app.HotkeyNone && s.hotkey != hk {
+			if rbErr := mygo.GlobalShortcut.Register(s.hotkey, s.toggle); rbErr != nil {
+				s.hotkey = app.HotkeyNone
+			}
+		} else {
+			s.hotkey = app.HotkeyNone
+		}
+		return err
+	}
+	s.hotkey = hk
+	return nil
 }
 
 // display is the one the panel docks into: the one holding the tray icon, or
@@ -272,12 +296,28 @@ func (s *state) createWindow() {
 func (s *state) scheduleMiniPosSave(x, y int) {
 	s.moveMu.Lock()
 	defer s.moveMu.Unlock()
+	pt := mygo.Point{X: x, Y: y}
+	s.pendingMiniPos = &pt
 	if s.moveTimer != nil {
 		s.moveTimer.Stop()
 	}
 	s.moveTimer = time.AfterFunc(300*time.Millisecond, func() {
-		s.host.SetMiniPos(x, y)
+		s.flushMiniPosSave()
 	})
+}
+
+func (s *state) flushMiniPosSave() {
+	s.moveMu.Lock()
+	if s.moveTimer != nil {
+		s.moveTimer.Stop()
+		s.moveTimer = nil
+	}
+	pt := s.pendingMiniPos
+	s.pendingMiniPos = nil
+	s.moveMu.Unlock()
+	if pt != nil {
+		s.host.SetMiniPos(pt.X, pt.Y)
+	}
 }
 
 func (s *state) applyMini(on bool) {
@@ -394,7 +434,7 @@ func (s *state) state() (tray.State, string) {
 	}
 	tooltip := strings.Join(lines, "\n")
 
-	if st, ok := trayMetric(instances, s.host.TrayMode(), dark); ok {
+	if st, ok := trayMetric(instances, s.host.TrayMode(), s.host.TrayAlert(), dark); ok {
 		return st, tooltip
 	}
 
@@ -411,10 +451,11 @@ func (s *state) state() (tray.State, string) {
 	return st, tooltip
 }
 
-// trayMetric picks the ring number and color for the chosen tray mode. In auto
-// mode an online battery device wins, falling back to the machine's health
-// score when no battery device is connected so the taskbar icon stays alive.
-func trayMetric(instances []*app.Instance, mode string, dark bool) (tray.State, bool) {
+// trayMetric picks the ring number and color for the chosen tray mode. When
+// alertOverride is true, an urgent low peripheral battery (<=15%) or a critical
+// system reading temporarily takes over the ring in red/amber so trouble is
+// noticed without spawning notification popups.
+func trayMetric(instances []*app.Instance, mode string, alertOverride, dark bool) (tray.State, bool) {
 	var onlineDev, anyDev, sysInst *app.Instance
 	for _, in := range instances {
 		snap := in.Snapshot()
@@ -430,6 +471,12 @@ func trayMetric(instances []*app.Instance, mode string, dark bool) (tray.State, 
 		}
 		if sysInst == nil && in.Manifest().Kind == plugin.KindSystem {
 			sysInst = in
+		}
+	}
+
+	if alertOverride {
+		if st, ok := urgentTrayState(instances, dark); ok {
+			return st, true
 		}
 	}
 
@@ -508,6 +555,50 @@ func trayMetric(instances []*app.Instance, mode string, dark bool) (tray.State, 
 		}
 		return deviceState(anyDev)
 	}
+}
+
+// urgentTrayState returns an alert ring when any connected peripheral battery
+// drops to <=15% or any key system metric reaches critical severity.
+func urgentTrayState(instances []*app.Instance, dark bool) (tray.State, bool) {
+	lowestBat := 101.0
+	var batState tray.State
+	hasLowBat := false
+	for _, in := range instances {
+		if in.Manifest().Kind != plugin.KindDevice {
+			continue
+		}
+		snap := in.Snapshot()
+		if snap.Status == core.StatusOffline {
+			continue
+		}
+		if _, charging := snap.Reading("charging"); charging {
+			continue
+		}
+		if r, ok := snap.Reading("battery"); ok && r.Value <= 15 && r.Value < lowestBat {
+			lowestBat = r.Value
+			sev := core.SeverityWarn
+			if r.Value <= 10 {
+				sev = core.SeverityCritical
+			}
+			batState = tray.State{Level: r.Value, Color: severityColor(sev, dark), Dark: dark}
+			hasLowBat = true
+		}
+	}
+	if hasLowBat {
+		return batState, true
+	}
+	for _, in := range instances {
+		if in.Manifest().Kind != plugin.KindSystem {
+			continue
+		}
+		snap := in.Snapshot()
+		for _, id := range []string{"temp", "cpu", "mem", "battery"} {
+			if r, ok := snap.Reading(id); ok && r.Severity == core.SeverityCritical {
+				return tray.State{Level: r.Value, Color: severityColor(core.SeverityCritical, dark), Dark: dark}, true
+			}
+		}
+	}
+	return tray.State{}, false
 }
 
 func statusRank(s core.Status) int {
@@ -656,9 +747,13 @@ func (s *state) buildMenu() *mygo.Menu {
 			awakeLabel = "屏幕常亮（已开启）"
 		}
 	}
+	hkAccel := s.host.Hotkey()
+	if hkAccel == app.HotkeyNone {
+		hkAccel = ""
+	}
 	items = append(items,
 		mygo.Separator(),
-		&mygo.MenuItem{Label: "显示 / 隐藏面板", Accelerator: "Alt+Shift+S",
+		&mygo.MenuItem{Label: "显示 / 隐藏面板", Accelerator: hkAccel,
 			Click: func(*mygo.MenuItem, *mygo.Window) { s.toggle() }},
 		&mygo.MenuItem{
 			Label:   "固定面板",

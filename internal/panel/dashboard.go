@@ -296,13 +296,14 @@ func (a *App) dashHeader(c *ui.Context, d dash, snap core.Snapshot) {
 		if len(snap.Facts) > 0 {
 			caps := factCaps(c, a.Size.Width, snap.Facts)
 			row := ui.Row(c).Shrink(0).Gap(dashFactGap).Label("复制配置摘要").Tooltip("点击复制本机配置摘要")
+			hovered := row.Hovered()
 			row.Children(func() {
 				for i, f := range snap.Facts {
 					var cap float32
 					if i < len(caps) {
 						cap = caps[i]
 					}
-					dashFact(c, d, f.Text(), cap)
+					dashFact(c, d, f.Text(), cap, hovered)
 				}
 			})
 			if row.Clicked() && a.OnCopy != nil {
@@ -632,8 +633,12 @@ func factCaps(c *ui.Context, width int, facts []core.Fact) []float32 {
 // dashFact is one pill: a fact about the machine, not a measurement of it, so
 // it is set smaller and quieter than the cards under it. A cap of zero means
 // the line has room for its words.
-func dashFact(c *ui.Context, d dash, text string, cap float32) ui.Element {
-	pill := ui.Row(c).Shrink(1).Padding(4, dashFactPadX).Radius(12).Background(d.pill)
+func dashFact(c *ui.Context, d dash, text string, cap float32, hovered bool) ui.Element {
+	bg, fg := d.pill, d.pillText
+	if hovered {
+		bg, fg = ui.RGBA(255, 255, 255, 0.09), d.Text
+	}
+	pill := ui.Row(c).Shrink(1).Padding(4, dashFactPadX).Radius(12).Background(bg)
 	if cap > 0 {
 		pill.MaxWidth(cap)
 	}
@@ -642,7 +647,7 @@ func dashFact(c *ui.Context, d dash, text string, cap float32) ui.Element {
 		// draw the rest over the pill beside it. MaxLines ends the cut with
 		// an ellipsis, and NoWrap has to stay off — text that may not wrap is
 		// text the shaper never cuts.
-		label := ui.Text(c, text).FontSize(12.5).TextColor(d.pillText).MaxLines(1)
+		label := ui.Text(c, text).FontSize(12.5).TextColor(fg).MaxLines(1)
 		if cap > 2*dashFactPadX {
 			label.MaxWidth(cap - 2*dashFactPadX)
 		}

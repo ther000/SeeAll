@@ -48,7 +48,7 @@ func (a *App) miniBar(c *ui.Context, d dash, instances []*app.Instance) {
 			pt.FillGradient(r, d.canvas, 0)
 			pt.FillGradient(r, d.glow, 0)
 		}).Children(func() {
-		drag := ui.Row(c).Grow(1).Shrink(1).Basis(0).FillHeight().
+		drag := ui.Row(c).Grow(1).Shrink(1).Basis(0).FillHeight().Clip().
 			AlignItems(ui.Center).Gap(11).DragWindow().
 			Tooltip("按住拖动悬浮条到任意位置")
 		drag.Children(func() {
@@ -60,8 +60,7 @@ func (a *App) miniBar(c *ui.Context, d dash, instances []*app.Instance) {
 				}
 				item.Children(func() {
 					ui.Icon(c, m.icon).FontSize(13).TextColor(m.color)
-					ui.Text(c, m.value).FontSize(12.5).Bold().TextColor(m.valColor).
-						NoWrap().MaxLines(1)
+					ui.Text(c, m.value).FontSize(12.5).Bold().TextColor(m.valColor).NoWrap()
 				})
 			}
 		})
@@ -169,11 +168,11 @@ func miniRate(r core.Reading) string {
 	switch {
 	case b < 1024:
 		return "<1K"
-	case b < 1024*1024:
+	case b < 999.5*1024:
 		return fmt.Sprintf("%.0fK", math.Round(b/1024))
-	case b < 1024*1024*1024:
+	case b < 999.5*1024*1024:
 		v := b / (1024 * 1024)
-		if v >= 10 {
+		if v >= 9.95 {
 			return fmt.Sprintf("%.0fM", math.Round(v))
 		}
 		return fmt.Sprintf("%.1fM", v)

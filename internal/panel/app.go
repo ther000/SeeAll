@@ -57,6 +57,9 @@ type App struct {
 	Mini   bool
 	OnMini func(bool)
 
+	// OnHotkey re-registers the OS global shortcut when changed in settings.
+	OnHotkey func(string) error
+
 	// OnCopy writes text to the clipboard, OnOpen launches a path or tool,
 	// OnReveal highlights a file in Explorer, and OnKillProcess terminates the
 	// OS processes behind a process row. All are replaceable in tests.
@@ -94,7 +97,8 @@ func New(host *app.Host) *App {
 		OnKeepAwake: func(bool) error { return nil },
 		OnPin:       func(bool) {},
 		OnMini:      func(bool) {},
-		OnCopy:   func(s string) { mygo.Clipboard.WriteText(s) },
+		OnHotkey:    func(string) error { return nil },
+		OnCopy:      func(s string) { mygo.Clipboard.WriteText(s) },
 		OnOpen:   func(p string) error { return mygo.Shell.OpenPath(p) },
 		OnReveal: func(p string) { mygo.Shell.ShowItemInFolder(p) },
 	}

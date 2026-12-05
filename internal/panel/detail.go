@@ -50,9 +50,11 @@ func (a *App) dashDetailView(c *ui.Context, d dash, machine *app.Instance, snap 
 		if !reported || dsnap.Status == core.StatusOffline {
 			sev = core.SeverityOffline
 		}
-		a.detailHeader(c, d, iconFor(dev.Manifest().Icon), dev.Name, dashDeviceBadge(dsnap), sev, dashColor(d, primary))
+		styled := primary
+		styled.Severity = sev
+		a.detailHeader(c, d, iconFor(dev.Manifest().Icon), dev.Name, dashDeviceBadge(dsnap), sev, dashColor(d, styled))
 		a.dashPage(c, func() {
-			a.deviceDetailBody(c, d, dev, dsnap, primary, reported)
+			a.deviceDetailBody(c, d, dev, dsnap, styled, reported)
 		})
 		return
 	}
@@ -167,12 +169,13 @@ func (a *App) deviceDetailBody(c *ui.Context, d dash, in *app.Instance, snap cor
 
 func detailChartCard(c *ui.Context, d dash, r core.Reading, history []float64, accent ui.Color) {
 	cur := r.Value
-	if cur == 0 && len(history) > 0 {
-		cur = history[len(history)-1]
-	}
 	peak, avg := seriesStats(history)
 	if cur > peak {
 		peak = cur
+	}
+	curText := formatSeriesValue(r, cur)
+	if r.ID == "net" && cur == 0 && r.Text != "" {
+		curText = r.Text
 	}
 	lo, hi := detailChartRange(r, history)
 
@@ -191,7 +194,7 @@ func detailChartCard(c *ui.Context, d dash, r core.Reading, history []float64, a
 			drawArea(pt, rect, history, accent, lo, hi)
 		})
 		ui.Row(c).Shrink(0).Gap(8).Justify(ui.SpaceBetween).Children(func() {
-			detailStat(c, d, "当前", formatSeriesValue(r, cur))
+			detailStat(c, d, "当前", curText)
 			detailStat(c, d, "峰值", formatSeriesValue(r, peak))
 			detailStat(c, d, "均值", formatSeriesValue(r, avg))
 		})
@@ -241,9 +244,9 @@ func (a *App) detailVolumesCard(c *ui.Context, d dash, vols []core.Volume) {
 			}
 			row.Children(func() {
 				ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
-					ui.Text(c, title).FontSize(13).Bold().TextColor(d.Text).MaxLines(1).Grow(1)
+					ui.Text(c, title).FontSize(13).Bold().TextColor(d.Text).MaxLines(1).Grow(1).Shrink(1).Basis(0)
 					ui.Text(c, fmt.Sprintf("可用 %s / %s", core.FormatBytes(v.Free), core.FormatBytes(v.Total))).
-						FontSize(11.5).TextColor(d.secondary).NoWrap()
+						FontSize(11.5).TextColor(d.secondary).Shrink(0).NoWrap()
 				})
 				ui.Box(c).Shrink(0).Height(8).Draw(func(pt *ui.Painter, rect ui.Rect) {
 					drawBar(pt, rect, d.track, clamp01(usedPct/100), barColor)
@@ -273,8 +276,8 @@ func detailPeripheralsCard(c *ui.Context, d dash, list []core.Peripheral) {
 			ui.Column(c).Shrink(0).Padding(8, 10).Gap(5).Radius(12).
 				Background(ui.RGBA(255, 255, 255, 0.03)).Border(1, d.hairline).Children(func() {
 				ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
-					ui.Text(c, dev.Name).FontSize(13).Bold().TextColor(d.Text).MaxLines(1).Grow(1)
-					ui.Text(c, fmt.Sprintf("%d%%", dev.Battery)).FontSize(13).Bold().TextColor(barColor).NoWrap()
+					ui.Text(c, dev.Name).FontSize(13).Bold().TextColor(d.Text).MaxLines(1).Grow(1).Shrink(1).Basis(0)
+					ui.Text(c, fmt.Sprintf("%d%%", dev.Battery)).FontSize(13).Bold().TextColor(barColor).Shrink(0).NoWrap()
 				})
 				ui.Box(c).Shrink(0).Height(8).Draw(func(pt *ui.Painter, rect ui.Rect) {
 					drawBar(pt, rect, d.track, clamp01(float64(dev.Battery)/100), barColor)
@@ -305,12 +308,13 @@ func (a *App) detailFactsCard(c *ui.Context, d dash, heading string, facts []cor
 				row.Label("复制" + f.Label).Tooltip("点击复制 " + f.Value)
 			}
 			row.Children(func() {
-				ui.Text(c, f.Label).FontSize(12.5).TextColor(d.muted).NoWrap()
+				ui.Text(c, f.Label).FontSize(12.5).TextColor(d.muted).Shrink(0).NoWrap()
 				valColor := d.Text
 				if copyable && row.Hovered() {
 					valColor = d.Accent
 				}
-				ui.Text(c, f.Value).FontSize(12.5).TextColor(valColor).MaxLines(1)
+				ui.Text(c, f.Value).FontSize(12.5).TextColor(valColor).
+					Grow(1).Shrink(1).Basis(0).TextAlign(ui.End).MaxLines(1)
 			})
 			if copyable && row.Clicked() && a.OnCopy != nil {
 				a.OnCopy(f.Value)

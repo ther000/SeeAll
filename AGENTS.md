@@ -28,8 +28,7 @@ Go + MyGo 原生 UI，**没有 webview、没有前端构建、没有 JS**。别�
    go tool mygo build
    ```
 
-   出 `build/windows-amd64/`（exe + 安装包），再同步根目录那个双击即用的
-   `SeeAll.exe`（见下）。
+   出 `build/windows-amd64/`（exe + 安装包）。**不需要**再把 exe 复制到仓库根目录。
 
    改了代码（`.go`、`go.mod`、资源、图标）就要打，只看文档和注释不用。
    产物不进版本库，所以**不打包就等于没交付**——提交里说得再好，
@@ -43,20 +42,9 @@ Go + MyGo 原生 UI，**没有 webview、没有前端构建、没有 JS**。别�
 ## 打包
 
 `go tool mygo build` 出 `build/windows-amd64/`：`SeeAll.exe` 与
-`SeeAll Setup <版本> amd64.exe`。**改了代码就跑**，见流程第 5 步。
+`SeeAll Setup <版本> amd64.exe`。**改了代码就跑**，见流程第 5 步。不需要复制到仓库根目录。
 
-根目录那个 `SeeAll.exe` 是给人双击的副本，跟 `build/` 里的不是同一个文件，
-**必须手工复制过去**，否则它还是上一版：
-
-```powershell
-Get-Process SeeAll -ErrorAction SilentlyContinue | Stop-Process -Force
-Copy-Item build/windows-amd64/SeeAll.exe SeeAll.exe -Force
-```
-
-先停实例，否则 Windows 报 "Device or resource busy"。复制完两边对一下 md5，
-确认是同一份。
-
-`build/` 和根目录的 exe 都在 `.gitignore` 里，不会进提交——所以打包是**交付**，
+`build/` 在 `.gitignore` 里，不会进提交——所以打包是**交付**，
 提交只是记录。
 
 ## 改配置文件和日志

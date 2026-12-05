@@ -31,13 +31,13 @@ func TestTrayMetricModes(t *testing.T) {
 	})
 
 	// Auto falls back to system health when the mouse is offline.
-	st, ok := trayMetric(h.Instances(), app.TrayAuto, true)
+	st, ok := trayMetric(h.Instances(), app.TrayAuto, true, true)
 	if !ok || st.Level != 88 || st.Offline {
 		t.Fatalf("auto with offline mouse = (%+v, %v), want health 88", st, ok)
 	}
 
 	// Explicit mouse mode still shows the offline mouse ring.
-	st, ok = trayMetric(h.Instances(), app.TrayMouse, true)
+	st, ok = trayMetric(h.Instances(), app.TrayMouse, true, true)
 	if !ok || !st.Offline {
 		t.Fatalf("mouse mode with offline mouse = (%+v, %v), want offline", st, ok)
 	}
@@ -49,7 +49,7 @@ func TestTrayMetricModes(t *testing.T) {
 			{ID: "battery", Value: 72, Unit: core.UnitPercent, Severity: core.SeverityOK},
 		},
 	})
-	st, ok = trayMetric(h.Instances(), app.TrayAuto, true)
+	st, ok = trayMetric(h.Instances(), app.TrayAuto, true, true)
 	if !ok || st.Level != 72 {
 		t.Fatalf("auto with online mouse = (%+v, %v), want battery 72", st, ok)
 	}
@@ -60,9 +60,76 @@ func TestTrayMetricModes(t *testing.T) {
 		app.TrayMem:    64,
 		app.TrayTemp:   58,
 	} {
-		st, ok = trayMetric(h.Instances(), mode, true)
+		st, ok = trayMetric(h.Instances(), mode, true, true)
 		if !ok || st.Level != want {
 			t.Errorf("mode %q = (%+v, %v), want level %v", mode, st, ok, want)
 		}
+	}
+}
+
+func TestTrayAlertOverrideTakesPriority(t *testing.T) {
+	h := app.NewHost(t.TempDir())
+	if err := h.Load(); err != nil {
+		t.Fatal(err)
+	}
+	h.Stop()
+
+	h.Inject("mouse", core.Snapshot{
+		Status: core.StatusWarn,
+		Readings: []core.Reading{
+			{ID: "battery", Value: 12, Unit: core.UnitPercent, Severity: core.SeverityWarn},
+		},
+	})
+	h.Inject("system", core.Snapshot{
+		Status: core.StatusOK,
+		Health: 90,
+		Readings: []core.Reading{
+			{ID: "cpu", Value: 18, Unit: core.UnitPercent, Severity: core.SeverityOK},
+			{ID: "temp", Value: 54, Text: "54°C", Severity: core.SeverityOK},
+		},
+	})
+
+	// Pinned to CPU, but <=15% mouse battery overrides when alertOverride=true.
+	st, ok := trayMetric(h.Instances(), app.TrayCPU, true, true)
+	if !ok || st.Level != 12 {
+		t.Fatalf("alert override with 12%% mouse = (%+v, %v), want 12", st, ok)
+	}
+	// Disabled alertOverride respects pinned CPU mode.
+	st, ok = trayMetric(h.Instances(), app.TrayCPU, false, true)
+	if !ok || st.Level != 18 {
+		t.Fatalf("no alert override = (%+v, %v), want CPU 18", st, ok)
+	}
+
+	// Wired/charging mouse at 12% should not hijack tray ring as a low-battery alert.
+	h.Inject("mouse", core.Snapshot{
+		Status: core.StatusWarn,
+		Readings: []core.Reading{
+			{ID: "battery", Value: 12, Unit: core.UnitPercent, Severity: core.SeverityWarn},
+			{ID: "charging", Text: "有线", Severity: core.SeverityInfo},
+		},
+	})
+	st, ok = trayMetric(h.Instances(), app.TrayCPU, true, true)
+	if !ok || st.Level != 18 {
+		t.Fatalf("charging mouse unexpectedly hijacked tray ring: (%+v, %v), want CPU 18", st, ok)
+	}
+
+	// Healthy mouse + critical temperature -> critical temperature takes over.
+	h.Inject("mouse", core.Snapshot{
+		Status: core.StatusOK,
+		Readings: []core.Reading{
+			{ID: "battery", Value: 80, Unit: core.UnitPercent, Severity: core.SeverityOK},
+		},
+	})
+	h.Inject("system", core.Snapshot{
+		Status: core.StatusWarn,
+		Health: 62,
+		Readings: []core.Reading{
+			{ID: "cpu", Value: 18, Unit: core.UnitPercent, Severity: core.SeverityOK},
+			{ID: "temp", Value: 91, Text: "91°C", Severity: core.SeverityCritical},
+		},
+	})
+	st, ok = trayMetric(h.Instances(), app.TrayHealth, true, true)
+	if !ok || st.Level != 91 {
+		t.Fatalf("alert override with 91°C critical temp = (%+v, %v), want 91", st, ok)
 	}
 }

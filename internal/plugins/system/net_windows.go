@@ -32,12 +32,17 @@ const (
 
 	errorBufferOverflow = 111
 
-	ifTypeEthernet  = 6
-	ifTypeLoopback  = 24
-	ifTypeIEEE80211 = 71
-	ifTypeTunnel    = 131
-	ifOperStatusUp  = 1
+	ifTypeEthernet    = 6
+	ifTypeLoopback    = 24
+	ifTypePropVirtual = 53
+	ifTypeIEEE80211   = 71
+	ifTypeTunnel      = 131
+	ifOperStatusUp    = 1
 )
+
+func isTunnelType(ifType uint32) bool {
+	return ifType == ifTypeTunnel || ifType == ifTypePropVirtual
+}
 
 // adapterPrefix is the front of IP_ADAPTER_ADDRESSES: enough to tell one
 // adapter's index and kind, which is all the badge needs.
@@ -76,14 +81,14 @@ func netStatus() (kind, ip, proxy string) {
 			for _, a := range adapters {
 				if a.IfIndex == best {
 					kind = linkName(a)
-					bestIsTunnel = a.OperStatus == ifOperStatusUp && a.IfType == ifTypeTunnel
+					bestIsTunnel = a.OperStatus == ifOperStatusUp && isTunnelType(a.IfType)
 					break
 				}
 			}
 		}
 		if kind == "" {
 			for _, a := range adapters {
-				if a.OperStatus == ifOperStatusUp && a.IfType != ifTypeLoopback && a.IfType != ifTypeTunnel {
+				if a.OperStatus == ifOperStatusUp && a.IfType != ifTypeLoopback && !isTunnelType(a.IfType) {
 					if name := linkName(a); name != "" {
 						kind = name
 						if !hasBest || bestIsTunnel {
@@ -118,6 +123,10 @@ func interfaceIPv4(index int) string {
 	if err != nil {
 		return ""
 	}
+	return ifaceIPv4(iface)
+}
+
+func ifaceIPv4(iface *net.Interface) string {
 	addrs, err := iface.Addrs()
 	if err != nil {
 		return ""
@@ -141,11 +150,11 @@ func fallbackLANIPv4() string {
 	if err != nil {
 		return ""
 	}
-	for _, iface := range ifaces {
-		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+	for i := range ifaces {
+		if ifaces[i].Flags&net.FlagUp == 0 || ifaces[i].Flags&net.FlagLoopback != 0 {
 			continue
 		}
-		if ip := interfaceIPv4(iface.Index); ip != "" {
+		if ip := ifaceIPv4(&ifaces[i]); ip != "" {
 			return ip
 		}
 	}

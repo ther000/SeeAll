@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"time"
 	"unsafe"
+
+	"seeall/internal/core"
 )
 
 // Windows sampling through kernel32 and pdh, with no cgo: GetSystemTimes for
@@ -79,6 +81,15 @@ type sampler struct {
 	// the previous sample, which is what turns their processor time into a
 	// share.
 	procs processSampler
+
+	// Cached slower-changing metadata (fixed volumes, active link/IP/proxy) so
+	// hidden/mini background ticks avoid enumerating every drive and adapter
+	// every two seconds.
+	metaAt        time.Time
+	cachedVolumes []core.Volume
+	cachedNetKind string
+	cachedNetIP   string
+	cachedNetProx string
 
 	// gpuKey is the card the settings ask for and gpu the card that turned out
 	// to be it. The counters are read per adapter, so every sample has to know
@@ -245,7 +256,7 @@ func (s *sampler) sampleWith(gpuKey string, includeProcs bool) metrics {
 			// when the program started; live power rate is queried per sample.
 			m.HasBatteryHealth, m.BatteryHealth = s.inv.HasBatteryHealth, s.inv.BatteryHealth
 			m.BatteryCycles = s.inv.BatteryCycles
-			if s.inv.BatteryPath != "" {
+			if s.inv.BatteryPath != "" && !s.inv.BatteryRelative {
 				m.BatteryPowerW, m.HasBatteryPower = batteryPowerW(s.inv.BatteryPath)
 			}
 		}
@@ -264,11 +275,14 @@ func (s *sampler) sampleWith(gpuKey string, includeProcs bool) metrics {
 	} else {
 		s.sayOnce("disk", "system: 读不到 %s 的剩余空间，可用空间读数不会出现", s.inv.Drive)
 	}
-	m.Volumes = fixedVolumes()
-
-	// The link, LAN IP and proxy status are read on demand so a laptop switching
-	// networks or toggling a proxy reflects the change immediately.
-	m.NetKind, m.NetIP, m.NetProxy = netStatus()
+	now := time.Now()
+	if shouldRefreshMeta(s.metaAt, now, includeProcs) {
+		s.cachedVolumes = fixedVolumes()
+		s.cachedNetKind, s.cachedNetIP, s.cachedNetProx = netStatus()
+		s.metaAt = now
+	}
+	m.Volumes = s.cachedVolumes
+	m.NetKind, m.NetIP, m.NetProxy = s.cachedNetKind, s.cachedNetIP, s.cachedNetProx
 
 	// The card is resolved whether or not the counters opened: a choice the
 	// machine cannot honour is worth saying even when nothing can be counted.
@@ -397,6 +411,20 @@ func (s *sampler) adapter(key string) (gpuAdapter, bool) {
 	}
 	s.gpuKey, s.gpu, s.gpuFound, s.resolved = key, chosen, found, true
 	return chosen, found
+}
+
+// shouldRefreshMeta decides when to re-enumerate fixed volumes and network
+// adapter/proxy metadata: promptly (4s) while visible, and every 30s when
+// hidden or in mini mode to keep idle background cost near zero.
+func shouldRefreshMeta(last, now time.Time, visible bool) bool {
+	if last.IsZero() {
+		return true
+	}
+	interval := 30 * time.Second
+	if visible {
+		interval = 4 * time.Second
+	}
+	return now.Sub(last) >= interval
 }
 
 func clampPercent(v float64) float64 {

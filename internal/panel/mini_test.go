@@ -37,13 +37,18 @@ func TestMiniBarFitsAndShowsLiveMetrics(t *testing.T) {
 		t.Errorf("expand button ends at x=%v, outside %d-wide mini HUD", exp.X+exp.W, size.Width)
 	}
 
-	// Worst-case 3-digit numbers and fast network rate must still fit cleanly.
+	// Worst-case 3-digit numbers and fast network rate must still fit cleanly
+	// without overlapping the expand button on the right.
 	h, p2 := dashFixture(t)
 	snap := h.Instance("system").Snapshot()
 	for i := range snap.Readings {
 		switch snap.Readings[i].ID {
-		case "cpu", "gpu", "mem":
-			snap.Readings[i].Value = 100
+		case "cpu":
+			snap.Readings[i].Value = 99
+		case "gpu":
+			snap.Readings[i].Value = 98
+		case "mem":
+			snap.Readings[i].Value = 97
 		case "net":
 			snap.Readings[i].Value = 98.5 * 1024 * 1024
 			snap.Readings[i].Text = "98.5 MB/s"
@@ -56,18 +61,18 @@ func TestMiniBarFitsAndShowsLiveMetrics(t *testing.T) {
 	p2.SetSize(size)
 	p2.Mini = true
 	tt2 := ui.NewTester(p2.View, size.Width, size.Height)
-	for _, want := range []string{"100%", "99M"} {
+	exp2, ok := tt2.Find(expandLabel)
+	if !ok || exp2.X+exp2.W > float32(size.Width)+0.5 {
+		t.Fatalf("worst-case expand button pushed out: %+v", exp2)
+	}
+	for _, want := range []string{"99%", "98%", "97%", "99M", "100%"} {
 		r, ok := tt2.Find(want)
 		if !ok {
 			t.Fatalf("worst-case mini HUD missing %q: %v", want, tt2.Texts())
 		}
-		if r.X+r.W > float32(size.Width)+0.5 {
-			t.Errorf("worst-case %q at %+v overflows %d-wide mini HUD", want, r, size.Width)
+		if r.X+r.W > exp2.X {
+			t.Errorf("worst-case %q at %+v overlaps expand button at x=%v", want, r, exp2.X)
 		}
-	}
-	exp2, ok := tt2.Find(expandLabel)
-	if !ok || exp2.X+exp2.W > float32(size.Width)+0.5 {
-		t.Errorf("worst-case expand button pushed out: %+v", exp2)
 	}
 }
 
@@ -138,6 +143,21 @@ func TestMiniModeAndPosPersistAcrossReload(t *testing.T) {
 	x, y, ok := h2.MiniPos()
 	if !ok || x != 320 || y != 48 {
 		t.Errorf("reloaded MiniPos = (%d, %d, %v), want (320, 48, true)", x, y, ok)
+	}
+
+	h2.SetTrayAlert(false)
+	h2.SetHotkey(app.HotkeyCtrlAlt)
+
+	h3 := app.NewHost(dir)
+	if err := h3.Load(); err != nil {
+		t.Fatal(err)
+	}
+	h3.Stop()
+	if h3.TrayAlert() {
+		t.Error("reloaded host lost TrayAlert=false")
+	}
+	if got := h3.Hotkey(); got != app.HotkeyCtrlAlt {
+		t.Errorf("reloaded Hotkey = %q, want %q", got, app.HotkeyCtrlAlt)
 	}
 }
 

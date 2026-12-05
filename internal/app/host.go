@@ -58,6 +58,7 @@ func (in *Instance) Settings() *plugin.Settings { return in.Env.Settings() }
 // Host owns the plugins, the instances and the settings file.
 type Host struct {
 	mu        sync.RWMutex
+	saveMu    sync.Mutex
 	plugins   []plugin.Plugin
 	instances []*Instance
 	byID      map[string]*Instance
@@ -295,6 +296,11 @@ type savedUI struct {
 	Opacity *float64 `json:"opacity,omitempty"`
 	// TrayMode picks what number the tray ring shows when the panel is closed.
 	TrayMode string `json:"trayMode,omitempty"`
+	// TrayAlert lets critical readings or <=15% peripheral batteries take over
+	// the tray ring in red even when another metric is pinned. Nil means on.
+	TrayAlert *bool `json:"trayAlert,omitempty"`
+	// Hotkey is the global shortcut that toggles the panel ("none" disables it).
+	Hotkey string `json:"hotkey,omitempty"`
 	// MiniMode keeps the panel collapsed into a draggable mini HUD bar.
 	MiniMode bool `json:"miniMode,omitempty"`
 	// MiniPos remembers where the user last dragged the mini HUD bar (in DIPs).
@@ -385,6 +391,9 @@ func samePath(a, b string) bool {
 // something, and never blocks the UI for long: the file is a few hundred
 // bytes.
 func (h *Host) save() {
+	h.saveMu.Lock()
+	defer h.saveMu.Unlock()
+
 	state := fileState{Version: 1}
 	h.mu.RLock()
 	state.UI = h.saved.UI
@@ -509,6 +518,68 @@ func (h *Host) SetTrayMode(mode string) {
 		return
 	}
 	h.saved.UI.TrayMode = mode
+	h.mu.Unlock()
+	h.save()
+	h.OnChange()
+}
+
+// TrayAlert reports whether urgent battery/system states override the tray ring.
+func (h *Host) TrayAlert() bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.saved.UI.TrayAlert == nil {
+		return true
+	}
+	return *h.saved.UI.TrayAlert
+}
+
+// SetTrayAlert saves whether urgent states take over the tray ring.
+func (h *Host) SetTrayAlert(on bool) {
+	h.mu.Lock()
+	if h.saved.UI.TrayAlert != nil && *h.saved.UI.TrayAlert == on {
+		h.mu.Unlock()
+		return
+	}
+	h.saved.UI.TrayAlert = &on
+	h.mu.Unlock()
+	h.save()
+	h.OnChange()
+}
+
+// Supported global shortcut presets persisted in ui.hotkey.
+const (
+	HotkeyDefault = "Alt+Shift+S"
+	HotkeyCtrlAlt = "Ctrl+Alt+S"
+	HotkeyAltSpc  = "Alt+Space"
+	HotkeyCtrlShM = "Ctrl+Shift+M"
+	HotkeyNone    = "none"
+)
+
+func normalizeHotkey(hk string) string {
+	switch hk {
+	case HotkeyDefault, HotkeyCtrlAlt, HotkeyAltSpc, HotkeyCtrlShM, HotkeyNone:
+		return hk
+	default:
+		return HotkeyDefault
+	}
+}
+
+// Hotkey returns the active global panel toggle shortcut, or HotkeyNone.
+func (h *Host) Hotkey() string {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return normalizeHotkey(h.saved.UI.Hotkey)
+}
+
+// SetHotkey persists the global toggle shortcut.
+func (h *Host) SetHotkey(hk string) {
+	hk = normalizeHotkey(hk)
+	h.mu.Lock()
+	if normalizeHotkey(h.saved.UI.Hotkey) == hk && h.saved.UI.Hotkey == hk {
+		h.mu.Unlock()
+		return
+	}
+	h.saved.UI.Hotkey = hk
 	h.mu.Unlock()
 	h.save()
 	h.OnChange()

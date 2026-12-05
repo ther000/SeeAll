@@ -32,6 +32,10 @@ func (a *App) settings(c *ui.Context, p palette, instances []*app.Instance) {
 			a.opacityRow(c, p)
 			hline(c, p)
 			a.trayModeRow(c, p)
+			hline(c, p)
+			a.trayAlertRow(c, p)
+			hline(c, p)
+			a.hotkeyRow(c, p)
 		})
 
 		// A monitor with nothing to set is not a card: this page offers what
@@ -104,6 +108,43 @@ func (a *App) trayModeRow(c *ui.Context, p palette) {
 	controlRow(c, p, "托盘图标", "任务栏圆环里显示的数字", func() {
 		if ui.Select(c, &shown, labels).Label("托盘图标").Changed() {
 			a.Host.SetTrayMode(lookup[shown])
+		}
+	})
+}
+
+func (a *App) trayAlertRow(c *ui.Context, p palette) {
+	controlRow(c, p, "异常优先提醒", "外设低电或本机告急时，托盘圆环自动标红接管", func() {
+		on := a.Host.TrayAlert()
+		if ui.Switch(c, &on).Label("异常优先提醒").Changed() {
+			a.Host.SetTrayAlert(on)
+		}
+	})
+}
+
+var hotkeyOptions = []plugin.Option{
+	{Value: app.HotkeyDefault, Label: "Alt+Shift+S"},
+	{Value: app.HotkeyCtrlAlt, Label: "Ctrl+Alt+S"},
+	{Value: app.HotkeyAltSpc, Label: "Alt+Space"},
+	{Value: app.HotkeyCtrlShM, Label: "Ctrl+Shift+M"},
+	{Value: app.HotkeyNone, Label: "禁用"},
+}
+
+func (a *App) hotkeyRow(c *ui.Context, p palette) {
+	labels, lookup := optionLabels(hotkeyOptions)
+	shown, ok := labelOf(hotkeyOptions, a.Host.Hotkey())
+	if !ok {
+		shown = hotkeyOptions[0].Label
+	}
+	controlRow(c, p, "全局快捷键", "随时呼出或隐藏面板", func() {
+		if ui.Select(c, &shown, labels).Label("全局快捷键").Changed() {
+			next := lookup[shown]
+			if a.OnHotkey != nil {
+				if err := a.OnHotkey(next); err != nil {
+					c.Toast("注册快捷键失败：" + err.Error())
+					return
+				}
+			}
+			a.Host.SetHotkey(next)
 		}
 	})
 }

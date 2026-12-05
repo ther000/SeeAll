@@ -143,3 +143,22 @@ func TestTheTemperatureIsEitherThereOrNot(t *testing.T) {
 		t.Errorf("the thermal zone reads %v°C", m.TempC)
 	}
 }
+
+func TestShouldRefreshMetaThrottlesWhenHidden(t *testing.T) {
+	base := time.Date(2026, 12, 5, 10, 0, 0, 0, time.Local)
+	if !shouldRefreshMeta(time.Time{}, base, false) {
+		t.Error("first sample must refresh metadata even when hidden")
+	}
+	if shouldRefreshMeta(base, base.Add(10*time.Second), false) {
+		t.Error("hidden sample refreshed metadata after only 10s")
+	}
+	if !shouldRefreshMeta(base, base.Add(30*time.Second), false) {
+		t.Error("hidden sample did not refresh metadata after 30s")
+	}
+	if shouldRefreshMeta(base, base.Add(2*time.Second), true) {
+		t.Error("visible sample refreshed metadata after 2s")
+	}
+	if !shouldRefreshMeta(base, base.Add(4*time.Second), true) {
+		t.Error("visible sample did not refresh metadata after 4s")
+	}
+}
