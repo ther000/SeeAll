@@ -179,3 +179,47 @@ func TestMiniRateCompactsFastSpeeds(t *testing.T) {
 		}
 	}
 }
+
+func TestMiniBarPresetsFitWithoutOverflow(t *testing.T) {
+	h, p := fixture(t)
+	h.Inject("system", core.Snapshot{
+		Status: core.StatusOK,
+		Health: 85,
+		Readings: []core.Reading{
+			{ID: "cpu", Label: "CPU", Value: 42, Unit: core.UnitPercent, Severity: core.SeverityOK},
+			{ID: "gpu", Label: "GPU", Value: 78, Unit: core.UnitPercent, Severity: core.SeverityWarn},
+			{ID: "temp", Label: "温度", Value: 69, Text: "69°C", Severity: core.SeverityOK},
+			{ID: "mem", Label: "内存", Value: 64, Unit: core.UnitPercent, Severity: core.SeverityOK},
+			{ID: "net", Label: "网络", Value: 12.4 * 1024 * 1024, Unit: core.UnitBytes, Text: "12.4 MB/s", Detail: "上传 2.1 MB/s"},
+		},
+	})
+	p.SetMini(true)
+	size := FitMini(1706, 912)
+	p.SetSize(size)
+
+	h.SetMiniPreset(app.MiniGaming)
+	tt := ui.NewTester(p.View, size.Width, size.Height)
+	for _, want := range []string{"42%", "78%", "69°", "64%", "12M"} {
+		r, ok := tt.Find(want)
+		if !ok {
+			t.Errorf("gaming mini bar missing %q; texts=%v", want, tt.Texts())
+			continue
+		}
+		if r.X+r.W > float32(size.Width) {
+			t.Errorf("gaming mini token %q overflows bar width %d", want, size.Width)
+		}
+	}
+
+	h.SetMiniPreset(app.MiniNetwork)
+	tt = ui.NewTester(p.View, size.Width, size.Height)
+	for _, want := range []string{"↓12M", "↑2.1M", "42%", "64%", "72%"} {
+		r, ok := tt.Find(want)
+		if !ok {
+			t.Errorf("network mini bar missing %q; texts=%v", want, tt.Texts())
+			continue
+		}
+		if r.X+r.W > float32(size.Width) {
+			t.Errorf("network mini token %q overflows bar width %d", want, size.Width)
+		}
+	}
+}

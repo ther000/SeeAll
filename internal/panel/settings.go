@@ -36,6 +36,10 @@ func (a *App) settings(c *ui.Context, p palette, instances []*app.Instance) {
 			a.trayAlertRow(c, p)
 			hline(c, p)
 			a.hotkeyRow(c, p)
+			hline(c, p)
+			a.miniPresetRow(c, p)
+			hline(c, p)
+			a.fullscreenHideRow(c, p)
 		})
 
 		// A monitor with nothing to set is not a card: this page offers what
@@ -145,6 +149,34 @@ func (a *App) hotkeyRow(c *ui.Context, p palette) {
 				}
 			}
 			a.Host.SetHotkey(next)
+		}
+	})
+}
+
+var miniPresetOptions = []plugin.Option{
+	{Value: app.MiniBalanced, Label: "均衡（默认）"},
+	{Value: app.MiniGaming, Label: "性能与温控"},
+	{Value: app.MiniNetwork, Label: "网络双速"},
+}
+
+func (a *App) miniPresetRow(c *ui.Context, p palette) {
+	labels, lookup := optionLabels(miniPresetOptions)
+	shown, ok := labelOf(miniPresetOptions, a.Host.MiniPreset())
+	if !ok {
+		shown = miniPresetOptions[0].Label
+	}
+	controlRow(c, p, "悬浮条指标", "迷你悬浮条上展示的指标组合", func() {
+		if ui.Select(c, &shown, labels).Label("悬浮条指标").Changed() {
+			a.Host.SetMiniPreset(lookup[shown])
+		}
+	})
+}
+
+func (a *App) fullscreenHideRow(c *ui.Context, p palette) {
+	controlRow(c, p, "全屏自动隐身", "全屏游戏或播放视频时自动隐藏迷你悬浮条", func() {
+		on := a.Host.FullscreenHide()
+		if ui.Switch(c, &on).Label("全屏自动隐身").Changed() {
+			a.Host.SetFullscreenHide(on)
 		}
 	})
 }

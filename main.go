@@ -44,11 +44,14 @@ type state struct {
 	// rather than inside a page that is redrawn sixty times a second.
 	keepAwake *awake.Keeper
 
-	applyingBounds bool
-	moveMu         sync.Mutex
-	moveTimer      *time.Timer
-	pendingMiniPos *mygo.Point
-	hotkey         string
+	applyingBounds   bool
+	moveMu           sync.Mutex
+	moveTimer        *time.Timer
+	pendingMiniPos   *mygo.Point
+	hotkey           string
+	fsMu             sync.Mutex
+	fullscreenHidden bool
+	fsQuit           chan struct{}
 }
 
 func main() {
@@ -126,9 +129,15 @@ func main() {
 			}
 		}()
 	}
+	s.panel.OnPowerPlan = system.ActivePowerPlan
+	s.panel.OnSetPowerPlan = system.SetPowerPlan
 
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		s.quitting = true
+		if s.fsQuit != nil {
+			close(s.fsQuit)
+			s.fsQuit = nil
+		}
 		s.flushMiniPosSave()
 		mygo.GlobalShortcut.UnregisterAll()
 		s.host.Stop()
@@ -164,6 +173,8 @@ func (s *state) ready() {
 
 	s.createTray()
 	s.createWindow()
+	s.fsQuit = make(chan struct{})
+	go s.watchFullscreen(s.fsQuit)
 	if err := s.applyHotkey(s.host.Hotkey()); err != nil {
 		log.Printf("注册全局快捷键 %s 失败：%v", s.host.Hotkey(), err)
 	}
@@ -326,11 +337,67 @@ func (s *state) flushMiniPosSave() {
 	s.pendingMiniPos = nil
 	s.moveMu.Unlock()
 	if pt != nil {
-		s.host.SetMiniPos(pt.X, pt.Y)
+		x, y := pt.X, pt.Y
+		if s.win != nil && s.panel.Mini && !s.quitting {
+			d := mygo.Screen.DisplayNearestPoint(mygo.Point{
+				X: x + s.metrics.Width/2,
+				Y: y + s.metrics.Height/2,
+			})
+			area := s.dockArea(d)
+			sx, sy := tray.Snap(area, x, y, s.metrics.Width, s.metrics.Height, 16)
+			if sx != x || sy != y {
+				x, y = sx, sy
+				s.applyingBounds = true
+				s.win.SetPosition(x, y)
+				s.applyingBounds = false
+			}
+		}
+		s.host.SetMiniPos(x, y)
+	}
+}
+
+func (s *state) watchFullscreen(quit <-chan struct{}) {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-quit:
+			return
+		case <-ticker.C:
+			if s.win == nil || s.quitting {
+				continue
+			}
+			if !s.panel.Mini || !s.host.FullscreenHide() {
+				s.fsMu.Lock()
+				wasHidden := s.fullscreenHidden
+				s.fullscreenHidden = false
+				s.fsMu.Unlock()
+				if wasHidden && s.panel.Mini {
+					s.win.Show()
+				}
+				continue
+			}
+			fs := system.IsFullscreenActive()
+			s.fsMu.Lock()
+			if fs && !s.fullscreenHidden && s.win.IsVisible() {
+				s.fullscreenHidden = true
+				s.fsMu.Unlock()
+				s.win.Hide()
+			} else if !fs && s.fullscreenHidden {
+				s.fullscreenHidden = false
+				s.fsMu.Unlock()
+				s.win.Show()
+			} else {
+				s.fsMu.Unlock()
+			}
+		}
 	}
 }
 
 func (s *state) applyMini(on bool) {
+	s.fsMu.Lock()
+	s.fullscreenHidden = false
+	s.fsMu.Unlock()
 	s.host.SetMiniMode(on)
 	if s.win == nil {
 		return
@@ -671,6 +738,9 @@ func tint(dark bool, dr, dg, db, lr, lg, lb uint8) color.NRGBA {
 
 // toggle shows the panel docked in its corner, or puts it away.
 func (s *state) toggle() {
+	s.fsMu.Lock()
+	s.fullscreenHidden = false
+	s.fsMu.Unlock()
 	if s.win.IsVisible() {
 		s.win.Hide()
 		return

@@ -40,7 +40,7 @@ func (a *App) miniBar(c *ui.Context, d dash, instances []*app.Instance) {
 	if machine != nil {
 		snap = machine.Snapshot()
 	}
-	metrics := miniMetrics(d, snap, devices)
+	metrics := miniMetrics(d, a.Host.MiniPreset(), snap, devices)
 
 	ui.Row(c).Fill().AlignItems(ui.Center).Padding(0, 6, 0, 8).Gap(6).
 		Border(1, d.hairline).
@@ -73,10 +73,9 @@ func (a *App) miniBar(c *ui.Context, d dash, instances []*app.Instance) {
 	})
 }
 
-// miniMetrics picks up to five compact readings for the floating HUD:
-// CPU, GPU, memory, network download rate, plus one priority peripheral or
-// health metric (online mouse > online Bluetooth > laptop battery > temp).
-func miniMetrics(d dash, snap core.Snapshot, devices []*app.Instance) []miniMetric {
+// miniMetrics picks up to five compact readings for the floating HUD according
+// to the user's chosen preset while keeping every token within the 368 DIP bar.
+func miniMetrics(d dash, preset string, snap core.Snapshot, devices []*app.Instance) []miniMetric {
 	out := make([]miniMetric, 0, 5)
 	addReading := func(id string, fmtVal func(core.Reading) string) bool {
 		r, ok := snap.Reading(id)
@@ -96,18 +95,75 @@ func miniMetrics(d dash, snap core.Snapshot, devices []*app.Instance) []miniMetr
 		})
 		return true
 	}
+	addDeviceOrTail := func(fallbackID string, fmtFallback func(core.Reading) string) {
+		if m, ok := miniDeviceMetric(d, devices); ok {
+			out = append(out, m)
+		} else if !addReading("battery", miniPercent) && fallbackID != "" {
+			addReading(fallbackID, fmtFallback)
+		}
+	}
 
-	addReading("cpu", miniPercent)
-	addReading("gpu", miniPercent)
-	addReading("mem", miniPercent)
-	addReading("net", miniRate)
-
-	if m, ok := miniDeviceMetric(d, devices); ok {
-		out = append(out, m)
-	} else if !addReading("battery", miniPercent) {
-		addReading("temp", miniTemp)
+	switch preset {
+	case app.MiniGaming:
+		addReading("cpu", miniPercent)
+		addReading("gpu", miniPercent)
+		if !addReading("temp", miniTemp) {
+			addDeviceOrTail("", nil)
+		}
+		addReading("mem", miniPercent)
+		addReading("net", miniRate)
+	case app.MiniNetwork:
+		if r, ok := snap.Reading("net"); ok && r.Severity != core.SeverityOffline {
+			out = append(out, miniMetric{
+				icon:     iconNet,
+				value:    "↓" + miniRate(r),
+				tooltip:  "下载 " + r.Format(),
+				color:    dashColor(d, r),
+				valColor: d.Text,
+			})
+			if up := miniUploadToken(r); up != "" {
+				out = append(out, miniMetric{
+					icon:     iconNet,
+					value:    "↑" + up,
+					tooltip:  r.Detail,
+					color:    d.blue,
+					valColor: d.Text,
+				})
+			}
+		}
+		addReading("cpu", miniPercent)
+		addReading("mem", miniPercent)
+		addDeviceOrTail("temp", miniTemp)
+	default: // app.MiniBalanced
+		addReading("cpu", miniPercent)
+		addReading("gpu", miniPercent)
+		addReading("mem", miniPercent)
+		addReading("net", miniRate)
+		addDeviceOrTail("temp", miniTemp)
 	}
 	return out
+}
+
+// miniUploadToken extracts a compact upload rate token from the network
+// reading's Detail line (e.g. "上传 2.4 MB/s" -> "2.4M", "上传 0 B/s" -> "0").
+func miniUploadToken(r core.Reading) string {
+	s := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(r.Detail), "上传"))
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	s = strings.TrimSuffix(s, "/s")
+	s = strings.ReplaceAll(s, " ", "")
+	s = strings.ReplaceAll(s, "GB", "G")
+	s = strings.ReplaceAll(s, "MB", "M")
+	s = strings.ReplaceAll(s, "KB", "K")
+	if strings.HasSuffix(s, "B") {
+		if s == "0B" {
+			return "0"
+		}
+		return "<1K"
+	}
+	return s
 }
 
 func miniDeviceMetric(d dash, devices []*app.Instance) (miniMetric, bool) {

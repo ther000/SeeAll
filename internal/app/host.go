@@ -305,6 +305,11 @@ type savedUI struct {
 	MiniMode bool `json:"miniMode,omitempty"`
 	// MiniPos remembers where the user last dragged the mini HUD bar (in DIPs).
 	MiniPos *savedPos `json:"miniPos,omitempty"`
+	// MiniPreset picks which metrics appear in the floating mini HUD bar.
+	MiniPreset string `json:"miniPreset,omitempty"`
+	// FullscreenHide automatically hides the mini HUD during full-screen games
+	// or video playback. Nil means enabled by default.
+	FullscreenHide *bool `json:"fullscreenHide,omitempty"`
 }
 
 func (h *Host) readState() (fileState, error) {
@@ -624,6 +629,67 @@ func (h *Host) SetMiniPos(x, y int) {
 	h.saved.UI.MiniPos = &savedPos{X: x, Y: y}
 	h.mu.Unlock()
 	h.save()
+}
+
+// Mini HUD metric presets persisted in ui.miniPreset.
+const (
+	MiniBalanced = "balanced" // CPU, GPU, MEM, NET, Device/Battery
+	MiniGaming   = "gaming"   // CPU, GPU, TEMP, MEM, NET
+	MiniNetwork  = "network"  // DL, UL, CPU, MEM, Device/Battery
+)
+
+func normalizeMiniPreset(p string) string {
+	switch p {
+	case MiniBalanced, MiniGaming, MiniNetwork:
+		return p
+	default:
+		return MiniBalanced
+	}
+}
+
+// MiniPreset returns the active floating mini HUD metric preset.
+func (h *Host) MiniPreset() string {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return normalizeMiniPreset(h.saved.UI.MiniPreset)
+}
+
+// SetMiniPreset persists which metrics appear on the floating mini HUD bar.
+func (h *Host) SetMiniPreset(preset string) {
+	preset = normalizeMiniPreset(preset)
+	h.mu.Lock()
+	if normalizeMiniPreset(h.saved.UI.MiniPreset) == preset && h.saved.UI.MiniPreset == preset {
+		h.mu.Unlock()
+		return
+	}
+	h.saved.UI.MiniPreset = preset
+	h.mu.Unlock()
+	h.save()
+	h.OnChange()
+}
+
+// FullscreenHide reports whether the mini HUD automatically hides during
+// full-screen apps, games, or presentations.
+func (h *Host) FullscreenHide() bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.saved.UI.FullscreenHide == nil {
+		return true
+	}
+	return *h.saved.UI.FullscreenHide
+}
+
+// SetFullscreenHide persists whether the mini HUD hides during full-screen apps.
+func (h *Host) SetFullscreenHide(on bool) {
+	h.mu.Lock()
+	if h.saved.UI.FullscreenHide != nil && *h.saved.UI.FullscreenHide == on {
+		h.mu.Unlock()
+		return
+	}
+	h.saved.UI.FullscreenHide = &on
+	h.mu.Unlock()
+	h.save()
+	h.OnChange()
 }
 
 // LastInstance returns the instance the panel showed last, or "".

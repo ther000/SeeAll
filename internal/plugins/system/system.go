@@ -139,7 +139,7 @@ func (in *instance) collect() {
 	m := in.sampler.sampleWith(in.env.Settings().Get("gpu"), includeProcs)
 	var procs []core.Process
 	if includeProcs {
-		procs = dashboardProcesses(m.Processes, processCount)
+		procs = dashboardProcesses(m.Processes, 24)
 		in.lastProcs = procs
 	} else {
 		procs = in.lastProcs

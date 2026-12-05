@@ -3,6 +3,7 @@ package panel
 import (
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 	"time"
 
@@ -16,6 +17,14 @@ import (
 // metric card or device card on the dashboard. It reuses the same window size
 // and returns cleanly via the header's back arrow.
 func (a *App) dashDetailView(c *ui.Context, d dash, machine *app.Instance, snap core.Snapshot, devices []*app.Instance) {
+	if a.detailTarget == "procs" {
+		a.detailHeader(c, d, iconCPU, "全部进程", fmt.Sprintf("%d 项", len(snap.Processes)), core.SeverityNone, d.Accent)
+		a.dashPage(c, func() {
+			a.detailProcsBody(c, d, snap.Processes)
+		})
+		return
+	}
+
 	if id, ok := strings.CutPrefix(a.detailTarget, "reading:"); ok {
 		r, found := snap.Reading(id)
 		if !found {
@@ -112,6 +121,11 @@ func (a *App) readingDetailBody(c *ui.Context, d dash, in *app.Instance, snap co
 		// Fixed drives list for the disk card: click any drive to open Explorer.
 		if r.ID == "disk" && len(snap.Volumes) > 0 {
 			a.detailVolumesCard(c, d, snap.Volumes)
+		}
+
+		// Power plan quick switcher on CPU and battery detail views.
+		if (r.ID == "cpu" || r.ID == "battery") && a.OnSetPowerPlan != nil {
+			a.detailPowerPlanCard(c, d)
 		}
 
 		// On-demand network diagnostics (proxy toggle, gateway/public ping,
@@ -303,6 +317,232 @@ func detailPeripheralsCard(c *ui.Context, d dash, list []core.Peripheral) {
 				}
 			})
 		}
+	})
+}
+
+func (a *App) detailPowerPlanCard(c *ui.Context, d dash) {
+	plans := []struct {
+		id    string
+		label string
+	}{
+		{"saver", "省电"},
+		{"balanced", "平衡"},
+		{"high", "高性能"},
+	}
+	ui.Column(c).Shrink(0).Padding(14).Gap(10).Radius(dashCardR).
+		Background(d.card).Border(1, d.hairline).Children(func() {
+		ui.Text(c, "电源模式").FontSize(12.5).TextColor(d.muted)
+		ui.Row(c).Shrink(0).Gap(8).Children(func() {
+			for _, pl := range plans {
+				active := a.powerPlan == pl.id
+				bg := ui.RGBA(255, 255, 255, 0.04)
+				fg := d.secondary
+				border := d.hairline
+				if active {
+					bg = d.Accent.Alpha(0.20)
+					fg = d.Accent
+					border = d.Accent.Alpha(0.55)
+				}
+				btn := ui.ButtonBase(c).Label("切换电源模式 " + pl.label).
+					Grow(1).Shrink(1).Basis(0).Padding(8, 6).Radius(10).
+					Background(bg).Border(1, border).Center()
+				if !active && btn.Hovered() {
+					btn.Background(ui.RGBA(255, 255, 255, 0.09))
+					fg = d.Text
+				}
+				btn.Children(func() {
+					txt := ui.Text(c, pl.label).FontSize(12.5).TextColor(fg).NoWrap()
+					if active {
+						txt.Bold()
+					}
+				})
+				if btn.Clicked() {
+					if err := a.OnSetPowerPlan(pl.id); err != nil {
+						c.Toast(err.Error())
+					} else {
+						a.powerPlan = pl.id
+						c.Toast("已切换至" + pl.label + "模式")
+					}
+				}
+			}
+		})
+	})
+}
+
+func (a *App) detailProcsBody(c *ui.Context, d dash, procs []core.Process) {
+	query := strings.ToLower(strings.TrimSpace(a.procFilter))
+	filtered := make([]core.Process, 0, len(procs))
+	for _, p := range procs {
+		if query != "" && !strings.Contains(strings.ToLower(p.Name), query) {
+			continue
+		}
+		filtered = append(filtered, p)
+	}
+	sort.SliceStable(filtered, func(i, j int) bool {
+		if a.procSortByCPU {
+			if filtered[i].CPU != filtered[j].CPU {
+				return filtered[i].CPU > filtered[j].CPU
+			}
+			if filtered[i].Mem != filtered[j].Mem {
+				return filtered[i].Mem > filtered[j].Mem
+			}
+		} else {
+			if filtered[i].Mem != filtered[j].Mem {
+				return filtered[i].Mem > filtered[j].Mem
+			}
+			if filtered[i].CPU != filtered[j].CPU {
+				return filtered[i].CPU > filtered[j].CPU
+			}
+		}
+		return filtered[i].Name < filtered[j].Name
+	})
+
+	if a.confirmKill != "" && !a.confirmKillAt.IsZero() && time.Since(a.confirmKillAt) > 4*time.Second {
+		a.confirmKill = ""
+	}
+
+	ui.Scroll(c).Fill().Padding(6, dashGutter, dashBottom, dashGutter).Gap(dashGap).Children(func() {
+		// Search bar + Task Manager shortcut.
+		ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.TextInput(c, &a.procFilter).Placeholder("按名称筛选进程…").Label("筛选进程").Grow(1)
+			tmBtn := ui.ButtonBase(c).Label("打开任务管理器").Tooltip("打开 Windows 任务管理器").
+				Padding(6, 10).Radius(10).Background(d.card).Border(1, d.hairline).Shrink(0)
+			if tmBtn.Hovered() {
+				tmBtn.Background(ui.RGBA(255, 255, 255, 0.08))
+			}
+			tmBtn.Children(func() {
+				ui.Text(c, "任务管理器").FontSize(12).TextColor(d.secondary).NoWrap()
+			})
+			if tmBtn.Clicked() && a.OnOpen != nil {
+				if err := a.OnOpen("taskmgr.exe"); err != nil {
+					c.Toast("打不开任务管理器：" + err.Error())
+				}
+			}
+		})
+
+		ui.Column(c).Shrink(0).Padding(12, 14).Gap(4).Radius(dashCardR).
+			Background(d.card).Border(1, d.hairline).Children(func() {
+			const (
+				colMem = 76
+				colCPU = 48
+				colGap = 8
+			)
+			actionsW := float32(colMem + colCPU + colGap)
+			sortBtn := func(text, label string, w float32, active bool) bool {
+				btn := ui.ButtonBase(c).Label(label).Width(w).Justify(ui.End).Shrink(0)
+				col := d.muted
+				if active {
+					col = d.Accent
+				} else if btn.Hovered() {
+					col = d.Text
+				}
+				btn.Children(func() {
+					ui.Text(c, text).FontSize(12).TextColor(col).Width(w).TextAlign(ui.End).NoWrap()
+				})
+				return btn.Clicked()
+			}
+			ui.Row(c).Shrink(0).Gap(colGap).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, fmt.Sprintf("匹配 %d 项", len(filtered))).FontSize(12).TextColor(d.muted).
+					Grow(1).Shrink(1).Basis(0).MaxLines(1)
+				if sortBtn("内存", "按内存排序", colMem, !a.procSortByCPU) {
+					a.procSortByCPU = false
+				}
+				if sortBtn("% CPU", "按 CPU 排序", colCPU, a.procSortByCPU) {
+					a.procSortByCPU = true
+				}
+			})
+			if len(filtered) == 0 {
+				ui.Text(c, "没有匹配的进程").FontSize(12.5).TextColor(d.muted).Padding(12, 0)
+				return
+			}
+			for _, p := range filtered {
+				canReveal := p.Path != "" && a.OnReveal != nil
+				canKill := !core.IsProtectedProcess(p.Name) && len(p.PIDs) > 0 && a.OnKillProcess != nil
+				confirming := a.confirmKill == p.Name && canKill
+
+				row := ui.Row(c).Shrink(0).Height(dashProcRowH).Gap(colGap).AlignItems(ui.Center).
+					Radius(6).Padding(0, 2)
+				if tip := processTooltip(p); tip != "" {
+					row.Tooltip(tip)
+				}
+				hovered := row.Hovered()
+				if hovered || confirming {
+					row.Background(ui.RGBA(255, 255, 255, 0.06))
+				}
+				row.Children(func() {
+					if p.Count > 1 {
+						ui.RichText(c,
+							ui.Span{Text: p.Name, Size: dashProcSize, Color: d.Text},
+							ui.Span{Text: fmt.Sprintf(" · %d", p.Count), Size: 11, Color: d.muted},
+						).MaxLines(1).Grow(1).Shrink(1).Basis(0)
+					} else {
+						ui.Text(c, p.Name).FontSize(dashProcSize).TextColor(d.Text).
+							MaxLines(1).Grow(1).Shrink(1).Basis(0)
+					}
+					switch {
+					case confirming:
+						ui.Row(c).Shrink(0).Width(actionsW).Gap(6).AlignItems(ui.Center).Justify(ui.End).Children(func() {
+							confirmBtn := ui.ButtonBase(c).Label("确认结束 " + p.Name).
+								Padding(1, 6).Radius(6).Background(d.Danger.Alpha(0.22))
+							confirmBtn.Children(func() {
+								ui.Text(c, "确认结束").FontSize(11).Bold().TextColor(d.Danger).NoWrap()
+							})
+							if confirmBtn.Clicked() {
+								a.confirmKill = ""
+								if err := a.OnKillProcess(p); err != nil {
+									c.Toast("结束 " + p.Name + " 失败：" + err.Error())
+								} else {
+									c.Toast("已结束 " + p.Name)
+									a.Host.Refresh()
+								}
+							}
+							cancelBtn := ui.ButtonBase(c).Label("取消结束 " + p.Name).Padding(1, 4).Radius(6)
+							cancelBtn.Children(func() {
+								ui.Text(c, "取消").FontSize(11).TextColor(d.muted).NoWrap()
+							})
+							if cancelBtn.Clicked() {
+								a.confirmKill = ""
+							}
+						})
+					case hovered && (canReveal || canKill):
+						ui.Row(c).Shrink(0).Width(actionsW).Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
+							if canReveal {
+								btn := ui.ButtonBase(c).Label("打开目录 " + p.Name).Padding(2, 4).Radius(6)
+								col := d.muted
+								if btn.Hovered() {
+									col = d.Text
+								}
+								btn.Children(func() {
+									ui.Icon(c, iconFolder).FontSize(12.5).TextColor(col)
+								})
+								if btn.Clicked() {
+									a.OnReveal(p.Path)
+								}
+							}
+							if canKill {
+								btn := ui.ButtonBase(c).Label("结束进程 " + p.Name).Padding(2, 4).Radius(6)
+								col := d.muted
+								if btn.Hovered() {
+									col = d.Danger
+								}
+								btn.Children(func() {
+									ui.Icon(c, iconClose).FontSize(12.5).TextColor(col)
+								})
+								if btn.Clicked() {
+									a.confirmKill = p.Name
+									a.confirmKillAt = time.Now()
+								}
+							}
+						})
+					default:
+						ui.Text(c, core.FormatBytes(p.Mem)).FontSize(12).TextColor(d.secondary).
+							Width(colMem).Shrink(0).TextAlign(ui.End).NoWrap()
+						ui.Text(c, fmt.Sprintf("%.1f", p.CPU)).FontSize(12).TextColor(d.secondary).
+							Width(colCPU).Shrink(0).TextAlign(ui.End).NoWrap()
+					}
+				})
+			}
+		})
 	})
 }
 

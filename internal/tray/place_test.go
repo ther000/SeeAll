@@ -83,6 +83,23 @@ func TestClampKeepsFloatingHUDInsideWorkArea(t *testing.T) {
 	}
 }
 
+func TestSnapMagneticallyAlignsNearEdges(t *testing.T) {
+	area := rect(100, 50, 1600, 900)
+	// Within 16 DIP of top-left -> snaps to (100, 50).
+	if x, y := Snap(area, 112, 61, 368, 38, 16); x != 100 || y != 50 {
+		t.Errorf("Snap near top-left = (%d, %d), want (100, 50)", x, y)
+	}
+	// Within 16 DIP of bottom-right -> snaps to (100+1600-368, 50+900-38).
+	maxX, maxY := 100+1600-368, 50+900-38
+	if x, y := Snap(area, maxX-10, maxY-15, 368, 38, 16); x != maxX || y != maxY {
+		t.Errorf("Snap near bottom-right = (%d, %d), want (%d, %d)", x, y, maxX, maxY)
+	}
+	// Safely inside -> untouched.
+	if x, y := Snap(area, 400, 300, 368, 38, 16); x != 400 || y != 300 {
+		t.Errorf("Snap center = (%d, %d), want (400, 300)", x, y)
+	}
+}
+
 // TestIconRenders checks the icon is a PNG of the tray size for every state,
 // including the ones with nothing to show.
 func TestIconRenders(t *testing.T) {

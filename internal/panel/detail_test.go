@@ -272,3 +272,53 @@ func TestNetworkDetailDiagnosticsAndPortRelease(t *testing.T) {
 		t.Error("protected System port :445 exposed a release button")
 	}
 }
+
+func TestPowerPlanSwitcherAndFullProcessView(t *testing.T) {
+	h, p := fixture(t)
+	h.Inject("system", core.Snapshot{
+		Status: core.StatusOK,
+		Health: 90,
+		Readings: []core.Reading{
+			{ID: "cpu", Label: "CPU", Value: 22, Unit: core.UnitPercent, Badge: "3.2 GHz"},
+		},
+		Processes: []core.Process{
+			{Name: "chrome", Mem: 1200 << 20, CPU: 8.2, Count: 12, PID: 100, PIDs: []uint32{100}},
+			{Name: "code", Mem: 900 << 20, CPU: 4.1, Count: 6, PID: 200, PIDs: []uint32{200}},
+			{Name: "QQ", Mem: 500 << 20, CPU: 1.0, Count: 2, PID: 300, PIDs: []uint32{300}},
+			{Name: "node", Mem: 400 << 20, CPU: 12.5, Count: 1, PID: 400, PIDs: []uint32{400}},
+			{Name: "go", Mem: 300 << 20, CPU: 2.0, Count: 1, PID: 500, PIDs: []uint32{500}},
+			{Name: "spotify", Mem: 200 << 20, CPU: 0.5, Count: 1, PID: 600, PIDs: []uint32{600}},
+		},
+	})
+	size := Fit(1920, 1040, 1.5)
+	p.SetSize(size)
+
+	// 1. Power plan switcher on CPU detail page.
+	curPlan := "balanced"
+	p.OnPowerPlan = func() string { return curPlan }
+	p.OnSetPowerPlan = func(plan string) error {
+		curPlan = plan
+		return nil
+	}
+	p.OpenDetail("reading:cpu")
+	tt := ui.NewTester(p.View, size.Width, size.Height)
+	if !tt.HasText("电源模式") {
+		t.Fatalf("CPU detail missing power plan switcher: %v", tt.Texts())
+	}
+	if err := tt.Click("切换电源模式 高性能"); err != nil {
+		t.Fatalf("failed to click high performance power plan: %v", err)
+	}
+	if curPlan != "high" {
+		t.Fatalf("curPlan = %q, want high", curPlan)
+	}
+	p.CloseDetail()
+
+	// 2. Dashboard shows "全部" button when >5 processes exist; clicking opens full process view.
+	tt = ui.NewTester(p.View, size.Width, size.Height)
+	if err := tt.Click("查看全部进程"); err != nil {
+		t.Fatalf("failed to open expanded process view: %v", err)
+	}
+	if !tt.HasText("全部进程") || !tt.HasText("spotify") {
+		t.Fatalf("expanded process view missing 6th process spotify: %v", tt.Texts())
+	}
+}

@@ -51,6 +51,28 @@ func Clamp(area mygo.Rectangle, x, y, width, height int) (int, int) {
 	return x, y
 }
 
+// Snap magnetically aligns a floating window to the nearest edges of area when
+// it is released within threshold DIPs of an edge, then clamps it inside area.
+func Snap(area mygo.Rectangle, x, y, width, height, threshold int) (int, int) {
+	x, y = Clamp(area, x, y, width, height)
+	if area.Width <= 0 || area.Height <= 0 || threshold <= 0 {
+		return x, y
+	}
+	maxX := area.X + maxInt(0, area.Width-width)
+	maxY := area.Y + maxInt(0, area.Height-height)
+	if x-area.X <= threshold {
+		x = area.X
+	} else if maxX-x <= threshold {
+		x = maxX
+	}
+	if y-area.Y <= threshold {
+		y = area.Y
+	} else if maxY-y <= threshold {
+		y = maxY
+	}
+	return x, y
+}
+
 func maxInt(a, b int) int {
 	if a > b {
 		return a

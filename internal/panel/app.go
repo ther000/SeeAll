@@ -70,10 +70,16 @@ type App struct {
 	OnKillProcess  func(core.Process) error
 	OnSetProxy     func(bool) error
 	OnFetchNetDiag func(deliver func(core.NetDiag))
+	OnPowerPlan    func() string
+	OnSetPowerPlan func(string) error
 
-	// detailTarget selects the drill-down detail page ("reading:<id>" or
-	// "device:<instanceID>"), or "" for the main dashboard.
+	// detailTarget selects the drill-down detail page ("reading:<id>",
+	// "device:<instanceID>", or "procs"), or "" for the main dashboard.
 	detailTarget string
+	// procFilter filters the expanded process detail list by program name.
+	procFilter string
+	// powerPlan caches the active Windows power plan when viewing CPU/battery detail.
+	powerPlan string
 	// confirmKill holds the program name awaiting a second click to terminate.
 	confirmKill   string
 	confirmKillAt time.Time
@@ -205,6 +211,12 @@ func (a *App) OpenDetail(target string) {
 	if target == "reading:net" {
 		a.refreshNetDiag()
 	}
+	if (target == "reading:cpu" || target == "reading:battery") && a.OnPowerPlan != nil {
+		a.powerPlan = a.OnPowerPlan()
+	}
+	if target != "procs" {
+		a.procFilter = ""
+	}
 }
 
 // CloseDetail returns from a card drill-down page back to the dashboard.
@@ -212,6 +224,7 @@ func (a *App) CloseDetail() {
 	a.detailTarget = ""
 	a.confirmKill = ""
 	a.confirmKillPort = 0
+	a.procFilter = ""
 }
 
 // ClearTransient resets transient confirmation state when the window hides.

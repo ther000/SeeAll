@@ -1041,22 +1041,36 @@ func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process) {
 	ui.Column(c).Shrink(0).Padding(dashProcPad, dashGutter).Radius(dashCardR).
 		Background(d.card).Border(1, d.hairline).Gap(4).Children(func() {
 		ui.Row(c).Shrink(0).Gap(colGap).AlignItems(ui.Center).Children(func() {
-			titleBtn := ui.ButtonBase(c).Label("打开任务管理器").Tooltip("点击打开任务管理器").Grow(1)
-			titleColor := d.muted
-			if titleBtn.Hovered() {
-				titleColor = d.Text
-			}
-			titleBtn.Children(func() {
-				title := ui.Text(c, "高占用进程").FontSize(13).TextColor(titleColor).MaxLines(1).Grow(1)
-				if nameW > 0 {
-					title.MaxWidth(nameW)
+			ui.Row(c).Grow(1).Shrink(1).Basis(0).Gap(6).AlignItems(ui.Center).Children(func() {
+				titleBtn := ui.ButtonBase(c).Label("打开任务管理器").Tooltip("点击打开任务管理器").Shrink(0)
+				titleColor := d.muted
+				if titleBtn.Hovered() {
+					titleColor = d.Text
+				}
+				titleBtn.Children(func() {
+					ui.Text(c, "高占用进程").FontSize(13).TextColor(titleColor).NoWrap()
+				})
+				if titleBtn.Clicked() && a.OnOpen != nil {
+					if err := a.OnOpen("taskmgr.exe"); err != nil {
+						c.Toast("打不开任务管理器：" + err.Error())
+					}
+				}
+				if len(procs) > 5 {
+					allBtn := ui.ButtonBase(c).Label("查看全部进程").Tooltip("在面板内展开并筛选全部进程").
+						Padding(1, 6).Radius(7).Background(ui.RGBA(255, 255, 255, 0.05)).Shrink(0)
+					allCol := d.muted
+					if allBtn.Hovered() {
+						allBtn.Background(ui.RGBA(255, 255, 255, 0.11))
+						allCol = d.Text
+					}
+					allBtn.Children(func() {
+						ui.Text(c, "全部").FontSize(11).TextColor(allCol).NoWrap()
+					})
+					if allBtn.Clicked() {
+						a.OpenDetail("procs")
+					}
 				}
 			})
-			if titleBtn.Clicked() && a.OnOpen != nil {
-				if err := a.OnOpen("taskmgr.exe"); err != nil {
-					c.Toast("打不开任务管理器：" + err.Error())
-				}
-			}
 			if sortCol("内存", "按内存排序", memW, !a.procSortByCPU) {
 				a.procSortByCPU = false
 			}
