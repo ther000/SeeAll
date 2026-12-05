@@ -33,8 +33,7 @@ go build -o seeall.exe .  # 快速编译（带控制台，会自动隐藏）
 
 | 文件 | 用途 |
 | --- | --- |
-| `SeeAll.exe`（仓库根目录） | 双击即用，免安装 |
-| `build/windows-amd64/SeeAll.exe` | 同上，打包目录里的原件 |
+| `build/windows-amd64/SeeAll.exe` | 双击即用，免安装 |
 | `build/windows-amd64/SeeAll Setup 1.0.1 amd64.exe` | 安装包：开始菜单、卸载项、开机自启 |
 
 > **关于终端窗口**：`go build` 默认产出控制台程序，双击会带一个黑窗口。
@@ -163,7 +162,7 @@ BB B0 42 B0 04 01 5F
 ## 重新生成文档图
 
 ```powershell
-go run ./cmd/preview -out docs      # 面板与设置页的 PNG
+go run ./cmd/preview -out docs      # 仪表盘、设置、迷你条与详情页的 PNG
 go run ./cmd/icon                   # 应用图标
 go test ./internal/tray -run TestIconSheet   # .preview/probe-icons.png，托盘各状态
 ```

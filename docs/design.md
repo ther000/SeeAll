@@ -280,8 +280,6 @@ Windows 上 `SetOpacity` 走 `WS_EX_LAYERED` + `SetLayeredWindowAttributes`：�
 - **窄了先让位**：面板 420 DIP 以下先收起迷你悬浮条按钮（`Ctrl+M` 与托盘菜单仍可用），400 DIP 以下收起固定图钉（`Ctrl+P` 与托盘菜单仍可用），300 DIP 以下收起常亮——
   再窄就只剩刷新和设置，那两个没有别的入口。挤一挤能把齿轮挤出窗口，那比少一个按钮糟。
 
-面板里没有状态栏：日志和退出留在托盘右键菜单，面板只负责看。
-
 `internal/panel/fit_test.go` 把三个页面按「桌面」和「笔记本」两种可用区各渲染一遍，
 断言标题栏在顶部、标签页在其下、页面内容在标签页之下且起点在窗口内——这是能自动发现
 「内容撑破固定高度」的手段，因为失败方式是画面被切，数值上全绿。
@@ -353,7 +351,7 @@ Windows 上 `SetOpacity` 走 `WS_EX_LAYERED` + `SetLayeredWindowAttributes`：�
   间隔不到 100ms 的两次采样不算 CPU%（否则连点刷新会得到天文数字）。
 - 电池健康度：`CM_Get_Device_Interface_List` 找到电池设备，`IOCTL_BATTERY_QUERY_INFORMATION`
   读 `DesignedCapacity` 与 `FullChargedCapacity`；拿不到就不写「健康 78%」那个徽标。
-- 自带只有鼠标和本机两个插件：插件化是给后续监控对象留的口子，不是一次塞满托盘。
+- 自带鼠标、蓝牙和本机三个插件：插件化是给后续监控对象留的口子，不是一次塞满托盘。
 - 天气靠 IP 定位：认的是**出口 IP**，挂着全局代理时会定到代理落地那座城市。这是免 key 方案的
   固有限制；服务不通时左上角回到健康分，不显示一个编出来的温度。
 
