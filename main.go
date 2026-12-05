@@ -115,6 +115,8 @@ func main() {
 	}
 	s.panel.OnMini = s.applyMini
 	s.panel.OnHotkey = s.applyHotkey
+	s.panel.OnAppearance = s.applyAppearance
+	s.panel.SystemDark = mygo.Theme.IsDark
 	s.panel.OnKillProcess = func(p core.Process) error {
 		return system.TerminatePIDs(p.Name, p.PIDs)
 	}
@@ -163,6 +165,12 @@ func (s *state) ready() {
 	// should be is only known now.
 	s.panel.SyncOpacity()
 	s.panel.Mini = s.host.MiniMode()
+	s.applyAppearance(s.host.Appearance())
+	mygo.Theme.OnUpdated(func() {
+		if s.win != nil {
+			s.win.Invalidate()
+		}
+	})
 
 	// Apply the saved choice; a machine that has never run SeeAll starts
 	// with it on, as the panel's switch shows.
@@ -206,6 +214,20 @@ func (s *state) applyHotkey(hk string) error {
 	}
 	s.hotkey = hk
 	return nil
+}
+
+func (s *state) applyAppearance(mode string) {
+	switch mode {
+	case app.AppearanceLight:
+		mygo.Theme.SetSource(mygo.ThemeLight)
+	case app.AppearanceDark:
+		mygo.Theme.SetSource(mygo.ThemeDark)
+	default:
+		mygo.Theme.SetSource(mygo.ThemeSystem)
+	}
+	if s.win != nil {
+		s.win.Invalidate()
+	}
 }
 
 // display is the one the panel docks into: the one holding the tray icon, or
@@ -276,7 +298,7 @@ func (s *state) createWindow() {
 		DisableFullScreen: true,
 		AlwaysOnTop:       true,
 		SkipTaskbar:       true,
-		BackgroundColor:   "#0b0e14",
+		BackgroundColor:   "light-dark(#f2f2f7, #1c1c1e)",
 		Content:           panel.Content(s.panel),
 	})
 	s.win.SetOpacity(s.panel.Opacity)

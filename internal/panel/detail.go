@@ -13,8 +13,6 @@ import (
 	"seeall/internal/core"
 )
 
-// dashDetailView renders the in-panel drill-down screen for any metric card,
-// device card, remote server group, or the full process list.
 func (a *App) dashDetailView(c *ui.Context, d dash, machine *app.Instance, snap core.Snapshot, devices []*app.Instance) {
 	if a.detailTarget == "procs" {
 		a.detailHeader(c, d, iconCPU, "全部进程", fmt.Sprintf("%d 项", len(snap.Processes)), core.SeverityNone, d.Accent)
@@ -81,6 +79,11 @@ func (a *App) detailHeader(c *ui.Context, d dash, icon *ui.SVG, title, badge str
 	a.dashNavHeader(c, d, icon, accent, title, badge, sev, a.CloseDetail)
 }
 
+func detailSectionLabel(c *ui.Context, d dash, title string) {
+	ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(d.muted).
+		Padding(2, 4, 0, 4).NoWrap()
+}
+
 func (a *App) readingDetailBody(c *ui.Context, d dash, in *app.Instance, snap core.Snapshot, r core.Reading) {
 	accent := dashColor(d, r)
 	history := []float64(nil)
@@ -91,24 +94,21 @@ func (a *App) readingDetailBody(c *ui.Context, d dash, in *app.Instance, snap co
 	val, unit := dashValue(r)
 	sub := dashDetail(snap, r)
 
-	ui.Scroll(c).Fill().Padding(10, dashGutter, dashBottom, dashGutter).Gap(dashGap).Children(func() {
+	ui.Scroll(c).Fill().Padding(12, dashGutter, dashBottom, dashGutter).Gap(14).Children(func() {
 		if hasTrend {
-			// Unified primary telemetry card: Hero value + live trend chart +
-			// recessed Current / Peak / Average summary strip.
 			detailHeroTrendCard(c, d, r, val, unit, sub, history, accent)
 		} else {
-			// Compact hero card with inline capacity/level bar when no trend chart applies.
-			dashSurface(c, d).Padding(14).Gap(8).Children(func() {
+			dashSurface(c, d).Padding(16).Gap(10).Children(func() {
 				detailHeroValue(c, d, val, unit, sub)
 				if r.ID == "disk" {
 					if used, ok := usedFraction(r); ok {
 						ui.Box(c).Shrink(0).Height(8).Draw(func(pt *ui.Painter, rect ui.Rect) {
-							drawBar(pt, rect, d.track, d.trackBorder, used, accent)
+							drawBar(pt, rect, d.track, used, accent)
 						})
 					}
 				} else if r.ID == "battery" || r.ID == "temp" {
 					ui.Box(c).Shrink(0).Height(8).Draw(func(pt *ui.Painter, rect ui.Rect) {
-						drawBar(pt, rect, d.track, d.trackBorder, clamp01(r.Value/100), accent)
+						drawBar(pt, rect, d.track, clamp01(r.Value/100), accent)
 					})
 				}
 			})
@@ -152,15 +152,15 @@ func (a *App) deviceDetailBody(c *ui.Context, d dash, in *app.Instance, snap cor
 		sub = snap.Subtitle
 	}
 
-	ui.Scroll(c).Fill().Padding(10, dashGutter, dashBottom, dashGutter).Gap(dashGap).Children(func() {
+	ui.Scroll(c).Fill().Padding(12, dashGutter, dashBottom, dashGutter).Gap(14).Children(func() {
 		if len(history) >= 2 && reported {
 			detailHeroTrendCard(c, d, primary, val, unit, sub, history, accent)
 		} else {
-			dashSurface(c, d).Padding(14).Gap(8).Children(func() {
+			dashSurface(c, d).Padding(16).Gap(10).Children(func() {
 				detailHeroValue(c, d, val, unit, sub)
 				if reported && primary.Unit == core.UnitPercent {
 					ui.Box(c).Shrink(0).Height(8).Draw(func(pt *ui.Painter, rect ui.Rect) {
-						drawBar(pt, rect, d.track, d.trackBorder, clamp01(primary.Value/100), accent)
+						drawBar(pt, rect, d.track, clamp01(primary.Value/100), accent)
 					})
 				}
 			})
@@ -217,22 +217,26 @@ func detailHeroTrendCard(c *ui.Context, d dash, r core.Reading, val, unit, sub s
 	}
 	lo, hi := detailChartRange(r, history)
 
-	dashSurface(c, d).Padding(14).Gap(12).Children(func() {
+	dashSurface(c, d).Padding(16).Gap(14).Children(func() {
 		ui.Row(c).Shrink(0).AlignItems(ui.Start).Justify(ui.SpaceBetween).Gap(8).Children(func() {
 			detailHeroValue(c, d, val, unit, sub)
 			ui.Column(c).Shrink(0).AlignItems(ui.End).Gap(2).Padding(4, 0, 0, 0).Children(func() {
-				ui.Text(c, "近期趋势").FontSize(11.5).FontWeight(600).TextColor(d.secondary).NoWrap()
-				ui.Text(c, fmt.Sprintf("最近 %d 个样本", len(history))).FontSize(10.5).
+				ui.Text(c, "近期趋势").FontSize(12).FontWeight(600).TextColor(d.secondary).NoWrap()
+				ui.Text(c, fmt.Sprintf("最近 %d 个样本", len(history))).FontSize(11).
 					FontFeatures("tnum").TextColor(d.muted).NoWrap()
 			})
 		})
 
 		detailChartPlot(c, d, r, history, accent, lo, hi)
 
-		ui.Row(c).Shrink(0).Gap(8).Children(func() {
-			detailStatTile(c, d, "当前", curText, accent)
-			detailStatTile(c, d, "峰值", formatSeriesValue(r, peak), d.Text)
-			detailStatTile(c, d, "均值", formatSeriesValue(r, avg), d.Text)
+		ui.Box(c).Shrink(0).Height(1).Background(d.hairline)
+
+		ui.Row(c).Shrink(0).AlignItems(ui.Stretch).Children(func() {
+			detailStatCol(c, d, "当前", curText, accent)
+			ui.Box(c).Shrink(0).Width(1).MarginY(4).Background(d.hairline)
+			detailStatCol(c, d, "峰值", formatSeriesValue(r, peak), d.Text)
+			ui.Box(c).Shrink(0).Width(1).MarginY(4).Background(d.hairline)
+			detailStatCol(c, d, "均值", formatSeriesValue(r, avg), d.Text)
 		})
 	})
 }
@@ -249,17 +253,22 @@ func detailChartCard(c *ui.Context, d dash, r core.Reading, history []float64, a
 	}
 	lo, hi := detailChartRange(r, history)
 
-	dashSurface(c, d).Padding(14).Gap(10).Children(func() {
-		ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-			ui.Text(c, "近期趋势").FontSize(12).FontWeight(600).TextColor(d.secondary)
+	ui.Column(c).Shrink(0).Gap(6).Children(func() {
+		ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(0, 4).Children(func() {
+			ui.Text(c, "近期趋势").FontSize(12).FontWeight(600).TextColor(d.muted)
 			ui.Text(c, fmt.Sprintf("最近 %d 个样本", len(history))).FontSize(11).
 				FontFeatures("tnum").TextColor(d.muted)
 		})
-		detailChartPlot(c, d, r, history, accent, lo, hi)
-		ui.Row(c).Shrink(0).Gap(8).Children(func() {
-			detailStatTile(c, d, "当前", curText, accent)
-			detailStatTile(c, d, "峰值", formatSeriesValue(r, peak), d.Text)
-			detailStatTile(c, d, "均值", formatSeriesValue(r, avg), d.Text)
+		dashSurface(c, d).Padding(16).Gap(12).Children(func() {
+			detailChartPlot(c, d, r, history, accent, lo, hi)
+			ui.Box(c).Shrink(0).Height(1).Background(d.hairline)
+			ui.Row(c).Shrink(0).AlignItems(ui.Stretch).Children(func() {
+				detailStatCol(c, d, "当前", curText, accent)
+				ui.Box(c).Shrink(0).Width(1).MarginY(4).Background(d.hairline)
+				detailStatCol(c, d, "峰值", formatSeriesValue(r, peak), d.Text)
+				ui.Box(c).Shrink(0).Width(1).MarginY(4).Background(d.hairline)
+				detailStatCol(c, d, "均值", formatSeriesValue(r, avg), d.Text)
+			})
 		})
 	})
 }
@@ -267,30 +276,25 @@ func detailChartCard(c *ui.Context, d dash, r core.Reading, history []float64, a
 func detailChartPlot(c *ui.Context, d dash, r core.Reading, history []float64, accent ui.Color, lo, hi float64) {
 	topLabel := formatSeriesValue(r, hi)
 	midLabel := formatSeriesValue(r, (lo+hi)/2)
-	ui.Box(c).Shrink(0).Height(124).Radius(11).
-		Background(d.well).Border(1, d.wellBorder).
-		Padding(10, 10, 6, 10).
-		Draw(func(pt *ui.Painter, outer ui.Rect) {
-			rect := ui.Rect{
-				X: outer.X + 8,
-				Y: outer.Y + 10,
-				W: max32(outer.W-16, 4),
-				H: max32(outer.H-16, 4),
-			}
-			// Crisp reference gridlines at 25%, 50%, 75%.
-			for _, frac := range []float32{0.25, 0.5, 0.75} {
-				y := rect.Y + rect.H*frac
-				pt.Fill(ui.Rect{X: rect.X, Y: y, W: rect.W, H: 1}, d.wellBorder, 0)
-			}
-			// Subtle scale annotations cleanly tucked above gridlines.
-			pt.Text(rect.X+2, rect.Y-4, topLabel, 10, d.muted.Alpha(0.72))
-			pt.Text(rect.X+2, rect.Y+rect.H*0.5-12, midLabel, 10, d.muted.Alpha(0.58))
-			drawArea(pt, rect, history, accent, lo, hi, true)
-		})
+	ui.Box(c).Shrink(0).Height(122).Draw(func(pt *ui.Painter, outer ui.Rect) {
+		rect := ui.Rect{
+			X: outer.X,
+			Y: outer.Y + 12,
+			W: outer.W,
+			H: max32(outer.H-14, 4),
+		}
+		for _, frac := range []float32{0.0, 0.5, 1.0} {
+			y := rect.Y + rect.H*frac
+			pt.Fill(ui.Rect{X: rect.X, Y: y, W: rect.W, H: 1}, d.hairline, 0)
+		}
+		pt.Text(rect.X, rect.Y-11, topLabel, 10, d.muted.Alpha(0.75))
+		pt.Text(rect.X, rect.Y+rect.H*0.5-12, midLabel, 10, d.muted.Alpha(0.65))
+		drawArea(pt, rect, history, accent, lo, hi, true)
+	})
 }
 
-func detailStatTile(c *ui.Context, d dash, lbl, value string, valColor ui.Color) {
-	dashWell(c, d).Grow(1).Shrink(1).Basis(0).Padding(8, 10).Gap(2).Children(func() {
+func detailStatCol(c *ui.Context, d dash, lbl, value string, valColor ui.Color) {
+	ui.Column(c).Grow(1).Shrink(1).Basis(0).Padding(2, 10).Gap(2).Children(func() {
 		ui.Text(c, lbl).FontSize(11).TextColor(d.muted).NoWrap()
 		ui.Text(c, value).FontSize(14).FontWeight(700).FontFeatures("tnum").
 			TextColor(valColor).MaxLines(1)
@@ -298,97 +302,102 @@ func detailStatTile(c *ui.Context, d dash, lbl, value string, valColor ui.Color)
 }
 
 func (a *App) detailVolumesCard(c *ui.Context, d dash, vols []core.Volume) {
-	dashSurface(c, d).Padding(14).Gap(10).Children(func() {
-		ui.Text(c, "所有固定分区").FontSize(12).FontWeight(600).TextColor(d.secondary)
-		for _, v := range vols {
-			if v.Total <= 0 {
-				continue
-			}
-			used := math.Max(0, v.Total-v.Free)
-			usedPct := 100 * used / v.Total
-			sev := core.SeverityOK
-			switch {
-			case usedPct >= 95:
-				sev = core.SeverityCritical
-			case usedPct >= 85:
-				sev = core.SeverityWarn
-			}
-			barColor := d.blue
-			if sev == core.SeverityCritical {
-				barColor = d.Danger
-			} else if sev == core.SeverityWarn {
-				barColor = d.Warning
-			}
-			title := v.Drive
-			if v.Label != "" {
-				title += " · " + v.Label
-			}
-			root := diskDriveRoot(v.Drive)
-			row := dashWell(c, d).Padding(10, 12).Gap(7).
-				Label("打开分区 " + v.Drive).Tooltip("点击在资源管理器中打开 " + v.Drive)
-			hovered := row.Hovered()
-			if hovered {
-				row.Background(d.cardHoverTop).Border(1, d.borderHover)
-			}
-			row.Children(func() {
-				ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
-					ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(d.Text).
-						MaxLines(1).Grow(1).Shrink(1).Basis(0)
-					right := fmt.Sprintf("可用 %s / %s", core.FormatBytes(v.Free), core.FormatBytes(v.Total))
-					if v.HasTemp {
-						right += fmt.Sprintf(" · %.0f°C", math.Round(v.TempC))
-					}
-					ui.Text(c, right).FontSize(11.5).FontFeatures("tnum").
-						TextColor(d.secondary).Shrink(0).NoWrap()
-					chevCol := d.muted
-					if hovered {
-						chevCol = d.Text
-					}
-					ui.Icon(c, iconChevron).FontSize(12).TextColor(chevCol)
+	ui.Column(c).Shrink(0).Gap(6).Children(func() {
+		detailSectionLabel(c, d, "所有固定分区")
+		dashSurface(c, d).Clip().Children(func() {
+			shown := 0
+			for _, v := range vols {
+				if v.Total <= 0 {
+					continue
+				}
+				if shown > 0 {
+					ui.Box(c).Shrink(0).Height(1).MarginX(16).Background(d.hairline)
+				}
+				shown++
+				used := math.Max(0, v.Total-v.Free)
+				usedPct := 100 * used / v.Total
+				barColor := d.blue
+				if usedPct >= 95 {
+					barColor = d.Danger
+				} else if usedPct >= 85 {
+					barColor = d.Warning
+				}
+				title := v.Drive
+				if v.Label != "" {
+					title += " · " + v.Label
+				}
+				root := diskDriveRoot(v.Drive)
+				row := ui.Column(c).Shrink(0).Padding(12, 16).Gap(7).
+					Label("打开分区 " + v.Drive).Tooltip("点击在资源管理器中打开 " + v.Drive)
+				hovered := row.Hovered()
+				if hovered {
+					row.Background(d.rowHover)
+				}
+				row.Children(func() {
+					ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
+						ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(d.Text).
+							MaxLines(1).Grow(1).Shrink(1).Basis(0)
+						right := fmt.Sprintf("可用 %s / %s", core.FormatBytes(v.Free), core.FormatBytes(v.Total))
+						if v.HasTemp {
+							right += fmt.Sprintf(" · %.0f°C", math.Round(v.TempC))
+						}
+						ui.Text(c, right).FontSize(11.5).FontFeatures("tnum").
+							TextColor(d.secondary).Shrink(0).NoWrap()
+						chevCol := d.muted
+						if hovered {
+							chevCol = d.Text
+						}
+						ui.Icon(c, iconChevron).FontSize(12).TextColor(chevCol)
+					})
+					ui.Box(c).Shrink(0).Height(6).Draw(func(pt *ui.Painter, rect ui.Rect) {
+						drawBar(pt, rect, d.track, clamp01(usedPct/100), barColor)
+					})
 				})
-				ui.Box(c).Shrink(0).Height(8).Draw(func(pt *ui.Painter, rect ui.Rect) {
-					drawBar(pt, rect, d.track, d.trackBorder, clamp01(usedPct/100), barColor)
-				})
-			})
-			if root != "" && row.Clicked() && a.OnOpen != nil {
-				if err := a.OnOpen(root); err != nil {
-					c.Toast("打不开 " + v.Drive + "：" + err.Error())
+				if root != "" && row.Clicked() && a.OnOpen != nil {
+					if err := a.OnOpen(root); err != nil {
+						c.Toast("打不开 " + v.Drive + "：" + err.Error())
+					}
 				}
 			}
-		}
+		})
 	})
 }
 
 func detailPeripheralsCard(c *ui.Context, d dash, list []core.Peripheral) {
-	dashSurface(c, d).Padding(14).Gap(10).Children(func() {
-		ui.Text(c, fmt.Sprintf("已连接设备（%d）", len(list))).FontSize(12).FontWeight(600).TextColor(d.secondary)
-		for _, dev := range list {
-			barColor := d.mint
-			switch {
-			case dev.Battery <= 10:
-				barColor = d.Danger
-			case dev.Battery <= 30:
-				barColor = d.Warning
-			}
-			dashWell(c, d).Padding(10, 12).Gap(6).Children(func() {
-				ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
-					ui.Text(c, dev.Name).FontSize(13).FontWeight(600).TextColor(d.Text).
-						MaxLines(1).Grow(1).Shrink(1).Basis(0)
-					ui.Text(c, fmt.Sprintf("%d%%", dev.Battery)).FontSize(13).FontWeight(700).
-						FontFeatures("tnum").TextColor(barColor).Shrink(0).NoWrap()
-				})
-				ui.Box(c).Shrink(0).Height(8).Draw(func(pt *ui.Painter, rect ui.Rect) {
-					drawBar(pt, rect, d.track, d.trackBorder, clamp01(float64(dev.Battery)/100), barColor)
-				})
-				if dev.Detail != "" || dev.Link != "" {
-					sub := dev.Detail
-					if sub == "" {
-						sub = dev.Link
-					}
-					ui.Text(c, sub).FontSize(11.5).TextColor(d.muted).MaxLines(1)
+	ui.Column(c).Shrink(0).Gap(6).Children(func() {
+		detailSectionLabel(c, d, fmt.Sprintf("已连接设备（%d）", len(list)))
+		dashSurface(c, d).Clip().Children(func() {
+			for i, dev := range list {
+				if i > 0 {
+					ui.Box(c).Shrink(0).Height(1).MarginX(16).Background(d.hairline)
 				}
-			})
-		}
+				barColor := d.mint
+				switch {
+				case dev.Battery <= 10:
+					barColor = d.Danger
+				case dev.Battery <= 30:
+					barColor = d.Warning
+				}
+				ui.Column(c).Shrink(0).Padding(12, 16).Gap(6).Children(func() {
+					ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
+						ui.Text(c, dev.Name).FontSize(13).FontWeight(600).TextColor(d.Text).
+							MaxLines(1).Grow(1).Shrink(1).Basis(0)
+						ui.Text(c, fmt.Sprintf("%d%%", dev.Battery)).FontSize(13).FontWeight(700).
+							FontFeatures("tnum").TextColor(barColor).Shrink(0).NoWrap()
+					})
+					ui.Box(c).Shrink(0).Height(6).Draw(func(pt *ui.Painter, rect ui.Rect) {
+						drawBar(pt, rect, d.track, clamp01(float64(dev.Battery)/100), barColor)
+					})
+					if dev.Detail != "" || dev.Link != "" {
+						sub := dev.Detail
+						if sub == "" {
+							sub = dev.Link
+						}
+						ui.Text(c, sub).FontSize(11.5).TextColor(d.muted).MaxLines(1)
+					}
+				})
+			}
+		})
 	})
 }
 
@@ -401,23 +410,20 @@ func (a *App) detailPowerPlanCard(c *ui.Context, d dash) {
 		{"balanced", "平衡"},
 		{"high", "高性能"},
 	}
-	dashSurface(c, d).Padding(14).Gap(10).Children(func() {
-		ui.Text(c, "电源模式").FontSize(12).FontWeight(600).TextColor(d.secondary)
-		// Recessed Apple-style segmented control track.
-		ui.Row(c).Shrink(0).Padding(3).Gap(4).Radius(12).
-			Background(d.well).Border(1, d.wellBorder).Children(func() {
+	ui.Column(c).Shrink(0).Gap(6).Children(func() {
+		detailSectionLabel(c, d, "电源模式")
+		// Authentic Apple UISegmentedControl: soft track + elevated active thumb.
+		ui.Row(c).Shrink(0).Padding(3).Gap(3).Radius(11).
+			Background(d.well).Children(func() {
 			for _, pl := range plans {
 				active := a.powerPlan == pl.id
-				fg := d.muted
+				fg := d.secondary
 				btn := ui.ButtonBase(c).Label("切换电源模式 " + pl.label).
-					Grow(1).Shrink(1).Basis(0).Padding(7, 6).Radius(9).Center()
+					Grow(1).Shrink(1).Basis(0).Padding(7, 6).Radius(8).Center()
 				if active {
-					btn.Gradient(d.cardHoverTop, d.cardTop, 180).
-						Border(1, d.Accent.Alpha(0.45)).
-						InsetShadow(0, 1, 0, 0, d.glint)
-					fg = d.Accent
+					btn.Background(d.thumbBg).Shadow(0, 1, 4, 0, d.thumbShadow)
+					fg = d.Text
 				} else if btn.Hovered() {
-					btn.Background(ui.RGBA(255, 255, 255, 0.05))
 					fg = d.Text
 				}
 				btn.Children(func() {
@@ -482,18 +488,18 @@ func (a *App) detailProcsBody(c *ui.Context, d dash, procs []core.Process) {
 		a.confirmKill = ""
 	}
 
-	ui.Scroll(c).Fill().Padding(10, dashGutter, dashBottom, dashGutter).Gap(dashGap).Children(func() {
+	ui.Scroll(c).Fill().Padding(12, dashGutter, dashBottom, dashGutter).Gap(12).Children(func() {
 		ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.TextInput(c, &a.procFilter).Placeholder("按名称筛选进程…").Label("筛选进程").
 				Grow(1).Shrink(1).Basis(0)
 			tmBtn := ui.ButtonBase(c).Label("打开任务管理器").Tooltip("打开 Windows 任务管理器").
-				Padding(7, 11).Radius(controlRadius).
-				Gradient(d.cardTop, d.cardBot, 180).Border(1, d.hairline).Shrink(0)
+				Padding(7, 12).Radius(controlRadius).
+				Background(d.card).Shadow(0, 1, 4, 0, d.shadow).Shrink(0)
 			if tmBtn.Hovered() {
-				tmBtn.Gradient(d.cardHoverTop, d.cardHoverBot, 180).Border(1, d.borderHover)
+				tmBtn.Background(d.cardHover)
 			}
 			tmBtn.Children(func() {
-				ui.Text(c, "任务管理器").FontSize(12).FontWeight(500).TextColor(d.secondary).NoWrap()
+				ui.Text(c, "任务管理器").FontSize(12).FontWeight(500).TextColor(d.Accent).NoWrap()
 			})
 			if tmBtn.Clicked() && a.OnOpen != nil {
 				if err := a.OnOpen("taskmgr.exe"); err != nil {
@@ -535,10 +541,10 @@ func (a *App) detailProcsBody(c *ui.Context, d dash, procs []core.Process) {
 					a.procSortByCPU = true
 				}
 			})
-			ui.Box(c).Shrink(0).Height(1).Background(d.wellBorder)
+			ui.Box(c).Shrink(0).Height(1).Background(d.hairline)
 
 			if len(filtered) == 0 {
-				ui.Text(c, "没有匹配的进程").FontSize(12.5).TextColor(d.muted).Padding(14, 0)
+				ui.Text(c, "没有匹配的进程").FontSize(12.5).TextColor(d.muted).Padding(14, 4)
 				return
 			}
 			for _, p := range filtered {
@@ -562,10 +568,10 @@ func (a *App) detailProcsBody(c *ui.Context, d dash, procs []core.Process) {
 				}
 				hovered := row.Hovered()
 				if hovered || confirming {
-					row.Background(ui.RGBA(255, 255, 255, 0.06))
+					row.Background(d.rowHover)
 				} else if frac > 0.02 {
 					barFrac := float32(frac)
-					barCol := d.Accent.Alpha(0.065)
+					barCol := d.Accent.Alpha(0.055)
 					row.Draw(func(pt *ui.Painter, rect ui.Rect) {
 						w := rect.W * barFrac
 						if w > 2 {
@@ -587,7 +593,7 @@ func (a *App) detailProcsBody(c *ui.Context, d dash, procs []core.Process) {
 					case confirming:
 						ui.Row(c).Shrink(0).Width(actionsW).Gap(6).AlignItems(ui.Center).Justify(ui.End).Children(func() {
 							confirmBtn := ui.ButtonBase(c).Label("确认结束 " + p.Name).
-								Padding(1, 7).Radius(6).Background(d.Danger.Alpha(0.20)).Border(1, d.Danger.Alpha(0.4))
+								Padding(1, 7).Radius(6).Background(d.Danger.Alpha(0.14))
 							confirmBtn.Children(func() {
 								ui.Text(c, "确认结束").FontSize(11).FontWeight(600).TextColor(d.Danger).NoWrap()
 							})
@@ -611,28 +617,28 @@ func (a *App) detailProcsBody(c *ui.Context, d dash, procs []core.Process) {
 					case hovered && (canReveal || canKill):
 						ui.Row(c).Shrink(0).Width(actionsW).Gap(6).AlignItems(ui.Center).Justify(ui.End).Children(func() {
 							if canReveal {
-								btn := ui.ButtonBase(c).Label("打开目录 " + p.Name).
-									Padding(2, 5).Radius(6).Background(d.well).Border(1, d.wellBorder)
-								col := d.secondary
+								btn := ui.ButtonBase(c).Label("打开目录 " + p.Name).Padding(2, 5).Radius(6)
+								col := d.muted
 								if btn.Hovered() {
-									btn.Background(d.cardHoverTop).Border(1, d.borderHover)
+									btn.Background(d.pill)
 									col = d.Text
 								}
 								btn.Children(func() {
-									ui.Icon(c, iconFolder).FontSize(12).TextColor(col)
+									ui.Icon(c, iconFolder).FontSize(12.5).TextColor(col)
 								})
 								if btn.Clicked() {
 									a.OnReveal(p.Path)
 								}
 							}
 							if canKill {
-								btn := ui.ButtonBase(c).Label("结束进程 " + p.Name).
-									Padding(2, 5).Radius(6).Background(d.Danger.Alpha(0.10)).Border(1, d.Danger.Alpha(0.24))
+								btn := ui.ButtonBase(c).Label("结束进程 " + p.Name).Padding(2, 5).Radius(6)
+								col := d.muted
 								if btn.Hovered() {
-									btn.Background(d.Danger.Alpha(0.22))
+									btn.Background(d.Danger.Alpha(0.12))
+									col = d.Danger
 								}
 								btn.Children(func() {
-									ui.Icon(c, iconClose).FontSize(12).TextColor(d.Danger)
+									ui.Icon(c, iconClose).FontSize(12.5).TextColor(col)
 								})
 								if btn.Clicked() {
 									a.confirmKill = p.Name
@@ -658,92 +664,94 @@ func (a *App) detailProcsBody(c *ui.Context, d dash, procs []core.Process) {
 
 func (a *App) detailNetDiagCard(c *ui.Context, d dash) {
 	diag, loading := a.netDiagState()
-	dashSurface(c, d).Padding(14).Gap(10).Children(func() {
-		ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
-			ui.Text(c, "网络排障").FontSize(12).FontWeight(600).TextColor(d.secondary).Shrink(0).NoWrap()
+	ui.Column(c).Shrink(0).Gap(6).Children(func() {
+		ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(0, 4).Children(func() {
+			ui.Text(c, "网络排障").FontSize(12).FontWeight(600).TextColor(d.muted).Shrink(0).NoWrap()
 			btnLabel := "重新检测"
 			if loading {
 				btnLabel = "检测中…"
 			}
-			btn := ui.ButtonBase(c).Label("重新检测网络").Padding(3, 9).Radius(8).
-				Background(d.well).Border(1, d.wellBorder)
+			btn := ui.ButtonBase(c).Label("重新检测网络").Padding(2, 6).Radius(6)
 			if btn.Hovered() {
-				btn.Background(d.cardHoverTop).Border(1, d.borderHover)
+				btn.Background(d.pill)
 			}
 			btn.Children(func() {
-				ui.Text(c, btnLabel).FontSize(11).FontWeight(500).TextColor(d.Accent).NoWrap()
+				ui.Text(c, btnLabel).FontSize(11.5).FontWeight(500).TextColor(d.Accent).NoWrap()
 			})
 			if btn.Clicked() && !loading {
 				a.refreshNetDiag()
 			}
 		})
 
-		ui.Row(c).Shrink(0).Padding(10, 12).Gap(10).Radius(11).AlignItems(ui.Center).
-			Background(d.well).Border(1, d.wellBorder).Children(func() {
-			ui.Column(c).Grow(1).Shrink(1).Basis(0).Gap(2).Children(func() {
-				ui.Text(c, "系统代理").FontSize(13).FontWeight(600).TextColor(d.Text).NoWrap()
-				sub := diag.ProxyServer
-				if sub == "" {
-					sub = "未配置代理地址"
-				}
-				ui.Text(c, sub).FontSize(11.5).FontFeatures("tnum").TextColor(d.muted).MaxLines(1)
-			})
-			on := diag.ProxyEnabled
-			if ui.Switch(c, &on).Label("切换系统代理").Changed() {
-				if a.OnSetProxy == nil {
-					return
-				}
-				if err := a.OnSetProxy(on); err != nil {
-					c.Toast("切换系统代理失败：" + err.Error())
-				} else {
-					a.setNetProxyEnabled(on)
-					if on {
-						c.Toast("已开启系统代理")
-					} else {
-						c.Toast("已关闭系统代理")
+		dashSurface(c, d).Children(func() {
+			ui.Row(c).Shrink(0).Padding(12, 16).Gap(10).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Grow(1).Shrink(1).Basis(0).Gap(2).Children(func() {
+					ui.Text(c, "系统代理").FontSize(13).FontWeight(600).TextColor(d.Text).NoWrap()
+					sub := diag.ProxyServer
+					if sub == "" {
+						sub = "未配置代理地址"
 					}
-					a.Host.RefreshOne("system")
+					ui.Text(c, sub).FontSize(11.5).FontFeatures("tnum").TextColor(d.muted).MaxLines(1)
+				})
+				on := diag.ProxyEnabled
+				if ui.Switch(c, &on).Label("切换系统代理").Changed() {
+					if a.OnSetProxy == nil {
+						return
+					}
+					if err := a.OnSetProxy(on); err != nil {
+						c.Toast("切换系统代理失败：" + err.Error())
+					} else {
+						a.setNetProxyEnabled(on)
+						if on {
+							c.Toast("已开启系统代理")
+						} else {
+							c.Toast("已关闭系统代理")
+						}
+						a.Host.RefreshOne("system")
+					}
 				}
+			})
+
+			if len(diag.Probes) > 0 {
+				ui.Box(c).Shrink(0).Height(1).MarginX(16).Background(d.hairline)
+				ui.Row(c).Shrink(0).AlignItems(ui.Stretch).Children(func() {
+					for i, p := range diag.Probes {
+						if i > 0 {
+							ui.Box(c).Shrink(0).Width(1).MarginY(12).Background(d.hairline)
+						}
+						valText := "超时"
+						valColor := d.Danger
+						if p.OK {
+							if p.RTTMs <= 0 {
+								valText = "<1 ms"
+							} else {
+								valText = fmt.Sprintf("%d ms", p.RTTMs)
+							}
+							switch {
+							case p.RTTMs <= 50:
+								valColor = d.mintText
+							case p.RTTMs <= 150:
+								valColor = d.Warning
+							default:
+								valColor = d.Danger
+							}
+						}
+						ui.Column(c).Grow(1).Shrink(1).Basis(0).Padding(12, 16).Gap(2).Children(func() {
+							ui.Text(c, p.Label).FontSize(11.5).TextColor(d.muted).MaxLines(1)
+							ui.Text(c, valText).FontSize(17).FontWeight(700).FontFeatures("tnum").
+								TextColor(valColor).NoWrap()
+							if p.Target != "" {
+								ui.Text(c, p.Target).FontSize(11).FontFeatures("tnum").
+									TextColor(d.muted).MaxLines(1)
+							}
+						})
+					}
+				})
+			} else if loading {
+				ui.Box(c).Shrink(0).Height(1).MarginX(16).Background(d.hairline)
+				ui.Text(c, "正在探测网关与公网延迟…").FontSize(12).TextColor(d.muted).Padding(12, 16)
 			}
 		})
-
-		if len(diag.Probes) > 0 {
-			ui.Row(c).Shrink(0).Gap(8).Children(func() {
-				for _, p := range diag.Probes {
-					valText := "超时"
-					valColor := d.Danger
-					if p.OK {
-						if p.RTTMs <= 0 {
-							valText = "<1 ms"
-						} else {
-							valText = fmt.Sprintf("%d ms", p.RTTMs)
-						}
-						switch {
-						case p.RTTMs <= 50:
-							valColor = d.mint
-						case p.RTTMs <= 150:
-							valColor = d.Warning
-						default:
-							valColor = d.Danger
-						}
-					}
-					dashWell(c, d).Grow(1).Shrink(1).Basis(0).Padding(10, 12).Gap(3).Children(func() {
-						ui.Row(c).Shrink(0).Gap(5).AlignItems(ui.Center).Children(func() {
-							ui.Box(c).Shrink(0).Size(6, 6).Radius(3).Background(valColor)
-							ui.Text(c, p.Label).FontSize(11.5).TextColor(d.muted).MaxLines(1)
-						})
-						ui.Text(c, valText).FontSize(17).FontWeight(700).FontFeatures("tnum").
-							TextColor(valColor).NoWrap()
-						if p.Target != "" {
-							ui.Text(c, p.Target).FontSize(11).FontFeatures("tnum").
-								TextColor(d.muted).MaxLines(1)
-						}
-					})
-				}
-			})
-		} else if loading {
-			ui.Text(c, "正在探测网关与公网延迟…").FontSize(12).TextColor(d.muted)
-		}
 	})
 }
 
@@ -755,122 +763,126 @@ func (a *App) detailNetPortsCard(c *ui.Context, d dash) {
 	if a.confirmKillPort.port != 0 && !a.confirmKillPortAt.IsZero() && time.Since(a.confirmKillPortAt) > 4*time.Second {
 		a.confirmKillPort = portConfirmKey{}
 	}
-	dashSurface(c, d).Padding(14).Gap(8).Children(func() {
-		ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
-			ui.Text(c, "本地监听端口").FontSize(12).FontWeight(600).TextColor(d.secondary).Shrink(0).NoWrap()
+	ui.Column(c).Shrink(0).Gap(6).Children(func() {
+		ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(0, 4).Children(func() {
+			ui.Text(c, "本地监听端口").FontSize(12).FontWeight(600).TextColor(d.muted).Shrink(0).NoWrap()
 			if len(diag.Ports) > 0 {
 				ui.Text(c, fmt.Sprintf("%d 个", len(diag.Ports))).FontSize(11).
 					FontFeatures("tnum").TextColor(d.muted).Shrink(0).NoWrap()
 			}
 		})
-		if len(diag.Ports) == 0 {
-			ui.Text(c, "正在扫描监听端口…").FontSize(12).TextColor(d.muted)
-			return
-		}
-		for i, lp := range diag.Ports {
-			if i > 0 {
-				ui.Box(c).Shrink(0).Height(1).Background(d.wellBorder)
+		dashSurface(c, d).Padding(4, 12).Children(func() {
+			if len(diag.Ports) == 0 {
+				ui.Text(c, "正在扫描监听端口…").FontSize(12).TextColor(d.muted).Padding(10, 4)
+				return
 			}
-			canKill := lp.PID > 4 && !core.IsProtectedProcess(lp.Process) && a.OnKillProcess != nil
-			pk := portConfirmKey{port: lp.Port, pid: lp.PID}
-			confirming := canKill && a.confirmKillPort == pk
-			row := ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(8).Padding(4, 4).Radius(7)
-			if tip := fmt.Sprintf("%s:%d · %s (PID %d)", lp.Address, lp.Port, lp.Process, lp.PID); tip != "" {
-				row.Tooltip(tip)
-			}
-			hovered := row.Hovered()
-			if hovered || confirming {
-				row.Background(ui.RGBA(255, 255, 255, 0.05))
-			}
-			row.Children(func() {
-				ui.Row(c).Shrink(0).Width(58).Padding(2, 6).Radius(6).
-					Background(d.Accent.Alpha(0.11)).Border(1, d.Accent.Alpha(0.24)).Children(func() {
-					ui.Text(c, fmt.Sprintf(":%d", lp.Port)).FontSize(11.5).FontWeight(600).
-						FontFeatures("tnum").TextColor(d.Accent).NoWrap()
-				})
-				ui.Text(c, lp.Process).FontSize(12.5).TextColor(d.Text).
-					MaxLines(1).Grow(1).Shrink(1).Basis(0)
-				switch {
-				case confirming:
-					confirmBtn := ui.ButtonBase(c).Label(fmt.Sprintf("确认释放端口 %d (PID %d)", lp.Port, lp.PID)).
-						Padding(2, 7).Radius(6).Background(d.Danger.Alpha(0.22)).Border(1, d.Danger.Alpha(0.4)).Shrink(0)
-					confirmBtn.Children(func() {
-						ui.Text(c, "确认释放").FontSize(11).FontWeight(600).TextColor(d.Danger).NoWrap()
-					})
-					if confirmBtn.Clicked() {
-						a.confirmKillPort = portConfirmKey{}
-						proc := core.Process{Name: lp.Process, PID: lp.PID, PIDs: []uint32{lp.PID}}
-						if err := a.OnKillProcess(proc); err != nil {
-							c.Toast(fmt.Sprintf("释放 :%d 失败：%v", lp.Port, err))
-						} else {
-							c.Toast(fmt.Sprintf("已结束 %s（:%d）", lp.Process, lp.Port))
-							a.refreshNetDiag()
-						}
-					}
-					cancelBtn := ui.ButtonBase(c).Label(fmt.Sprintf("取消释放端口 %d (PID %d)", lp.Port, lp.PID)).
-						Padding(2, 4).Radius(6).Shrink(0)
-					cancelBtn.Children(func() {
-						ui.Text(c, "取消").FontSize(11).TextColor(d.muted).NoWrap()
-					})
-					if cancelBtn.Clicked() {
-						a.confirmKillPort = portConfirmKey{}
-					}
-				case hovered && canKill:
-					btn := ui.ButtonBase(c).Label(fmt.Sprintf("释放端口 %d (PID %d)", lp.Port, lp.PID)).
-						Tooltip(fmt.Sprintf("结束 %s (PID %d) 以释放 :%d", lp.Process, lp.PID, lp.Port)).
-						Padding(2, 7).Radius(6).Background(d.Danger.Alpha(0.14)).Border(1, d.Danger.Alpha(0.3)).Shrink(0)
-					btn.Children(func() {
-						ui.Text(c, "释放").FontSize(11).FontWeight(500).TextColor(d.Danger).NoWrap()
-					})
-					if btn.Clicked() {
-						a.confirmKillPort = pk
-						a.confirmKillPortAt = time.Now()
-					}
-				default:
-					ui.Text(c, lp.Address).FontSize(11.5).FontFeatures("tnum").
-						TextColor(d.muted).Shrink(0).NoWrap()
+			for i, lp := range diag.Ports {
+				if i > 0 {
+					ui.Box(c).Shrink(0).Height(1).MarginX(4).Background(d.hairline)
 				}
-			})
-		}
+				canKill := lp.PID > 4 && !core.IsProtectedProcess(lp.Process) && a.OnKillProcess != nil
+				pk := portConfirmKey{port: lp.Port, pid: lp.PID}
+				confirming := canKill && a.confirmKillPort == pk
+				row := ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(8).Padding(7, 4).Radius(7)
+				if tip := fmt.Sprintf("%s:%d · %s (PID %d)", lp.Address, lp.Port, lp.Process, lp.PID); tip != "" {
+					row.Tooltip(tip)
+				}
+				hovered := row.Hovered()
+				if hovered || confirming {
+					row.Background(d.rowHover)
+				}
+				row.Children(func() {
+					ui.Row(c).Shrink(0).Width(56).Padding(2, 6).Radius(6).
+						Background(d.Accent.Alpha(0.10)).Children(func() {
+						ui.Text(c, fmt.Sprintf(":%d", lp.Port)).FontSize(11.5).FontWeight(600).
+							FontFeatures("tnum").TextColor(d.Accent).NoWrap()
+					})
+					ui.Text(c, lp.Process).FontSize(12.5).TextColor(d.Text).
+						MaxLines(1).Grow(1).Shrink(1).Basis(0)
+					switch {
+					case confirming:
+						confirmBtn := ui.ButtonBase(c).Label(fmt.Sprintf("确认释放端口 %d (PID %d)", lp.Port, lp.PID)).
+							Padding(2, 7).Radius(6).Background(d.Danger.Alpha(0.14)).Shrink(0)
+						confirmBtn.Children(func() {
+							ui.Text(c, "确认释放").FontSize(11).FontWeight(600).TextColor(d.Danger).NoWrap()
+						})
+						if confirmBtn.Clicked() {
+							a.confirmKillPort = portConfirmKey{}
+							proc := core.Process{Name: lp.Process, PID: lp.PID, PIDs: []uint32{lp.PID}}
+							if err := a.OnKillProcess(proc); err != nil {
+								c.Toast(fmt.Sprintf("释放 :%d 失败：%v", lp.Port, err))
+							} else {
+								c.Toast(fmt.Sprintf("已结束 %s（:%d）", lp.Process, lp.Port))
+								a.refreshNetDiag()
+							}
+						}
+						cancelBtn := ui.ButtonBase(c).Label(fmt.Sprintf("取消释放端口 %d (PID %d)", lp.Port, lp.PID)).
+							Padding(2, 4).Radius(6).Shrink(0)
+						cancelBtn.Children(func() {
+							ui.Text(c, "取消").FontSize(11).TextColor(d.muted).NoWrap()
+						})
+						if cancelBtn.Clicked() {
+							a.confirmKillPort = portConfirmKey{}
+						}
+					case hovered && canKill:
+						btn := ui.ButtonBase(c).Label(fmt.Sprintf("释放端口 %d (PID %d)", lp.Port, lp.PID)).
+							Tooltip(fmt.Sprintf("结束 %s (PID %d) 以释放 :%d", lp.Process, lp.PID, lp.Port)).
+							Padding(2, 7).Radius(6).Background(d.Danger.Alpha(0.12)).Shrink(0)
+						btn.Children(func() {
+							ui.Text(c, "释放").FontSize(11).FontWeight(500).TextColor(d.Danger).NoWrap()
+						})
+						if btn.Clicked() {
+							a.confirmKillPort = pk
+							a.confirmKillPortAt = time.Now()
+						}
+					default:
+						ui.Text(c, lp.Address).FontSize(11.5).FontFeatures("tnum").
+							TextColor(d.muted).Shrink(0).NoWrap()
+					}
+				})
+			}
+		})
 	})
 }
 
 func (a *App) detailFactsCard(c *ui.Context, d dash, heading string, facts []core.Fact) {
-	dashSurface(c, d).Padding(14).Gap(6).Children(func() {
-		ui.Text(c, heading).FontSize(12).FontWeight(600).TextColor(d.secondary).Padding(0, 0, 2, 0)
-		for i, f := range facts {
-			if i > 0 {
-				ui.Box(c).Shrink(0).Height(1).Background(d.wellBorder)
-			}
-			copyable := strings.Contains(f.Label, "IP") || strings.Contains(f.Label, "地址") || strings.Contains(f.Label, "型号") || strings.Contains(f.Label, "处理器")
-			row := ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).
-				Padding(4, 4).Radius(7)
-			if copyable {
-				row.Label("复制" + f.Label).Tooltip("点击复制 " + f.Value)
-			}
-			hovered := copyable && row.Hovered()
-			if hovered {
-				row.Background(ui.RGBA(255, 255, 255, 0.05))
-			}
-			row.Children(func() {
-				ui.Text(c, f.Label).FontSize(12.5).TextColor(d.muted).Shrink(0).NoWrap()
-				valColor := d.Text
-				iconColor := d.muted.Alpha(0.55)
-				if hovered {
-					valColor = d.Accent
-					iconColor = d.Accent
+	ui.Column(c).Shrink(0).Gap(6).Children(func() {
+		detailSectionLabel(c, d, heading)
+		dashSurface(c, d).Padding(4, 12).Children(func() {
+			for i, f := range facts {
+				if i > 0 {
+					ui.Box(c).Shrink(0).Height(1).MarginX(4).Background(d.hairline)
 				}
-				ui.Text(c, f.Value).FontSize(12.5).FontWeight(500).FontFeatures("tnum").TextColor(valColor).
-					Grow(1).Shrink(1).Basis(0).TextAlign(ui.End).MaxLines(1)
+				copyable := strings.Contains(f.Label, "IP") || strings.Contains(f.Label, "地址") || strings.Contains(f.Label, "型号") || strings.Contains(f.Label, "处理器")
+				row := ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).
+					Padding(8, 4).Radius(7)
 				if copyable {
-					ui.Icon(c, iconCopy).FontSize(12).TextColor(iconColor)
+					row.Label("复制" + f.Label).Tooltip("点击复制 " + f.Value)
 				}
-			})
-			if copyable && row.Clicked() && a.OnCopy != nil {
-				a.OnCopy(f.Value)
-				c.Toast("已复制 " + f.Label)
+				hovered := copyable && row.Hovered()
+				if hovered {
+					row.Background(d.rowHover)
+				}
+				row.Children(func() {
+					ui.Text(c, f.Label).FontSize(12.5).TextColor(d.muted).Shrink(0).NoWrap()
+					valColor := d.Text
+					iconColor := d.muted.Alpha(0.55)
+					if hovered {
+						valColor = d.Accent
+						iconColor = d.Accent
+					}
+					ui.Text(c, f.Value).FontSize(12.5).FontWeight(500).FontFeatures("tnum").TextColor(valColor).
+						Grow(1).Shrink(1).Basis(0).TextAlign(ui.End).MaxLines(1)
+					if copyable {
+						ui.Icon(c, iconCopy).FontSize(12).TextColor(iconColor)
+					}
+				})
+				if copyable && row.Clicked() && a.OnCopy != nil {
+					a.OnCopy(f.Value)
+					c.Toast("已复制 " + f.Label)
+				}
 			}
-		}
+		})
 	})
 }
 

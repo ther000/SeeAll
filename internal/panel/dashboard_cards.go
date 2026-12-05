@@ -11,9 +11,11 @@ import (
 	"seeall/internal/core"
 )
 
-// dashColor picks the semantic instrument hue for a reading. Normal readings
-// carry their distinct category hue; warning and critical severities override
-// immediately so anomalies cut through the grid at a glance.
+// dashColor maps a reading to our restrained Apple-native palette:
+//   - Warning / Critical override immediately in Apple Orange / Red.
+//   - Battery & wireless device charge use Apple Green.
+//   - All normal machine telemetry shares ONE calm Apple System Blue tone so
+//     the panel reads effortlessly without rainbow distraction.
 func dashColor(d dash, r core.Reading) ui.Color {
 	switch r.Severity {
 	case core.SeverityCritical:
@@ -22,19 +24,12 @@ func dashColor(d dash, r core.Reading) ui.Color {
 		return d.Warning
 	}
 	switch r.ID {
-	case "gpu":
-		return d.amber
-	case "mem":
-		if d.violet != ui.Transparent {
-			return d.violet
-		}
-		return d.gold
-	case "disk", "net":
-		return d.blue
-	case "temp", "cpu":
-		return d.teal
 	case "battery":
 		return d.mint
+	case "disk", "net":
+		return d.blue
+	case "cpu", "gpu", "mem", "temp":
+		return d.teal
 	}
 	if r.Severity != core.SeverityNone {
 		return d.palette().severityColor(r.Severity)
@@ -160,9 +155,9 @@ func percentIn(s string) (float64, bool) {
 	return v, true
 }
 
-func dashChart(c *ui.Context, d dash, in *app.Instance, r core.Reading, color ui.Color) ui.Element {
+func dashChart(c *ui.Context, d dash, in *app.Instance, r core.Reading, color ui.Color, height float32) ui.Element {
 	history := in.History(r.ID)
-	return ui.Box(c).Shrink(0).Height(dashChartH).Draw(func(pt *ui.Painter, rect ui.Rect) {
+	return ui.Box(c).Shrink(0).Height(height).Draw(func(pt *ui.Painter, rect ui.Rect) {
 		drawDashChart(pt, rect, d, r, history, color)
 	})
 }
@@ -171,20 +166,18 @@ func drawDashChart(pt *ui.Painter, r ui.Rect, d dash, reading core.Reading, hist
 	switch reading.ID {
 	case "disk":
 		if used, ok := usedFraction(reading); ok {
-			drawBar(pt, r, d.track, d.trackBorder, used, color)
+			drawBar(pt, r, d.track, used, color)
 		}
-		return
-	case "temp":
-		drawBar(pt, r, d.track, d.trackBorder, clamp01(reading.Value/100), color)
-		return
-	case "battery":
-		drawBar(pt, r, d.track, d.trackBorder, clamp01(reading.Value/100), color)
 		return
 	case "mem":
-		if len(history) >= 2 {
-			drawArea(pt, r, history, color, 0, top(history), true)
-			return
-		}
+		drawBar(pt, r, d.track, clamp01(reading.Value/100), color)
+		return
+	case "temp":
+		drawBar(pt, r, d.track, clamp01(reading.Value/100), color)
+		return
+	case "battery":
+		drawBar(pt, r, d.track, clamp01(reading.Value/100), color)
+		return
 	}
 	if len(history) < 2 && !dashShaped(reading.ID) {
 		return
@@ -194,7 +187,7 @@ func drawDashChart(pt *ui.Painter, r ui.Rect, d dash, reading core.Reading, hist
 		return
 	}
 	lo, hi := spanOf(history)
-	drawArea(pt, r, history, color, lo, hi, true)
+	drawArea(pt, r, history, color, lo, hi, false)
 }
 
 func dashShaped(id string) bool {
@@ -203,18 +196,6 @@ func dashShaped(id string) bool {
 		return true
 	}
 	return false
-}
-
-func top(values []float64) float64 {
-	hi := 0.0
-	for _, v := range values {
-		hi = math.Max(hi, v)
-	}
-	hi *= 1.08
-	if hi <= 0 {
-		return 1
-	}
-	return hi
 }
 
 func spanOf(values []float64) (lo, hi float64) {
@@ -240,18 +221,15 @@ func point(r ui.Rect, i, n int, v, lo, hi float64) (x, y float32) {
 	return x, y
 }
 
-// drawArea renders a silky quadratic-smoothed area curve with a soft vertical
-// fade underneath, a luminous stroke along the crest, and an optional live
-// beacon dot at the rightmost sample.
-func drawArea(pt *ui.Painter, r ui.Rect, values []float64, color ui.Color, lo, hi float64, beacon bool) {
+// drawArea draws a clean Apple Stocks-style smooth curve with a whisper-light
+// vertical wash underneath and no gaudy neon glow.
+func drawArea(pt *ui.Painter, r ui.Rect, values []float64, color ui.Color, lo, hi float64, endDot bool) {
 	if len(values) < 2 || r.W <= 2 || r.H <= 2 {
 		return
 	}
-	// Reserve 3px on the right when drawing a live beacon so the dot never
-	// clips against the chart box edge.
 	plot := r
-	if beacon {
-		plot.W = max32(plot.W-3.5, 2)
+	if endDot {
+		plot.W = max32(plot.W-3, 2)
 	}
 	plot.Y += 1.5
 	plot.H = max32(plot.H-3, 2)
@@ -264,7 +242,6 @@ func drawArea(pt *ui.Painter, r ui.Rect, values []float64, color ui.Color, lo, h
 
 	line := &ui.Path{}
 	area := &ui.Path{}
-
 	line.MoveTo(xs[0], ys[0])
 	area.MoveTo(xs[0], r.Y+r.H)
 	area.LineTo(xs[0], ys[0])
@@ -288,59 +265,32 @@ func drawArea(pt *ui.Painter, r ui.Rect, values []float64, color ui.Color, lo, h
 	area.Close()
 
 	pt.FillPathGradient(area, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-		{Color: color.Alpha(0.32), At: 0},
-		{Color: color.Alpha(0.08), At: 0.65},
+		{Color: color.Alpha(0.16), At: 0},
 		{Color: color.Alpha(0.0), At: 1},
 	}})
-	pt.StrokePath(line, 1.75, color)
+	pt.StrokePath(line, 1.65, color)
 
-	if beacon {
-		lx, ly := xs[last], ys[last]
-		halo := &ui.Path{}
-		halo.Circle(lx, ly, 4.2)
-		pt.FillPath(halo, color.Alpha(0.24))
+	if endDot {
 		dot := &ui.Path{}
-		dot.Circle(lx, ly, 2.2)
+		dot.Circle(xs[last], ys[last], 2.5)
 		pt.FillPath(dot, color)
 	}
 }
 
-// drawCalmLine draws a steady/idle reading as a crisp horizontal telemetry
-// baseline with a whisper gradient wash and calm live beacon on the right.
+// drawCalmLine draws an idle/flat metric as a quiet horizontal baseline.
 func drawCalmLine(pt *ui.Painter, r ui.Rect, color ui.Color) {
-	if r.W <= 6 || r.H <= 2 {
+	if r.W <= 4 || r.H <= 2 {
 		return
 	}
-	endX := r.X + r.W - 3.5
-	y := r.Y + r.H*0.64
-
-	wash := ui.Rect{X: r.X, Y: y, W: endX - r.X, H: r.Y + r.H - y}
-	if wash.H > 1 {
-		pt.FillGradient(wash, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-			{Color: color.Alpha(0.16), At: 0},
-			{Color: color.Alpha(0.0), At: 1},
-		}}, 0)
-	}
-	pt.Line(r.X, y, endX, y, 1.4, color.Alpha(0.75))
-
-	halo := &ui.Path{}
-	halo.Circle(endX, y, 3.8)
-	pt.FillPath(halo, color.Alpha(0.22))
-	dot := &ui.Path{}
-	dot.Circle(endX, y, 2.0)
-	pt.FillPath(dot, color)
+	y := r.Y + r.H*0.68
+	pt.Line(r.X, y, r.X+r.W, y, 1.35, color.Alpha(0.32))
 }
 
-// drawBar renders a recessed precision capsule track with a luminous horizontal
-// gradient fill.
-func drawBar(pt *ui.Painter, r ui.Rect, track, trackBorder ui.Color, v float64, color ui.Color) {
-	const h = 6
+// drawBar renders a clean, borderless Apple Control Center pill bar.
+func drawBar(pt *ui.Painter, r ui.Rect, track ui.Color, v float64, color ui.Color) {
+	const h = 5
 	y := r.Y + (r.H-h)/2
-	tr := ui.Rect{X: r.X, Y: y, W: r.W, H: h}
-	pt.Fill(tr, track, h/2)
-	if trackBorder != ui.Transparent {
-		pt.Stroke(tr, trackBorder, h/2, 1)
-	}
+	pt.Fill(ui.Rect{X: r.X, Y: y, W: r.W, H: h}, track, h/2)
 	frac := clamp01(v)
 	if frac <= 0 {
 		return
@@ -349,13 +299,7 @@ func drawBar(pt *ui.Painter, r ui.Rect, track, trackBorder ui.Color, v float64, 
 	if fw > r.W {
 		fw = r.W
 	}
-	pt.FillGradient(ui.Rect{X: r.X, Y: y, W: fw, H: h}, ui.LinearGradient{
-		Angle: 90,
-		Stops: []ui.GradientStop{
-			{Color: color.Alpha(0.68), At: 0},
-			{Color: color, At: 1},
-		},
-	}, h/2)
+	pt.Fill(ui.Rect{X: r.X, Y: y, W: fw, H: h}, color, h/2)
 }
 
 func clamp01(v float64) float64 {

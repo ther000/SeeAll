@@ -60,6 +60,11 @@ type App struct {
 
 	// OnHotkey re-registers the OS global shortcut when changed in settings.
 	OnHotkey func(string) error
+	// OnAppearance updates the OS window appearance source ("auto"/"light"/"dark").
+	OnAppearance func(string)
+	// SystemDark reports whether the OS is currently in dark mode; nil falls
+	// back to the UI context's theme dark flag.
+	SystemDark func() bool
 
 	// OnCopy writes text to the clipboard, OnOpen launches a path or tool,
 	// OnReveal highlights a file in Explorer, and OnKillProcess terminates the
@@ -115,8 +120,9 @@ func New(host *app.Host) *App {
 		// real request here.
 		OnKeepAwake: func(bool) error { return nil },
 		OnPin:       func(bool) {},
-		OnMini:      func(bool) {},
-		OnHotkey:    func(string) error { return nil },
+		OnMini:       func(bool) {},
+		OnHotkey:     func(string) error { return nil },
+		OnAppearance: func(string) {},
 		OnCopy:      func(s string) { mygo.Clipboard.WriteText(s) },
 		OnOpen:   func(p string) error { return mygo.Shell.OpenPath(p) },
 		OnReveal: func(p string) { mygo.Shell.ShowItemInFolder(p) },

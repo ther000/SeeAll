@@ -310,6 +310,8 @@ type savedUI struct {
 	// FullscreenHide automatically hides the mini HUD during full-screen games
 	// or video playback. Nil means enabled by default.
 	FullscreenHide *bool `json:"fullscreenHide,omitempty"`
+	// Appearance picks light, dark, or system-following ("auto") panel look.
+	Appearance string `json:"appearance,omitempty"`
 }
 
 func (h *Host) readState() (fileState, error) {
@@ -687,6 +689,43 @@ func (h *Host) SetFullscreenHide(on bool) {
 		return
 	}
 	h.saved.UI.FullscreenHide = &on
+	h.mu.Unlock()
+	h.save()
+	h.OnChange()
+}
+
+// Appearance modes persisted in ui.appearance.
+const (
+	AppearanceAuto  = "auto"  // follow Windows light/dark appearance
+	AppearanceLight = "light" // light Apple native look
+	AppearanceDark  = "dark"  // dark Apple native look
+)
+
+func normalizeAppearance(mode string) string {
+	switch mode {
+	case AppearanceAuto, AppearanceLight, AppearanceDark:
+		return mode
+	default:
+		return AppearanceAuto
+	}
+}
+
+// Appearance returns the user's chosen panel appearance mode.
+func (h *Host) Appearance() string {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return normalizeAppearance(h.saved.UI.Appearance)
+}
+
+// SetAppearance persists the user's chosen light/dark/auto appearance mode.
+func (h *Host) SetAppearance(mode string) {
+	mode = normalizeAppearance(mode)
+	h.mu.Lock()
+	if normalizeAppearance(h.saved.UI.Appearance) == mode && h.saved.UI.Appearance == mode {
+		h.mu.Unlock()
+		return
+	}
+	h.saved.UI.Appearance = mode
 	h.mu.Unlock()
 	h.save()
 	h.OnChange()

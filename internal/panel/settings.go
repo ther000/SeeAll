@@ -12,44 +12,48 @@ import (
 	"seeall/internal/plugin"
 )
 
-// settings renders the unified preferences screen: general app controls,
-// tray & mini HUD behavior, and per-plugin configuration cards.
+// settings renders a clean Apple-native inset grouped preferences screen:
+// quiet section headings outside white/elevated cards, zero decorative chrome.
 func (a *App) settings(c *ui.Context, p palette, instances []*app.Instance) {
-	ui.Scroll(c).Fill().Padding(CardGap, Gutter, dashBottom, Gutter).Gap(CardGap).Children(func() {
-		// Group 1: Core application behavior & appearance.
-		card(c, p).Children(func() {
-			settingsSectionHeader(c, p, iconSliders, p.Accent, "应用", "")
-			hline(c, p)
-			controlRow(c, p, "开机自启", "登录后在托盘里待命", func() {
-				on := a.Host.StartAtLogin()
-				if ui.Switch(c, &on).Label("开机自启").Changed() {
-					if err := mygo.App.SetOpenAtLogin(on); err != nil {
-						c.Toast("改不了开机自启：" + err.Error())
-						return
+	ui.Scroll(c).Fill().Padding(12, Gutter, dashBottom, Gutter).Gap(16).Children(func() {
+		// Group 1: App appearance, launch, shortcut, opacity.
+		ui.Column(c).Shrink(0).Gap(6).Children(func() {
+			label(c, p, "应用")
+			card(c, p).Children(func() {
+				a.appearanceRow(c, p)
+				hline(c, p)
+				controlRow(c, p, "开机自启", "登录后在托盘里待命", func() {
+					on := a.Host.StartAtLogin()
+					if ui.Switch(c, &on).Label("开机自启").Changed() {
+						if err := mygo.App.SetOpenAtLogin(on); err != nil {
+							c.Toast("改不了开机自启：" + err.Error())
+							return
+						}
+						a.Host.SetStartAtLogin(on)
 					}
-					a.Host.SetStartAtLogin(on)
-				}
+				})
+				hline(c, p)
+				a.hotkeyRow(c, p)
+				hline(c, p)
+				a.opacityRow(c, p)
 			})
-			hline(c, p)
-			a.hotkeyRow(c, p)
-			hline(c, p)
-			a.opacityRow(c, p)
 		})
 
-		// Group 2: Tray ring & floating mini HUD preferences.
-		card(c, p).Children(func() {
-			settingsSectionHeader(c, p, iconMini, ui.Hex("#38bdf8"), "托盘与悬浮条", "")
-			hline(c, p)
-			a.trayModeRow(c, p)
-			hline(c, p)
-			a.trayAlertRow(c, p)
-			hline(c, p)
-			a.miniPresetRow(c, p)
-			hline(c, p)
-			a.fullscreenHideRow(c, p)
+		// Group 2: Tray icon & floating mini bar.
+		ui.Column(c).Shrink(0).Gap(6).Children(func() {
+			label(c, p, "托盘与悬浮条")
+			card(c, p).Children(func() {
+				a.trayModeRow(c, p)
+				hline(c, p)
+				a.trayAlertRow(c, p)
+				hline(c, p)
+				a.miniPresetRow(c, p)
+				hline(c, p)
+				a.fullscreenHideRow(c, p)
+			})
 		})
 
-		// Group 3+: Built-in monitor plugins that declare editable settings.
+		// Group 3+: Built-in monitor plugin settings.
 		for _, in := range a.sorted(instances) {
 			if len(in.Manifest().Settings) == 0 {
 				continue
@@ -59,30 +63,36 @@ func (a *App) settings(c *ui.Context, p palette, instances []*app.Instance) {
 	})
 }
 
-func settingsSectionHeader(c *ui.Context, p palette, icon *ui.SVG, accent ui.Color, title, summary string) {
-	ui.Row(c).Shrink(0).Gap(9).AlignItems(ui.Center).Children(func() {
-		dashIconChip(c, icon, accent)
-		ui.Column(c).Grow(1).Shrink(1).Basis(0).Gap(1).Children(func() {
-			ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(p.Text).NoWrap()
-			if summary != "" {
-				ui.Text(c, summary).FontSize(11).TextColor(p.TextMuted).Wrap()
+var appearanceOptions = []plugin.Option{
+	{Value: app.AppearanceAuto, Label: "跟随系统"},
+	{Value: app.AppearanceLight, Label: "浅色"},
+	{Value: app.AppearanceDark, Label: "深色"},
+}
+
+func (a *App) appearanceRow(c *ui.Context, p palette) {
+	labels, lookup := optionLabels(appearanceOptions)
+	shown, ok := labelOf(appearanceOptions, a.Host.Appearance())
+	if !ok {
+		shown = appearanceOptions[0].Label
+	}
+	controlRow(c, p, "外观", "自动跟随 Windows 浅色与深色", func() {
+		if ui.Select(c, &shown, labels).Label("外观").Changed() {
+			next := lookup[shown]
+			a.Host.SetAppearance(next)
+			if a.OnAppearance != nil {
+				a.OnAppearance(next)
 			}
-		})
+		}
 	})
 }
 
-// opacityRow adjusts window opacity (40%–100%), applying live preview while
-// dragging and persisting only on pointer release.
 func (a *App) opacityRow(c *ui.Context, p palette) {
-	ui.Column(c).Gap(7).Children(func() {
+	ui.Column(c).Gap(6).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "不透明度").FontSize(12.5).FontWeight(500).TextColor(p.Text).Grow(1)
-			ui.Row(c).Shrink(0).Padding(2, 7).Radius(7).
-				Background(p.Well).Border(1, p.WellBorder).Children(func() {
-				ui.Text(c, fmt.Sprintf("%d%%", int(a.Opacity*100+0.5))).
-					FontSize(11.5).FontWeight(600).FontFeatures("tnum").
-					TextColor(p.Accent).NoWrap()
-			})
+			ui.Text(c, "不透明度").FontSize(13).FontWeight(500).TextColor(p.Text).Grow(1)
+			ui.Text(c, fmt.Sprintf("%d%%", int(a.Opacity*100+0.5))).
+				FontSize(12.5).FontWeight(600).FontFeatures("tnum").
+				TextColor(p.TextMuted).Width(38).TextAlign(ui.End).NoWrap()
 		})
 		value := a.Opacity * 100
 		slider := ui.Slider(c, &value, app.MinPanelOpacity*100, 100).Label("面板不透明度").
@@ -192,42 +202,38 @@ func (a *App) fullscreenHideRow(c *ui.Context, p palette) {
 	})
 }
 
-func pluginIconAccent(icon string, p palette) ui.Color {
-	switch icon {
-	case "server":
-		return ui.Hex("#a78bfa")
-	case "service":
-		return ui.Hex("#38bdf8")
-	case "mouse", "bluetooth":
-		return p.OK
-	default:
-		return ui.Hex("#2dd4bf")
-	}
-}
-
 func (a *App) instanceCard(c *ui.Context, p palette, in *app.Instance) {
 	m := in.Manifest()
 	drafts := a.draftsFor(in)
 
-	card(c, p).Children(func() {
-		settingsSectionHeader(c, p, iconFor(m.Icon), pluginIconAccent(m.Icon, p), in.Name, m.Summary)
-		rendered := 0
-		for _, def := range m.Settings {
-			if def.Type == plugin.SettingChoice {
-				options := choiceOptions(def)
-				current := drafts[def.Key]
-				if _, ok := labelOf(options, current); !ok && current != "" {
-					options = append(options, plugin.Option{Value: current, Label: missingChoice})
-				}
-				if len(options) < 2 {
-					continue
-				}
+	ui.Column(c).Shrink(0).Gap(6).Children(func() {
+		ui.Row(c).Shrink(0).AlignItems(ui.Baseline).Gap(6).Padding(2, 4, 0, 4).Children(func() {
+			ui.Text(c, in.Name).FontSize(12).FontWeight(600).TextColor(p.TextMuted).NoWrap()
+			if m.Summary != "" {
+				ui.Text(c, m.Summary).FontSize(11).TextColor(p.TextMuted.Alpha(0.78)).
+					Grow(1).Shrink(1).Basis(0).MaxLines(1)
 			}
-			hline(c, p)
-			a.settingField(c, p, in, def, drafts)
-			rendered++
-		}
-		_ = rendered
+		})
+		card(c, p).Children(func() {
+			shown := 0
+			for _, def := range m.Settings {
+				if def.Type == plugin.SettingChoice {
+					options := choiceOptions(def)
+					current := drafts[def.Key]
+					if _, ok := labelOf(options, current); !ok && current != "" {
+						options = append(options, plugin.Option{Value: current, Label: missingChoice})
+					}
+					if len(options) < 2 {
+						continue
+					}
+				}
+				if shown > 0 {
+					hline(c, p)
+				}
+				a.settingField(c, p, in, def, drafts)
+				shown++
+			}
+		})
 	})
 }
 
@@ -335,7 +341,7 @@ func (a *App) settingField(c *ui.Context, p palette, in *app.Instance, def plugi
 func controlRow(c *ui.Context, p palette, title, detail string, control func()) {
 	ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
 		ui.Column(c).Grow(1).Gap(2).Children(func() {
-			ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(p.Text)
+			ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(p.Text)
 			if detail != "" {
 				ui.Text(c, detail).FontSize(11).TextColor(p.TextMuted).Wrap()
 			}

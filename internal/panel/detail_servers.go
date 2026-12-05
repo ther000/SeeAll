@@ -26,28 +26,25 @@ func (a *App) detailServersBody(c *ui.Context, d dash, in *app.Instance, snap co
 	srv := servers[selIdx]
 	accent := serverAccent(d, srv)
 
-	ui.Scroll(c).Fill().Padding(10, dashGutter, dashBottom, dashGutter).Gap(dashGap).Children(func() {
+	ui.Scroll(c).Fill().Padding(12, dashGutter, dashBottom, dashGutter).Gap(14).Children(func() {
 		if len(servers) > 1 {
 			const perRow = 3
 			ui.Column(c).Shrink(0).Gap(6).Children(func() {
 				for i := 0; i < len(servers); i += perRow {
 					row := servers[i:min(i+perRow, len(servers))]
-					ui.Row(c).Shrink(0).Padding(3).Gap(4).Radius(12).
-						Background(d.well).Border(1, d.wellBorder).Children(func() {
+					ui.Row(c).Shrink(0).Padding(3).Gap(3).Radius(11).
+						Background(d.well).Children(func() {
 						for j, s := range row {
 							idx := i + j
 							active := idx == selIdx
 							dotCol := serverAccent(d, s)
-							fg := d.muted
+							fg := d.secondary
 							btn := ui.ButtonBase(c).Label("切换服务器 " + s.Name).
-								Grow(1).Shrink(1).Basis(0).Padding(7, 10).Radius(9)
+								Grow(1).Shrink(1).Basis(0).Padding(7, 10).Radius(8)
 							if active {
-								btn.Gradient(d.cardHoverTop, d.cardTop, 180).
-									Border(1, dotCol.Alpha(0.5)).
-									InsetShadow(0, 1, 0, 0, d.glint)
+								btn.Background(d.thumbBg).Shadow(0, 1, 4, 0, d.thumbShadow)
 								fg = d.Text
 							} else if btn.Hovered() {
-								btn.Background(ui.RGBA(255, 255, 255, 0.05))
 								fg = d.Text
 							}
 							btn.Children(func() {
@@ -70,7 +67,7 @@ func (a *App) detailServersBody(c *ui.Context, d dash, in *app.Instance, snap co
 		}
 
 		// Hero overview card.
-		dashSurface(c, d).Padding(14).Gap(6).Children(func() {
+		dashSurface(c, d).Padding(16).Gap(6).Children(func() {
 			ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
 				ui.Row(c).Grow(1).Shrink(1).Basis(0).Gap(6).AlignItems(ui.Center).Children(func() {
 					ui.Box(c).Shrink(0).Size(7, 7).Radius(4).Background(accent)
@@ -78,16 +75,16 @@ func (a *App) detailServersBody(c *ui.Context, d dash, in *app.Instance, snap co
 						Grow(1).Shrink(1).Basis(0).MaxLines(1)
 				})
 				refreshBtn := ui.ButtonBase(c).Label("刷新服务器 " + srv.Name).
-					Shrink(0).Padding(3, 9).Radius(8).Background(d.well).Border(1, d.wellBorder)
+					Shrink(0).Padding(3, 8).Radius(7)
 				if refreshBtn.Hovered() {
-					refreshBtn.Background(d.cardHoverTop).Border(1, d.borderHover)
+					refreshBtn.Background(d.pill)
 				}
 				refreshBtn.Children(func() {
 					lbl := "刷新"
 					if !srv.Online {
 						lbl = "立即重连"
 					}
-					ui.Text(c, lbl).FontSize(11).FontWeight(500).TextColor(d.Accent).NoWrap()
+					ui.Text(c, lbl).FontSize(12).FontWeight(500).TextColor(d.Accent).NoWrap()
 				})
 				if refreshBtn.Clicked() {
 					a.Host.RefreshOne(in.ID)
@@ -151,7 +148,7 @@ func (a *App) detailServersBody(c *ui.Context, d dash, in *app.Instance, snap co
 		}
 
 		// Compute & memory bars card.
-		dashSurface(c, d).Padding(14).Gap(10).Children(func() {
+		dashSurface(c, d).Padding(16).Gap(12).Children(func() {
 			cpuRight := fmt.Sprintf("Load %.2f / %.2f / %.2f", srv.Load1, srv.Load5, srv.Load15)
 			if srv.Cores > 0 {
 				cpuRight = fmt.Sprintf("%d 核 · %s", srv.Cores, cpuRight)
@@ -160,13 +157,13 @@ func (a *App) detailServersBody(c *ui.Context, d dash, in *app.Instance, snap co
 			if !srv.HasCPU && srv.Cores > 0 && !math.IsNaN(srv.Load1) && !math.IsInf(srv.Load1, 0) && srv.Load1 > 0 {
 				cpuPct = sanitizePct(100 * srv.Load1 / float64(srv.Cores))
 			}
-			detailMetricBar(c, d, "CPU", cpuRight, cpuPct, serverBarColor(d, cpuPct, 80, 95, d.mint))
+			detailMetricBar(c, d, "CPU", cpuRight, cpuPct, serverBarColor(d, cpuPct, 80, 95, d.blue))
 
 			if srv.MemTotal > 0 {
 				memPct := serverPct(srv.MemUsed, srv.MemTotal)
 				memRight := fmt.Sprintf("%s / %s · %.0f%%",
 					core.FormatBytes(srv.MemUsed), core.FormatBytes(srv.MemTotal), math.Round(memPct))
-				detailMetricBar(c, d, "内存", memRight, memPct, serverBarColor(d, memPct, 85, 95, d.violet))
+				detailMetricBar(c, d, "内存", memRight, memPct, serverBarColor(d, memPct, 85, 95, d.blue))
 			}
 
 			if srv.SwapTotal > 0 {
@@ -188,42 +185,47 @@ func (a *App) detailServersBody(c *ui.Context, d dash, in *app.Instance, snap co
 				Value: curCPU,
 				Unit:  core.UnitPercent,
 			}
-			detailChartCard(c, d, r, srv.CPUHistory, accent)
+			detailChartCard(c, d, r, srv.CPUHistory, d.blue)
 		}
 
 		if srv.NetIface != "" || srv.HasNetRate {
-			dashSurface(c, d).Padding(14).Gap(10).Children(func() {
-				ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
-					ui.Text(c, "网络吞吐").FontSize(12).FontWeight(600).TextColor(d.secondary).Shrink(0).NoWrap()
+			ui.Column(c).Shrink(0).Gap(6).Children(func() {
+				ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(0, 4).Children(func() {
+					ui.Text(c, "网络吞吐").FontSize(12).FontWeight(600).TextColor(d.muted).Shrink(0).NoWrap()
 					if srv.NetIface != "" {
 						ui.Text(c, srv.NetIface).FontSize(11.5).TextColor(d.muted).Shrink(0).NoWrap()
 					}
 				})
-				ui.Row(c).Shrink(0).Gap(8).Children(func() {
+				dashSurface(c, d).Children(func() {
 					rxVal := "—"
 					txVal := "—"
 					if srv.HasNetRate {
 						rxVal = formatRate(srv.NetRxRate)
 						txVal = formatRate(srv.NetTxRate)
 					}
-					serverNetTile(c, d, "下行 ↓", rxVal, "累计 "+core.FormatBytes(srv.NetRxTotal), d.blue)
-					serverNetTile(c, d, "上行 ↑", txVal, "累计 "+core.FormatBytes(srv.NetTxTotal), d.teal)
+					ui.Row(c).Shrink(0).AlignItems(ui.Stretch).Children(func() {
+						serverNetCol(c, d, "下行 ↓", rxVal, "累计 "+core.FormatBytes(srv.NetRxTotal), d.blue)
+						ui.Box(c).Shrink(0).Width(1).MarginY(12).Background(d.hairline)
+						serverNetCol(c, d, "上行 ↑", txVal, "累计 "+core.FormatBytes(srv.NetTxTotal), d.secondary)
+					})
 				})
 			})
 		}
 
 		if len(srv.Disks) > 0 {
-			dashSurface(c, d).Padding(14).Gap(10).Children(func() {
-				ui.Text(c, "磁盘分区").FontSize(12).FontWeight(600).TextColor(d.secondary)
-				for _, dk := range srv.Disks {
-					if dk.Total <= 0 {
-						continue
+			ui.Column(c).Shrink(0).Gap(6).Children(func() {
+				detailSectionLabel(c, d, "磁盘分区")
+				dashSurface(c, d).Padding(16).Gap(12).Children(func() {
+					for _, dk := range srv.Disks {
+						if dk.Total <= 0 {
+							continue
+						}
+						pct := serverPct(dk.Used, dk.Total)
+						right := fmt.Sprintf("可用 %s / %s · %.0f%%",
+							core.FormatBytes(dk.Free), core.FormatBytes(dk.Total), math.Round(pct))
+						detailMetricBar(c, d, dk.Mount, right, pct, serverBarColor(d, pct, 85, 95, d.blue))
 					}
-					pct := serverPct(dk.Used, dk.Total)
-					right := fmt.Sprintf("可用 %s / %s · %.0f%%",
-						core.FormatBytes(dk.Free), core.FormatBytes(dk.Total), math.Round(pct))
-					detailMetricBar(c, d, dk.Mount, right, pct, serverBarColor(d, pct, 85, 95, d.blue))
-				}
+				})
 			})
 		}
 
@@ -248,20 +250,20 @@ func (a *App) detailServersBody(c *ui.Context, d dash, in *app.Instance, snap co
 
 func detailMetricBar(c *ui.Context, d dash, title, right string, pct float64, barColor ui.Color) {
 	pct = sanitizePct(pct)
-	ui.Column(c).Shrink(0).Gap(5).Children(func() {
+	ui.Column(c).Shrink(0).Gap(6).Children(func() {
 		ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
 			ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(d.Text).MaxWidth(150).MaxLines(1)
 			ui.Text(c, right).FontSize(11.5).FontFeatures("tnum").TextColor(d.secondary).
 				Grow(1).Shrink(1).Basis(0).TextAlign(ui.End).MaxLines(1)
 		})
-		ui.Box(c).Shrink(0).Height(7).Draw(func(pt *ui.Painter, rect ui.Rect) {
-			drawBar(pt, rect, d.track, d.trackBorder, clamp01(pct/100), barColor)
+		ui.Box(c).Shrink(0).Height(6).Draw(func(pt *ui.Painter, rect ui.Rect) {
+			drawBar(pt, rect, d.track, clamp01(pct/100), barColor)
 		})
 	})
 }
 
-func serverNetTile(c *ui.Context, d dash, lbl, rate, total string, accent ui.Color) {
-	dashWell(c, d).Grow(1).Shrink(1).Basis(0).Padding(10, 12).Gap(3).Children(func() {
+func serverNetCol(c *ui.Context, d dash, lbl, rate, total string, accent ui.Color) {
+	ui.Column(c).Grow(1).Shrink(1).Basis(0).Padding(12, 16).Gap(3).Children(func() {
 		ui.Text(c, lbl).FontSize(11.5).FontWeight(600).TextColor(accent).NoWrap()
 		ui.Text(c, rate).FontSize(16).FontWeight(700).FontFeatures("tnum").TextColor(d.Text).MaxLines(1)
 		ui.Text(c, total).FontSize(11).FontFeatures("tnum").TextColor(d.muted).MaxLines(1)

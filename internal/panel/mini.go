@@ -26,9 +26,9 @@ type miniMetric struct {
 	valColor ui.Color
 }
 
-// miniBar renders the compact floating obsidian HUD strip: a sleek smoked-glass
-// hardware instrument bar carrying five tabular live telemetry readings with
-// crisp hairline ticks and an expand button back to the full dashboard.
+// miniBar renders a clean Apple-native floating HUD strip in either light or
+// dark appearance: crisp monochrome icons, restrained semantic highlights
+// (green for battery, orange/red for alerts), and bold tabular numbers.
 func (a *App) miniBar(c *ui.Context, d dash, instances []*app.Instance) {
 	machine, devices := dashSplit(instances)
 	var snap core.Snapshot
@@ -37,15 +37,21 @@ func (a *App) miniBar(c *ui.Context, d dash, instances []*app.Instance) {
 	}
 	metrics := miniMetrics(d, a.Host.MiniPreset(), snap, devices)
 
+	bgTop, bgBot := ui.Hex("#ffffff"), ui.Hex("#f5f5f9")
+	rim := ui.RGBA(60, 60, 67, 0.14)
+	if d.Dark {
+		bgTop, bgBot = ui.Hex("#2e2e30"), ui.Hex("#242426")
+		rim = ui.RGBA(255, 255, 255, 0.11)
+	}
+
 	bar := ui.Row(c).Fill().AlignItems(ui.Center).Padding(0, 6, 0, 8).Gap(6).
-		Gradient(ui.Hex("#151b26"), ui.Hex("#0c1017"), 180).
-		Border(1, ui.Hex("#283347")).
-		InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.08))
+		Gradient(bgTop, bgBot, 180).
+		Border(1, rim)
 	bar.Children(func() {
 		drag := ui.Row(c).Grow(1).Shrink(1).Basis(0).FillHeight().Clip().
 			AlignItems(ui.Center).Gap(7).DragWindow().
 			Tooltip("按住拖动悬浮条到任意位置")
-		gripCol := d.muted.Alpha(0.55)
+		gripCol := d.muted.Alpha(0.45)
 		if drag.Hovered() {
 			gripCol = d.secondary
 		}
@@ -55,7 +61,7 @@ func (a *App) miniBar(c *ui.Context, d dash, instances []*app.Instance) {
 				Justify(ui.SpaceBetween).Padding(0, 4, 0, 1).Children(func() {
 				for i, m := range metrics {
 					if i > 0 {
-						ui.Box(c).Shrink(0).Width(1).Height(11).Background(d.wellBorder)
+						ui.Box(c).Shrink(0).Width(1).Height(11).Background(d.hairline)
 					}
 					item := ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4)
 					if m.tooltip != "" {
@@ -71,12 +77,25 @@ func (a *App) miniBar(c *ui.Context, d dash, instances []*app.Instance) {
 			})
 		})
 
-		ui.Box(c).Shrink(0).Width(1).Height(18).Background(d.hairline)
+		ui.Box(c).Shrink(0).Width(1).Height(16).Background(d.hairline)
 
 		if dashIconButton(c, d, expandLabel, "展开完整面板（Ctrl+M）", iconExpand, false).Clicked() {
 			a.SetMini(false)
 		}
 	})
+}
+
+func miniIconColor(d dash, r core.Reading) ui.Color {
+	switch r.Severity {
+	case core.SeverityCritical:
+		return d.Danger
+	case core.SeverityWarn:
+		return d.Warning
+	}
+	if r.ID == "battery" {
+		return d.mint
+	}
+	return d.muted
 }
 
 func miniMetrics(d dash, preset string, snap core.Snapshot, devices []*app.Instance) []miniMetric {
@@ -94,7 +113,7 @@ func miniMetrics(d dash, preset string, snap core.Snapshot, devices []*app.Insta
 			icon:     dashIcon(r.ID),
 			value:    v,
 			tooltip:  miniReadingTooltip(r),
-			color:    dashColor(d, r),
+			color:    miniIconColor(d, r),
 			valColor: miniValueColor(d, r.Severity),
 		})
 		return true
@@ -122,7 +141,7 @@ func miniMetrics(d dash, preset string, snap core.Snapshot, devices []*app.Insta
 				icon:     iconNet,
 				value:    "↓" + miniRate(r),
 				tooltip:  "下载 " + r.Format(),
-				color:    dashColor(d, r),
+				color:    d.Accent,
 				valColor: d.Text,
 			})
 			if up := miniUploadToken(r); up != "" {
@@ -130,7 +149,7 @@ func miniMetrics(d dash, preset string, snap core.Snapshot, devices []*app.Insta
 					icon:     iconNet,
 					value:    "↑" + up,
 					tooltip:  r.Detail,
-					color:    d.teal,
+					color:    d.muted,
 					valColor: d.Text,
 				})
 			}
@@ -186,7 +205,7 @@ func miniDeviceMetric(d dash, devices []*app.Instance) (miniMetric, bool) {
 			icon:     iconFor(in.Manifest().Icon),
 			value:    miniPercent(r),
 			tooltip:  tip,
-			color:    dashColor(d, r),
+			color:    miniIconColor(d, r),
 			valColor: miniValueColor(d, r.Severity),
 		}, true
 	}

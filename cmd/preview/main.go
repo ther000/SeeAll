@@ -29,6 +29,7 @@ func main() {
 	scale := flag.Float64("scale", 2, "pixel scale")
 	width := flag.Int("width", 0, "panel width in DIPs; 0 takes the display's")
 	height := flag.Int("height", 0, "panel height in DIPs; 0 takes the display's")
+	appearance := flag.String("appearance", "light", "panel appearance: light, dark, or auto")
 	flag.Parse()
 
 	if err := os.MkdirAll(*out, 0o755); err != nil {
@@ -72,7 +73,8 @@ func main() {
 		if shot.mini {
 			size = panel.FitMini(area.Width, area.Height)
 		}
-		_, p := fixture(size)
+		hHost, p := fixture(size)
+		hHost.SetAppearance(*appearance)
 		if shot.row != "" {
 			p.SetSelected(shot.row)
 		}
