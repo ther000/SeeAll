@@ -352,9 +352,8 @@ Windows 上 `SetOpacity` 走 `WS_EX_LAYERED` + `SetLayeredWindowAttributes`：�
 - 温度走 PDH 的 `\Thermal Zone Information(*)\Temperature`（开尔文），取最热的 zone，
   只接受 0–125°C。那是主板/机箱级读数，所以文案写「系统 59°」，不冒充 CPU 封装温度。
   GPU 温度没有任何通用 API，拿不到就不画那个徽标，也不编一个数字。
-- 进程榜：Toolhelp32 枚举 + `GetProcessMemoryInfo`（工作集）+ `GetProcessTimes`（两次采样
-  之间 CPU 时间的增量 ÷ 墙钟 ÷ 核数），按程序名合并后取内存前 5；打不开的受保护进程跳过，
-  间隔不到 100ms 的两次采样不算 CPU%（否则连点刷新会得到天文数字）。
+- 进程榜：单次 `NtQuerySystemInformation(SystemProcessInformation)` 复用缓冲一次取回全部进程的工作集与累计 CPU 时间（两次采样之间的增量 ÷ 墙钟 ÷ 核数），按程序名合并后取内存前 5（详情页前 24），仅对最终保留行的主 PID 按 PID 缓存调用 `QueryFullProcessImageNameW`；间隔不到 100ms 的两次采样不算 CPU%（否则连点刷新会得到天文数字）。
+- 渲染与后台低耗：主程序默认设置 `MYGO_GPU=0`（可由环境变量覆盖）走软件光栅化，避免把 GPU 用户态驱动与几十条驱动线程常驻在托盘进程内，并启用 MyGo 的 2 秒空闲帧缓冲释放；窗口隐藏时跳过 `Invalidate()`、将本机采样降频至 5 秒（跳过进程、磁盘温度 IOCTL、电池功率与非必要 NVML，开机静默启动不预载 `nvml.dll`），并在隐藏 3 秒后触发一次 `GC + FreeOSMemory + SetProcessWorkingSetSize(-1, -1)` 回收物理页。外设与网络插件均按需退避或零目标停表。
 - 电池健康度：`CM_Get_Device_Interface_List` 找到电池设备，`IOCTL_BATTERY_QUERY_INFORMATION`
   读 `DesignedCapacity` 与 `FullChargedCapacity`；拿不到就不写「健康 78%」那个徽标。
 - 自带鼠标、蓝牙和本机三个插件：插件化是给后续监控对象留的口子，不是一次塞满托盘。

@@ -9,9 +9,13 @@ import (
 	"fmt"
 	"image/color"
 	"log"
+	"math"
 	"os"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -36,6 +40,8 @@ type state struct {
 	tray  *mygo.Tray
 
 	metrics   panel.Metrics
+	trayMu    sync.Mutex
+	trayReady bool
 	trayState tray.State
 	tooltip   string
 	quitting  bool
@@ -48,9 +54,15 @@ type state struct {
 	moveMu           sync.Mutex
 	moveTimer        *time.Timer
 	pendingMiniPos   *mygo.Point
+	trimMu           sync.Mutex
+	trimTimer        *time.Timer
 	hotkey           string
+	winVisible       atomic.Bool
+	miniMode         atomic.Bool
+	fsActive         atomic.Bool
 	fullscreenHidden bool
 	fsQuit           chan struct{}
+	fsWake           chan struct{}
 }
 
 func main() {
@@ -58,6 +70,21 @@ func main() {
 	// opens a black window beside the tray icon. Hide it when it is ours
 	// alone; a shell that started us keeps its own console.
 	console.HideIfOwned()
+
+	// SeeAll is a low-frequency tray dashboard (2s updates when open, idle
+	// when tucked away). Defaulting MyGo to software rasterization avoids
+	// mapping ~80MB+ of GPU driver DLLs and dozens of driver threads into a
+	// background tray process, and enables MyGo's automatic 2s idle framebuffer
+	// release. Respect an explicit MYGO_GPU override when set.
+	if _, set := os.LookupEnv("MYGO_GPU"); !set {
+		_ = os.Setenv("MYGO_GPU", "0")
+	}
+	// Cap Go scheduler concurrency and tighten GC growth so idle threads and
+	// heap stay minimal without affecting runtime.NumCPU() hardware reporting.
+	if n := runtime.NumCPU(); n > 2 {
+		runtime.GOMAXPROCS(2)
+	}
+	debug.SetGCPercent(35)
 
 	s := &state{}
 
@@ -125,7 +152,7 @@ func main() {
 		go func() {
 			diag := system.CollectNetDiag()
 			deliver(diag)
-			if s.win != nil {
+			if s.win != nil && s.winVisible.Load() {
 				s.win.Invalidate()
 			}
 		}()
@@ -135,6 +162,7 @@ func main() {
 
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		s.quitting = true
+		s.cancelIdleTrim()
 		if s.fsQuit != nil {
 			close(s.fsQuit)
 			s.fsQuit = nil
@@ -157,6 +185,7 @@ func main() {
 }
 
 func (s *state) ready() {
+	s.host.SetInitialHidden(mygo.App.WasOpenedAtLogin())
 	if err := s.host.Load(); err != nil {
 		log.Printf("读取设置失败：%v", err)
 	}
@@ -165,9 +194,10 @@ func (s *state) ready() {
 	// should be is only known now.
 	s.panel.SyncOpacity()
 	s.panel.Mini = s.host.MiniMode()
+	s.miniMode.Store(s.panel.Mini)
 	s.applyAppearance(s.host.Appearance())
 	mygo.Theme.OnUpdated(func() {
-		if s.win != nil {
+		if s.win != nil && s.winVisible.Load() {
 			s.win.Invalidate()
 		}
 	})
@@ -181,7 +211,9 @@ func (s *state) ready() {
 	s.createTray()
 	s.createWindow()
 	s.fsQuit = make(chan struct{})
-	go s.watchFullscreen(s.fsQuit)
+	s.fsWake = make(chan struct{}, 1)
+	s.syncFullscreenWatch()
+	go s.watchFullscreen(s.fsQuit, s.fsWake)
 	if err := s.applyHotkey(s.host.Hotkey()); err != nil {
 		log.Printf("注册全局快捷键 %s 失败：%v", s.host.Hotkey(), err)
 	}
@@ -192,7 +224,9 @@ func (s *state) ready() {
 	if !mygo.App.WasOpenedAtLogin() {
 		s.show()
 	} else {
-		s.host.SetVisible(false)
+		s.winVisible.Store(false)
+		s.host.SetPanelState(false, s.panel.Mini)
+		s.scheduleIdleTrim()
 	}
 }
 
@@ -225,7 +259,7 @@ func (s *state) applyAppearance(mode string) {
 	default:
 		mygo.Theme.SetSource(mygo.ThemeSystem)
 	}
-	if s.win != nil {
+	if s.win != nil && s.winVisible.Load() {
 		s.win.Invalidate()
 	}
 }
@@ -307,10 +341,17 @@ func (s *state) createWindow() {
 			s.win.Hide()
 		}
 	})
-	s.win.OnShow(func() { s.host.SetVisible(!s.panel.Mini) })
+	s.win.OnShow(func() {
+		s.winVisible.Store(true)
+		s.cancelIdleTrim()
+		s.host.SetPanelState(true, s.panel.Mini)
+		s.win.Invalidate()
+	})
 	s.win.OnHide(func() {
+		s.winVisible.Store(false)
 		s.panel.ClearTransient()
-		s.host.SetVisible(false)
+		s.host.SetPanelState(false, s.panel.Mini)
+		s.scheduleIdleTrim()
 	})
 	s.win.OnMove(func() {
 		if !s.panel.Mini || s.applyingBounds || s.win == nil || !s.win.IsVisible() {
@@ -380,14 +421,89 @@ func (s *state) flushMiniPosSave() {
 	}
 }
 
-func (s *state) watchFullscreen(quit <-chan struct{}) {
-	ticker := time.NewTicker(2 * time.Second)
-	defer ticker.Stop()
+func (s *state) scheduleIdleTrim() {
+	s.trimMu.Lock()
+	defer s.trimMu.Unlock()
+	if s.trimTimer != nil {
+		s.trimTimer.Stop()
+	}
+	s.trimTimer = time.AfterFunc(3*time.Second, func() {
+		if s.quitting || s.winVisible.Load() {
+			return
+		}
+		runtime.GC()
+		debug.FreeOSMemory()
+		trimWorkingSet()
+	})
+}
+
+func (s *state) cancelIdleTrim() {
+	s.trimMu.Lock()
+	if s.trimTimer != nil {
+		s.trimTimer.Stop()
+		s.trimTimer = nil
+	}
+	s.trimMu.Unlock()
+}
+
+func (s *state) syncFullscreenWatch() {
+	want := s.miniMode.Load() && s.host != nil && s.host.FullscreenHide()
+	prev := s.fsActive.Swap(want)
+	if prev != want && s.fsWake != nil {
+		select {
+		case s.fsWake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (s *state) watchFullscreen(quit <-chan struct{}, wake <-chan struct{}) {
+	var ticker *time.Ticker
+	stopTicker := func() {
+		if ticker != nil {
+			ticker.Stop()
+			ticker = nil
+		}
+	}
+	defer stopTicker()
+
+	syncTicker := func() {
+		if s.fsActive.Load() {
+			if ticker == nil {
+				ticker = time.NewTicker(2 * time.Second)
+			}
+			return
+		}
+		stopTicker()
+		mygo.RunOnMain(func() {
+			if s.win == nil || s.quitting {
+				return
+			}
+			if s.fullscreenHidden {
+				s.fullscreenHidden = false
+				if s.panel.Mini {
+					s.win.ShowInactive()
+				}
+			}
+		})
+	}
+
+	syncTicker()
 	for {
+		var tick <-chan time.Time
+		if ticker != nil {
+			tick = ticker.C
+		}
 		select {
 		case <-quit:
 			return
-		case <-ticker.C:
+		case <-wake:
+			syncTicker()
+		case <-tick:
+			if !s.fsActive.Load() {
+				syncTicker()
+				continue
+			}
 			// Check whether full-screen mode is active off the main thread,
 			// then touch window/panel state exclusively inside RunOnMain to
 			// avoid AB-BA deadlocks and data races.
@@ -418,13 +534,15 @@ func (s *state) watchFullscreen(quit <-chan struct{}) {
 
 func (s *state) applyMini(on bool) {
 	s.fullscreenHidden = false
+	s.miniMode.Store(on)
 	s.host.SetMiniMode(on)
+	s.syncFullscreenWatch()
 	if s.win == nil {
 		return
 	}
 	s.refit()
 	if s.win.IsVisible() {
-		s.host.SetVisible(!on)
+		s.host.SetPanelState(true, on)
 		if !on {
 			s.win.Focus()
 		}
@@ -448,7 +566,9 @@ func (s *state) refit() {
 	}
 	s.win.SetPosition(x, y)
 	s.applyingBounds = false
-	s.win.Invalidate()
+	if s.winVisible.Load() {
+		s.win.Invalidate()
+	}
 }
 
 func (s *state) createTray() {
@@ -474,31 +594,60 @@ func (s *state) createTray() {
 }
 
 // refresh recomputes what the icon and the tooltip say and asks the panel
-// for a frame. Snapshots arrive on the plugins' goroutines; the tray and the
-// window take calls from any of them.
+// for a frame only while the window is actually visible. Keeping hidden windows
+// out of Invalidate() prevents waking the UI thread on every background tick
+// and lets MyGo's 2s idle timer free its software framebuffer.
 func (s *state) refresh() {
 	if s.tray == nil || s.win == nil {
 		return
 	}
+	s.syncFullscreenWatch()
 	s.refreshTrayIcon()
-	s.win.Invalidate()
+	if s.winVisible.Load() {
+		s.win.Invalidate()
+	}
 }
 
-// refreshTrayIcon repaints the tray icon for the newest snapshot.
+// normalizeTrayState quantizes Level to the exact integer rendered by tray.Icon
+// so fractional fluctuations (e.g. 12.2% -> 12.4%) do not re-rasterize and
+// upload an identical PNG icon.
+func normalizeTrayState(st tray.State) tray.State {
+	if st.Waiting || st.Offline || st.Level < 0 {
+		st.Level = -1
+		return st
+	}
+	n := math.Round(st.Level)
+	if n < 0 {
+		n = 0
+	} else if n > 100 {
+		n = 100
+	}
+	st.Level = n
+	return st
+}
+
+// refreshTrayIcon repaints the tray icon and tooltip independently when either
+// changes for the newest snapshot.
 func (s *state) refreshTrayIcon() {
 	if s.tray == nil {
 		return
 	}
 	st, tip := s.state()
-	changed := st != s.trayState || tip != s.tooltip
-	s.trayState, s.tooltip = st, tip
-	if !changed {
-		return
+	visual := normalizeTrayState(st)
+	s.trayMu.Lock()
+	iconChanged := !s.trayReady || visual != s.trayState
+	tipChanged := !s.trayReady || tip != s.tooltip
+	s.trayReady = true
+	s.trayState, s.tooltip = visual, tip
+	s.trayMu.Unlock()
+	if iconChanged {
+		if err := s.tray.SetIcon(tray.Icon(visual), false); err != nil {
+			log.Printf("画托盘图标失败：%v", err)
+		}
 	}
-	if err := s.tray.SetIcon(tray.Icon(st), false); err != nil {
-		log.Printf("画托盘图标失败：%v", err)
+	if tipChanged {
+		s.tray.SetToolTip(tip)
 	}
-	s.tray.SetToolTip(tip)
 }
 
 // state says what the icon shows: a device's battery when there is one,

@@ -7,6 +7,8 @@ import (
 	"os"
 	"runtime"
 	"time"
+
+	"seeall/internal/core"
 )
 
 // Other systems read what Go's runtime knows: the processor count and the
@@ -23,8 +25,10 @@ type sampler struct {
 	said map[string]bool
 }
 
-func (s *sampler) init()  {}
-func (s *sampler) close() {}
+func (s *sampler) init()                         {}
+func (s *sampler) close()                        {}
+func (s *sampler) releaseIdle()                  {}
+func (s *sampler) fillProcessPaths([]core.Process) {}
 
 func (s *sampler) sample(gpuKey string) metrics {
 	return s.sampleWith(gpuKey, true)

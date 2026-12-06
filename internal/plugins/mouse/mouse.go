@@ -44,17 +44,20 @@ func (Plugin) New(env *plugin.Env) plugin.Instance { return &instance{env: env} 
 type instance struct {
 	env *plugin.Env
 
-	mu         sync.Mutex
-	readers    []*hid.Reader
-	device     string
-	frame      Frame
-	hasFrame   bool
-	lastAt     time.Time
-	staleAfter time.Duration
-	problem    string
-	started    bool
-	quit       chan struct{}
-	wg         sync.WaitGroup
+	mu               sync.Mutex
+	readers          []*hid.Reader
+	device           string
+	frame            Frame
+	hasFrame         bool
+	lastAt           time.Time
+	staleAfter       time.Duration
+	problem          string
+	publishedOffline bool
+	missCount        int
+	started          bool
+	quit             chan struct{}
+	wake             chan struct{}
+	wg               sync.WaitGroup
 }
 
 // Start implements plugin.Instance.
@@ -66,9 +69,11 @@ func (in *instance) Start() {
 	}
 	in.started = true
 	in.quit = make(chan struct{})
+	in.wake = make(chan struct{}, 1)
+	quit, wake := in.quit, in.wake
 	in.mu.Unlock()
 	in.wg.Add(1)
-	go in.loop(in.quit)
+	go in.loop(quit, wake)
 }
 
 // Stop implements plugin.Instance.
@@ -77,32 +82,91 @@ func (in *instance) Stop() {
 	quit := in.quit
 	in.started = false
 	in.quit = nil
+	in.wake = nil
 	in.mu.Unlock()
 	if quit == nil {
 		return
 	}
 	close(quit)
+	// Cancel pending overlapped reads first so read() goroutines unblock
+	// immediately, then wait for them to exit before closing OS handles.
+	in.cancelReaders()
 	in.wg.Wait()
 	in.closeReaders()
+}
+
+// SetVisible wakes receiver discovery promptly when the panel opens without an
+// active reader, instead of waiting out the idle backoff interval.
+func (in *instance) SetVisible(visible bool) {
+	if !visible {
+		return
+	}
+	in.mu.Lock()
+	needScan := len(in.readers) == 0
+	wake := in.wake
+	in.mu.Unlock()
+	if needScan && wake != nil {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	}
 }
 
 // Poll implements plugin.Instance: the host's timer republishes the last
 // frame, which keeps "2 秒前" honest even while the mouse is asleep.
 func (in *instance) Poll() { in.publish() }
 
-func (in *instance) loop(quit <-chan struct{}) {
+func (in *instance) loop(quit <-chan struct{}, wake <-chan struct{}) {
 	defer in.wg.Done()
 	in.ensureReaders()
-	ticker := time.NewTicker(3 * time.Second)
-	defer ticker.Stop()
+	timer := time.NewTimer(in.scanInterval())
+	defer timer.Stop()
 	for {
 		select {
 		case <-quit:
 			return
-		case <-ticker.C:
+		case <-wake:
 			in.ensureReaders()
+			resetTimer(timer, in.scanInterval())
+		case <-timer.C:
+			in.ensureReaders()
+			resetTimer(timer, in.scanInterval())
 		}
 	}
+}
+
+// scanInterval backs off HID enumeration so steady-state CPU/USB overhead stays
+// near zero: 30s once a receiver is attached, and 3s -> 6s -> 15s -> 30s when
+// no receiver is plugged in.
+func (in *instance) scanInterval() time.Duration {
+	in.mu.Lock()
+	hasReaders := len(in.readers) > 0
+	misses := in.missCount
+	in.mu.Unlock()
+	if hasReaders {
+		return 30 * time.Second
+	}
+	switch {
+	case misses <= 1:
+		return 3 * time.Second
+	case misses == 2:
+		return 6 * time.Second
+	case misses == 3:
+		return 15 * time.Second
+	default:
+		return 30 * time.Second
+	}
+}
+
+func resetTimer(t *time.Timer, d time.Duration) {
+	if !t.Stop() {
+		select {
+		case <-t.C:
+		default:
+		}
+	}
+	t.Reset(d)
 }
 
 // ensureReaders finds the battery channels on every receiver plugged in and
@@ -170,13 +234,17 @@ func (in *instance) ensureReaders() {
 
 	in.mu.Lock()
 	count := len(in.readers)
+	if count > 0 {
+		in.missCount = 0
+		in.publishedOffline = false
+	} else {
+		in.missCount++
+		in.hasFrame = false
+	}
 	in.mu.Unlock()
 	if count > 0 {
 		return
 	}
-	in.mu.Lock()
-	in.hasFrame = false
-	in.mu.Unlock()
 	if openErr != nil {
 		in.fail(fmt.Sprintf("打不开鼠标的电量通道：%v", openErr))
 		return
@@ -199,8 +267,16 @@ func (in *instance) read(reader *hid.Reader, name string) {
 		default:
 		}
 
-		report, err := reader.Read(500 * time.Millisecond)
+		// Stop() cancels pending overlapped I/O via closeReaders(), so a 5s
+		// wait keeps idle wakeups minimal without delaying shutdown.
+		report, err := reader.Read(5 * time.Second)
 		if err != nil {
+			in.mu.Lock()
+			stopping := in.quit == nil
+			in.mu.Unlock()
+			if stopping {
+				return
+			}
 			in.fail(fmt.Sprintf("读取中断：%v", err))
 			in.dropReader(reader)
 			return
@@ -249,12 +325,25 @@ func (in *instance) dropReader(reader *hid.Reader) {
 func (in *instance) fail(text string) {
 	in.mu.Lock()
 	changed := in.problem != text
+	needPublish := changed || !in.publishedOffline
 	in.problem = text
+	in.publishedOffline = true
 	in.mu.Unlock()
 	if changed {
 		in.env.Logf("mouse: %s", text)
 	}
-	in.publish()
+	if needPublish {
+		in.publish()
+	}
+}
+
+func (in *instance) cancelReaders() {
+	in.mu.Lock()
+	readers := append([]*hid.Reader(nil), in.readers...)
+	in.mu.Unlock()
+	for _, r := range readers {
+		r.Cancel()
+	}
 }
 
 func (in *instance) closeReaders() {

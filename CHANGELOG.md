@@ -81,6 +81,10 @@
   - **详情页、设置页与迷你悬浮条统一**：详情页将主读数、平滑趋势图与三联统计合为一张通透卡片，电源模式与多机切换采用 iOS/macOS 分段控件；设置页采用卡外小标题 + 分组白/灰卡片；迷你悬浮条支持浅/深双色并均匀排布五项等宽数字。
 - **异常态配色联动与卡片细节**：读数进入警告/危险档时，卡片图标、折线/进度条、徽标与健康分胶囊
   同步切换琥珀/红色；仪表盘卡片补 1px 细描边，数字与字母单位留 2 DIP 间距。
+- **极致低资源占用优化**（托盘隐藏稳态实测：CPU 降至 ~0%，物理内存工作集 152 MB → 13.3 MB，私有内存 177 MB → 86.1 MB，线程 95 → 26，句柄 1293 → 822）：
+  - **渲染与空闲回收**：默认启用 MyGo 软件光栅渲染（保留 `MYGO_GPU` 环境变量覆盖），避免向后台托盘进程常驻映射 NVIDIA/显卡用户态 D3D11 驱动与数十条驱动线程，同时激活 MyGo 2 秒空闲帧缓冲自动释放；限制 `GOMAXPROCS` 不超过 2、`GOGC=35`；窗口隐藏时跳过 `Invalidate()` 并在 3 秒后执行 `runtime.GC()` + `debug.FreeOSMemory()` + `SetProcessWorkingSetSize(-1, -1)` 归还空闲物理页；
+  - **本机采样内核重写**：进程榜从 `Toolhelp32` + 逐进程 `OpenProcess`（~1500 次 syscall）改用单次 `NtQuerySystemInformation(SystemProcessInformation)` 复用缓冲，并仅对 Top 24 合并行按 PID 缓存可执行路径；PDH 复用字节缓冲并在 UTF-16 切片原地解析 GPU LUID；网络状态直接从单次 `GetAdaptersAddresses` 链表提取 IPv4 去掉二次全量枚举；隐藏态采样降频为 5 秒并跳过磁盘温度 IOCTL、电池实时功率与非必要 NVML（静默开机自启不再提前加载 `nvml.dll`）；
+  - **外设、网络与托盘零空转**：`hid.Enumerate` 先按属性与 UsagePage 过滤再读取 USB 字符串描述符，`mouse` 延长读超时、采用扫描退避并在退出时通过 `CancelIoEx` 毫秒级解除阻塞；`bluetooth` 仅枚举 `BTHENUM / BTHLE / BTHLEDEVICE` 蓝牙栈并按可见性动态降频、无变化不重复发布；`servers` 与 `services` 未配置目标时彻底停掉定时器；全屏监听仅在迷你悬浮条且开启自动隐藏时运行；托盘图标按显示整数百分比与 Tooltip 独立去重。
 - **隐藏态省电节流**：面板隐藏时跳过每 2 秒的全机进程枚举，窗口重新显示瞬间立即补采。
 
 ### 修复

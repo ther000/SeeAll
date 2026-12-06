@@ -82,15 +82,16 @@ func (Plugin) New(env *plugin.Env) plugin.Instance {
 }
 
 type instance struct {
-	env     *plugin.Env
-	probe   func(context.Context, Target) Result
-	mu      sync.Mutex
-	started bool
-	ctx     context.Context
-	cancel  context.CancelFunc
-	wake    chan struct{}
-	wg      sync.WaitGroup
-	lastLog string
+	env            *plugin.Env
+	probe          func(context.Context, Target) Result
+	mu             sync.Mutex
+	started        bool
+	publishedEmpty bool
+	ctx            context.Context
+	cancel         context.CancelFunc
+	wake           chan struct{}
+	wg             sync.WaitGroup
+	lastLog        string
 }
 
 // Start implements plugin.Instance.
@@ -110,20 +111,51 @@ func (in *instance) Start() {
 
 	go func() {
 		defer in.wg.Done()
-		in.runOnce(ctx)
-		ticker := time.NewTicker(pollInterval)
-		defer ticker.Stop()
+		hasTargets := in.runOnce(ctx)
+		timer := time.NewTimer(pollInterval)
+		defer timer.Stop()
+		if !hasTargets {
+			stopTimer(timer)
+		}
 		for {
+			var tick <-chan time.Time
+			if hasTargets {
+				tick = timer.C
+			}
 			select {
 			case <-ctx.Done():
 				return
 			case <-wake:
-				in.runOnce(ctx)
-			case <-ticker.C:
-				in.runOnce(ctx)
+				hasTargets = in.runOnce(ctx)
+				if hasTargets {
+					resetTimer(timer, pollInterval)
+				} else {
+					stopTimer(timer)
+				}
+			case <-tick:
+				hasTargets = in.runOnce(ctx)
+				if hasTargets {
+					resetTimer(timer, pollInterval)
+				} else {
+					stopTimer(timer)
+				}
 			}
 		}
 	}()
+}
+
+func stopTimer(t *time.Timer) {
+	if !t.Stop() {
+		select {
+		case <-t.C:
+		default:
+		}
+	}
+}
+
+func resetTimer(t *time.Timer, d time.Duration) {
+	stopTimer(t)
+	t.Reset(d)
 }
 
 // Stop implements plugin.Instance.
@@ -161,20 +193,29 @@ func (in *instance) Poll() {
 	in.runOnce(context.Background())
 }
 
-func (in *instance) runOnce(parent context.Context) {
+func (in *instance) runOnce(parent context.Context) bool {
 	if parent.Err() != nil {
-		return
+		return false
 	}
 	raw := strings.TrimSpace(in.env.Settings().Get("targets"))
 	targets := ParseTargets(raw)
 	if len(targets) == 0 {
-		in.env.Publish(core.Snapshot{
-			At:      time.Now(),
-			Status:  core.StatusOffline,
-			Primary: "online",
-		})
-		return
+		in.mu.Lock()
+		alreadyEmpty := in.publishedEmpty
+		in.publishedEmpty = true
+		in.mu.Unlock()
+		if !alreadyEmpty {
+			in.env.Publish(core.Snapshot{
+				At:      time.Now(),
+				Status:  core.StatusOffline,
+				Primary: "online",
+			})
+		}
+		return false
 	}
+	in.mu.Lock()
+	in.publishedEmpty = false
+	in.mu.Unlock()
 
 	ctx, cancel := context.WithTimeout(parent, probeTimeout+500*time.Millisecond)
 	defer cancel()
@@ -190,7 +231,7 @@ func (in *instance) runOnce(parent context.Context) {
 	}
 	wg.Wait()
 	if parent.Err() != nil {
-		return
+		return true
 	}
 
 	snap := snapshotFor(results, time.Now())
@@ -208,6 +249,7 @@ func (in *instance) runOnce(parent context.Context) {
 		in.mu.Unlock()
 	}
 	in.env.Publish(snap)
+	return true
 }
 
 // ParseTargets splits a comma/semicolon/whitespace-separated target list into
@@ -280,6 +322,16 @@ func normalizeTarget(name, raw string) (Target, bool) {
 	return Target{}, false
 }
 
+var probeHTTPClient = &http.Client{
+	Timeout: probeTimeout,
+	CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 3 {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	},
+}
+
 func probeTarget(ctx context.Context, t Target) Result {
 	start := time.Now()
 	if t.IsTCP {
@@ -293,15 +345,7 @@ func probeTarget(ctx context.Context, t Target) Result {
 		return Result{Target: t, OK: true, RTTMs: rtt, Status: "TCP"}
 	}
 
-	client := &http.Client{
-		Timeout: probeTimeout,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 3 {
-				return http.ErrUseLastResponse
-			}
-			return nil
-		},
-	}
+	client := probeHTTPClient
 	req, err := http.NewRequestWithContext(ctx, http.MethodHead, t.Addr, nil)
 	if err != nil {
 		return Result{Target: t, OK: false, RTTMs: -1, Status: "无效地址"}

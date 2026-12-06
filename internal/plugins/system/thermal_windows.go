@@ -39,17 +39,17 @@ func (s *sampler) sampleTemp(m *metrics) {
 	if s.thermal == nil {
 		return
 	}
-	for _, zone := range s.perf.instanceValues(s.thermal) {
-		celsius := zone.Value - 273.15
+	s.perf.forEachInstance(s.thermal, func(_ []uint16, value float64) {
+		celsius := value - 273.15
 		// A zone that is not really measured reports zero, or a kelvin value
 		// no computer runs at: the firmware's placeholder is not a reading.
 		if celsius < 0 || celsius > 125 {
-			continue
+			return
 		}
 		if !m.HasTemp || celsius > m.TempC {
 			m.HasTemp, m.TempC = true, celsius
 		}
-	}
+	})
 	if m.HasTemp {
 		s.sayClear("temp")
 		return

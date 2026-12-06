@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"seeall/internal/core"
+	"seeall/internal/plugin"
 )
 
 func TestParseTargets(t *testing.T) {
@@ -95,5 +96,26 @@ func TestSnapshotAllUpAndPartialDown(t *testing.T) {
 	}
 	if !strings.Contains(downSnap.Title, "NAS") {
 		t.Errorf("partial-down title = %q, want NAS named", downSnap.Title)
+	}
+}
+
+func TestEmptyTargetsPublishesOnceAndReportsIdle(t *testing.T) {
+	m := Manifest()
+	env := plugin.NewEnv("services", m, plugin.NewSettings(m.Settings))
+	publishes := 0
+	env.SetPublishHook(func(string, core.Snapshot) { publishes++ })
+
+	in := &instance{env: env, probe: func(context.Context, Target) Result {
+		t.Fatal("probe must not run with empty targets")
+		return Result{}
+	}}
+	if in.runOnce(context.Background()) {
+		t.Fatal("empty targets reported active")
+	}
+	if in.runOnce(context.Background()) {
+		t.Fatal("second empty runOnce reported active")
+	}
+	if publishes != 1 {
+		t.Fatalf("empty targets published %d times, want 1", publishes)
 	}
 }

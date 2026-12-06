@@ -1,10 +1,12 @@
 package main
 
 import (
+	"image/color"
 	"testing"
 
 	"seeall/internal/app"
 	"seeall/internal/core"
+	"seeall/internal/tray"
 )
 
 func TestTrayMetricModes(t *testing.T) {
@@ -172,5 +174,23 @@ func TestTrayAlertOverrideTakesPriority(t *testing.T) {
 	st, ok = trayMetric(h.Instances(), app.TrayCPU, true, true)
 	if !ok || st.Level != 96 {
 		t.Fatalf("server critical alert takeover = (%+v, %v), want level 96", st, ok)
+	}
+}
+
+func TestNormalizeTrayStateDeduplicatesFractionalLevels(t *testing.T) {
+	c := color.NRGBA{R: 0x34, G: 0xD3, B: 0x99, A: 255}
+	a := normalizeTrayState(tray.State{Level: 12.1, Color: c, Dark: true})
+	b := normalizeTrayState(tray.State{Level: 12.4, Color: c, Dark: true})
+	d := normalizeTrayState(tray.State{Level: 12.6, Color: c, Dark: true})
+	if a != b {
+		t.Fatalf("12.1 and 12.4 normalized differently: %+v vs %+v", a, b)
+	}
+	if a == d || d.Level != 13 {
+		t.Fatalf("12.6 normalized to %+v, want level 13 distinct from %+v", d, a)
+	}
+	offA := normalizeTrayState(tray.State{Level: 50, Offline: true, Dark: true})
+	offB := normalizeTrayState(tray.State{Level: 0, Offline: true, Dark: true})
+	if offA != offB || offA.Level != -1 {
+		t.Fatalf("offline states normalized to %+v vs %+v, want identical Level=-1", offA, offB)
 	}
 }

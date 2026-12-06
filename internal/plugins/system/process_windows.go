@@ -3,196 +3,188 @@
 package system
 
 import (
+	"errors"
 	"syscall"
 	"time"
 	"unsafe"
 
+	"golang.org/x/sys/windows"
+
 	"seeall/internal/core"
 )
 
-// The programs the machine is running, through toolhelp32 and psapi. The
-// dashboard's bottom card wants the five holding the most memory, with the
-// share of the processor each is using.
-
-var psapi = syscall.NewLazyDLL("psapi.dll")
+// The programs the machine is running, through NtQuerySystemInformation
+// (SystemProcessInformation). One syscall returns every process's PID, image
+// name, working set, and cumulative kernel+user CPU time with zero per-process
+// OpenProcess handles; full executable paths are queried lazily and cached per
+// PID only for the handful of programs kept for the dashboard.
 
 var (
-	procCreateToolhelp32Snapshot = kernel32.NewProc("CreateToolhelp32Snapshot")
-	procProcess32FirstW          = kernel32.NewProc("Process32FirstW")
-	procProcess32NextW           = kernel32.NewProc("Process32NextW")
-	procOpenProcess              = kernel32.NewProc("OpenProcess")
+	procOpenProcess                = kernel32.NewProc("OpenProcess")
 	procCloseHandle                = kernel32.NewProc("CloseHandle")
-	procGetProcessTimes            = kernel32.NewProc("GetProcessTimes")
 	procQueryFullProcessImageNameW = kernel32.NewProc("QueryFullProcessImageNameW")
-	procGetProcessMemoryInfo       = psapi.NewProc("GetProcessMemoryInfo")
 )
 
 const (
-	th32csSnapProcess              = 0x00000002
 	invalidHandleValue             = ^uintptr(0)
 	processQueryLimitedInformation = 0x1000
 	processQueryInformation        = 0x0400
-	processVMRead                  = 0x0010
+	// initialSysProcBuf holds a typical desktop's process table on the first call.
+	initialSysProcBuf = 256 * 1024
 )
 
-// processEntry32 is PROCESSENTRY32W.
-type processEntry32 struct {
-	Size            uint32
-	CntUsage        uint32
-	ProcessID       uint32
-	DefaultHeapID   uintptr
-	ModuleID        uint32
-	CntThreads      uint32
-	ParentProcessID uint32
-	PriClassBase    int32
-	Flags           uint32
-	ExeFile         [260]uint16
-}
-
-// processMemoryCounters is PROCESS_MEMORY_COUNTERS.
-type processMemoryCounters struct {
-	Cb                         uint32
-	PageFaultCount             uint32
-	PeakWorkingSetSize         uintptr
-	WorkingSetSize             uintptr
-	QuotaPeakPagedPoolUsage    uintptr
-	QuotaPagedPoolUsage        uintptr
-	QuotaPeakNonPagedPoolUsage uintptr
-	QuotaNonPagedPoolUsage     uintptr
-	PagefileUsage              uintptr
-	PeakPagefileUsage          uintptr
-}
-
 // processSampler remembers how much processor time each program had used at
-// the last sample: a process's CPU share is a rate, and a rate needs two reads
-// of the same counter, a known time apart.
+// the last sample and reuses the NtQuerySystemInformation buffer across ticks.
 type processSampler struct {
-	prev  map[uint32]uint64
-	at    time.Time
-	cores float64
+	prev    map[uint32]uint64
+	paths   map[uint32]string
+	at      time.Time
+	cores   float64
+	buf     []byte
+	pathBuf [1024]uint16
 }
 
-// sample lists the programs running now with what each is costing. A program
-// that cannot be opened is left out rather than listed at zero: Windows
-// refuses to open protected and elevated processes, and a row saying "System
-// 0 MB" would be a lie about a program that is very much using memory.
+// release drops large scratch buffers and cached PID paths when the panel
+// hides so idle memory returns to the OS.
+func (p *processSampler) release() {
+	p.buf = nil
+	p.paths = nil
+	p.prev = nil
+	p.at = time.Time{}
+}
+
+// sample lists the programs running now with what each is costing.
 func (p *processSampler) sample(now time.Time) []core.Process {
-	ids, names, ok := snapshotProcesses()
-	if !ok || len(ids) == 0 {
+	data, ok := p.querySystemProcesses()
+	if !ok || len(data) == 0 {
 		return nil
 	}
+
 	elapsed := now.Sub(p.at).Seconds()
 	// A sample taken milliseconds after the last one turns the smallest jitter
 	// in a process's clock into a huge percentage, so the share is only
 	// measured over an interval worth dividing by: the Refresh button can be
 	// pressed twice in a row.
 	measurable := elapsed >= 0.1 && p.cores > 0
-	out := make([]core.Process, 0, len(ids))
-	next := make(map[uint32]uint64, len(ids))
-	for i, pid := range ids {
-		handle, err := openProcess(pid)
-		if err != nil {
-			continue
-		}
-		memory, hasMemory := processMemory(handle)
-		cpuTime, hasCPU := processCPUTime(handle)
-		exePath := processImagePath(handle)
-		closeHandle(handle)
-		if !hasMemory || !hasCPU {
-			continue
-		}
-		next[pid] = cpuTime
-		proc := core.Process{
-			Name:  names[i],
-			Mem:   memory,
-			Count: 1,
-			PID:   pid,
-			Path:  exePath,
-		}
-		if previous, seen := p.prev[pid]; seen && measurable {
-			// GetProcessTimes counts in 100 nanosecond units, and the share
-			// is of the whole machine: a program on one core of sixteen
-			// busy ones is at 6%, not 100%.
-			used := float64(cpuTime-previous) / 1e7
-			proc.CPU = clampPercent(100 * used / elapsed / p.cores)
-		}
-		out = append(out, proc)
+
+	capHint := len(p.prev)
+	if capHint < 64 {
+		capHint = 128
 	}
+	out := make([]core.Process, 0, capHint)
+	next := make(map[uint32]uint64, capHint)
+
+	offset := uintptr(0)
+	for {
+		if offset+unsafe.Sizeof(windows.SYSTEM_PROCESS_INFORMATION{}) > uintptr(len(data)) {
+			break
+		}
+		spi := (*windows.SYSTEM_PROCESS_INFORMATION)(unsafe.Pointer(&data[offset]))
+		pid := uint32(spi.UniqueProcessID)
+		if pid != 0 && spi.WorkingSetSize > 0 && spi.ImageName.Length > 0 && spi.ImageName.Buffer != nil {
+			cpuTime := uint64(spi.KernelTime) + uint64(spi.UserTime)
+			next[pid] = cpuTime
+			proc := core.Process{
+				Name:  spi.ImageName.String(),
+				Mem:   float64(spi.WorkingSetSize),
+				Count: 1,
+				PID:   pid,
+			}
+			if previous, seen := p.prev[pid]; seen && measurable && cpuTime >= previous {
+				// NT kernel/user times count in 100 nanosecond units, and the share
+				// is of the whole machine: a program on one core of sixteen
+				// busy ones is at 6%, not 100%.
+				used := float64(cpuTime-previous) / 1e7
+				proc.CPU = clampPercent(100 * used / elapsed / p.cores)
+			}
+			out = append(out, proc)
+		}
+		if spi.NextEntryOffset == 0 {
+			break
+		}
+		offset += uintptr(spi.NextEntryOffset)
+	}
+
+	// Evict exited PIDs from the cached path map so it never grows unbounded.
+	for pid := range p.paths {
+		if _, alive := next[pid]; !alive {
+			delete(p.paths, pid)
+		}
+	}
+
 	p.prev, p.at = next, now
 	return out
 }
 
-// snapshotProcesses lists every process the machine has, with the name it
-// runs under.
-func snapshotProcesses() (ids []uint32, names []string, ok bool) {
-	snapshot, _, _ := procCreateToolhelp32Snapshot.Call(th32csSnapProcess, 0)
-	if snapshot == 0 || snapshot == invalidHandleValue {
-		return nil, nil, false
+// fillPaths resolves executable paths only for the merged top rows shown in the
+// dashboard/detail view, caching results by PID across samples.
+func (p *processSampler) fillPaths(procs []core.Process) {
+	if len(procs) == 0 {
+		return
 	}
-	defer procCloseHandle.Call(snapshot)
-
-	var entry processEntry32
-	entry.Size = uint32(unsafe.Sizeof(entry))
-	first, _, _ := procProcess32FirstW.Call(snapshot, uintptr(unsafe.Pointer(&entry)))
-	if first == 0 {
-		return nil, nil, false
+	if p.paths == nil {
+		p.paths = make(map[uint32]string, len(procs))
 	}
-	for {
-		// The idle pseudo-process is not a program and cannot be opened.
-		if entry.ProcessID != 0 {
-			ids = append(ids, entry.ProcessID)
-			names = append(names, syscall.UTF16ToString(entry.ExeFile[:]))
+	for i := range procs {
+		if procs[i].Path != "" || procs[i].PID == 0 {
+			continue
 		}
-		entry.Size = uint32(unsafe.Sizeof(entry))
-		next, _, _ := procProcess32NextW.Call(snapshot, uintptr(unsafe.Pointer(&entry)))
-		if next == 0 {
-			break
+		if cached, ok := p.paths[procs[i].PID]; ok {
+			procs[i].Path = cached
+			continue
+		}
+		path := p.lookupImagePath(procs[i].PID)
+		p.paths[procs[i].PID] = path
+		procs[i].Path = path
+	}
+}
+
+func (p *processSampler) querySystemProcesses() ([]byte, bool) {
+	if len(p.buf) < initialSysProcBuf {
+		p.buf = make([]byte, initialSysProcBuf)
+	}
+	for attempt := 0; attempt < 6; attempt++ {
+		var retLen uint32
+		err := windows.NtQuerySystemInformation(
+			windows.SystemProcessInformation,
+			unsafe.Pointer(&p.buf[0]),
+			uint32(len(p.buf)),
+			&retLen,
+		)
+		if err == nil {
+			if retLen == 0 || int(retLen) > len(p.buf) {
+				return p.buf, true
+			}
+			return p.buf[:retLen], true
+		}
+		if !errors.Is(err, windows.STATUS_INFO_LENGTH_MISMATCH) {
+			return nil, false
+		}
+		need := int(retLen) + 32*1024
+		if need <= len(p.buf) {
+			need = len(p.buf) * 2
+		}
+		p.buf = make([]byte, need)
+	}
+	return nil, false
+}
+
+func (p *processSampler) lookupImagePath(pid uint32) string {
+	handle, _, _ := procOpenProcess.Call(processQueryLimitedInformation, 0, uintptr(pid))
+	if handle == 0 {
+		handle, _, _ = procOpenProcess.Call(processQueryInformation, 0, uintptr(pid))
+		if handle == 0 {
+			return ""
 		}
 	}
-	return ids, names, true
-}
+	defer procCloseHandle.Call(handle)
 
-// openProcess opens a process with as little access as the two queries need:
-// the limited access right reaches more of a machine's programs, and the fuller
-// one is the fallback for systems that do not have it.
-func openProcess(pid uint32) (uintptr, error) {
-	handle, _, err := procOpenProcess.Call(processQueryLimitedInformation|processVMRead, 0, uintptr(pid))
-	if handle != 0 {
-		return handle, nil
+	size := uint32(len(p.pathBuf))
+	if ok, _, _ := procQueryFullProcessImageNameW.Call(handle, 0,
+		uintptr(unsafe.Pointer(&p.pathBuf[0])), uintptr(unsafe.Pointer(&size))); ok == 0 || size == 0 {
+		return ""
 	}
-	handle, _, err = procOpenProcess.Call(processQueryInformation|processVMRead, 0, uintptr(pid))
-	if handle != 0 {
-		return handle, nil
-	}
-	return 0, err
-}
-
-// processMemory reads a process's working set: the memory it currently holds,
-// which is the number Task Manager's Processes tab sorts by.
-func processMemory(handle uintptr) (float64, bool) {
-	var counters processMemoryCounters
-	counters.Cb = uint32(unsafe.Sizeof(counters))
-	if ok, _, _ := procGetProcessMemoryInfo.Call(handle,
-		uintptr(unsafe.Pointer(&counters)), uintptr(counters.Cb)); ok == 0 {
-		return 0, false
-	}
-	return float64(counters.WorkingSetSize), true
-}
-
-// processCPUTime reads how much processor time a process has used since it
-// started, kernel and user together, in 100 nanosecond units.
-func processCPUTime(handle uintptr) (uint64, bool) {
-	var created, exited, kernel, user syscall.Filetime
-	if ok, _, _ := procGetProcessTimes.Call(handle,
-		uintptr(unsafe.Pointer(&created)), uintptr(unsafe.Pointer(&exited)),
-		uintptr(unsafe.Pointer(&kernel)), uintptr(unsafe.Pointer(&user))); ok == 0 {
-		return 0, false
-	}
-	return filetimeTicks(kernel) + filetimeTicks(user), true
-}
-
-func filetimeTicks(ft syscall.Filetime) uint64 {
-	return uint64(ft.HighDateTime)<<32 | uint64(ft.LowDateTime)
+	return syscall.UTF16ToString(p.pathBuf[:size])
 }
 
 func closeHandle(handle uintptr) {
@@ -209,4 +201,8 @@ func processImagePath(handle uintptr) string {
 		return ""
 	}
 	return syscall.UTF16ToString(buf[:size])
+}
+
+func filetimeTicks(ft syscall.Filetime) uint64 {
+	return uint64(ft.HighDateTime)<<32 | uint64(ft.LowDateTime)
 }

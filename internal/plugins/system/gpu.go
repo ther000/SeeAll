@@ -35,6 +35,53 @@ func parseLuid(name string) (uint64, bool) {
 	return high<<32 | low, true
 }
 
+// parseLuidUTF16 extracts the same adapter LUID directly from a UTF-16 PDH
+// instance name without allocating a Go string.
+func parseLuidUTF16(name []uint16) (uint64, bool) {
+	// "luid_0x" (7) + 8 hex + "_0x" (3) + 8 hex = 26 UTF-16 code units.
+	const need = 26
+	if len(name) < need {
+		return 0, false
+	}
+	for i := 0; i <= len(name)-need; i++ {
+		if name[i] != 'l' || name[i+1] != 'u' || name[i+2] != 'i' || name[i+3] != 'd' ||
+			name[i+4] != '_' || name[i+5] != '0' || name[i+6] != 'x' {
+			continue
+		}
+		rest := name[i+7:]
+		if rest[8] != '_' || rest[9] != '0' || rest[10] != 'x' {
+			return 0, false
+		}
+		high, okH := parseHex8UTF16(rest[0:8])
+		low, okL := parseHex8UTF16(rest[11:19])
+		if !okH || !okL {
+			return 0, false
+		}
+		return high<<32 | low, true
+	}
+	return 0, false
+}
+
+func parseHex8UTF16(s []uint16) (uint64, bool) {
+	var v uint64
+	for i := 0; i < 8; i++ {
+		c := s[i]
+		var d uint64
+		switch {
+		case c >= '0' && c <= '9':
+			d = uint64(c - '0')
+		case c >= 'a' && c <= 'f':
+			d = uint64(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			d = uint64(c-'A') + 10
+		default:
+			return 0, false
+		}
+		v = (v << 4) | d
+	}
+	return v, true
+}
+
 // shortGPUName drops what a narrow row does not need: the trademark marks and
 // the vendor word in front of the model.
 func shortGPUName(name string) string {

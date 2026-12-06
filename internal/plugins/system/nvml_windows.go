@@ -38,14 +38,18 @@ type nvmlClient struct {
 	dll     *syscall.LazyDLL
 	devices []nvmlDevice
 
-	procInit      *syscall.LazyProc
-	procShutdown  *syscall.LazyProc
-	procCount     *syscall.LazyProc
-	procByIndex   *syscall.LazyProc
-	procName      *syscall.LazyProc
-	procTemp      *syscall.LazyProc
-	procPower     *syscall.LazyProc
-	procFanSpeed  *syscall.LazyProc
+	matchedKey    string
+	matchedHandle uintptr
+	matchedOK     bool
+
+	procInit     *syscall.LazyProc
+	procShutdown *syscall.LazyProc
+	procCount    *syscall.LazyProc
+	procByIndex  *syscall.LazyProc
+	procName     *syscall.LazyProc
+	procTemp     *syscall.LazyProc
+	procPower    *syscall.LazyProc
+	procFanSpeed *syscall.LazyProc
 }
 
 func (n *nvmlClient) init() {
@@ -110,6 +114,9 @@ func (n *nvmlClient) close() {
 	}
 	n.ready = false
 	n.devices = nil
+	n.matchedKey = ""
+	n.matchedHandle = 0
+	n.matchedOK = false
 	if n.procShutdown != nil && n.procShutdown.Find() == nil {
 		n.procShutdown.Call()
 	}
@@ -123,15 +130,21 @@ func (n *nvmlClient) sample(card gpuAdapter) (nvmlTelemetry, bool) {
 	if !n.ready || len(n.devices) == 0 {
 		return nvmlTelemetry{}, false
 	}
-	names := make([]string, len(n.devices))
-	for i, d := range n.devices {
-		names[i] = d.name
+	if n.matchedKey != card.Name || !n.matchedOK {
+		names := make([]string, len(n.devices))
+		for i, d := range n.devices {
+			names[i] = d.name
+		}
+		idx, ok := matchNVMLIndex(card.Name, names)
+		n.matchedKey = card.Name
+		n.matchedOK = ok
+		if !ok {
+			n.matchedHandle = 0
+			return nvmlTelemetry{}, false
+		}
+		n.matchedHandle = n.devices[idx].handle
 	}
-	idx, ok := matchNVMLIndex(card.Name, names)
-	if !ok {
-		return nvmlTelemetry{}, false
-	}
-	h := n.devices[idx].handle
+	h := n.matchedHandle
 	var out nvmlTelemetry
 
 	if n.procTemp.Find() == nil {

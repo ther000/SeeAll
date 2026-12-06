@@ -1,6 +1,9 @@
 package system
 
-import "testing"
+import (
+	"testing"
+	"unicode/utf16"
+)
 
 // TestParseLuidReadsTheAdapterFromACounterName is the whole reason the page
 // knows which card a counter is about: the names come from Windows, and a slip
@@ -22,6 +25,10 @@ func TestParseLuidReadsTheAdapterFromACounterName(t *testing.T) {
 		got, ok := parseLuid(c.name)
 		if ok != c.ok || got != c.want {
 			t.Errorf("parseLuid(%q) = %#x, %v; want %#x, %v", c.name, got, ok, c.want, c.ok)
+		}
+		got16, ok16 := parseLuidUTF16(utf16.Encode([]rune(c.name)))
+		if ok16 != c.ok || got16 != c.want {
+			t.Errorf("parseLuidUTF16(%q) = %#x, %v; want %#x, %v", c.name, got16, ok16, c.want, c.ok)
 		}
 	}
 }

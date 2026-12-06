@@ -68,6 +68,10 @@ type Host struct {
 	// per-user folder. It is off unless the app asks: a host pointed at any
 	// other folder — a test's temporary one — must see only what is there.
 	adoptLegacy bool
+	// initialHidden tells Load that the app is launching quietly into the tray
+	// (e.g. open-at-login), so visibility-aware plugins start in hidden mode
+	// without doing full-dashboard work on their initial sample.
+	initialHidden bool
 
 	// OnChange runs after a snapshot or a setting changes, on the goroutine
 	// that changed it. The UI sets it to repaint.
@@ -185,9 +189,16 @@ func (h *Host) start(p plugin.Plugin, name string, values map[string]string) *In
 	h.mu.Lock()
 	h.instances = append(h.instances, in)
 	h.byID[m.ID] = in
+	visible := !h.initialHidden
+	mini := h.saved.UI.MiniMode
 	h.mu.Unlock()
 
 	if in.monitor != nil {
+		if ps, ok := in.monitor.(panelStateAware); ok {
+			ps.SetPanelState(visible, mini)
+		} else if v, ok := in.monitor.(visibilityAware); ok {
+			v.SetVisible(visible && !mini)
+		}
 		in.monitor.Start()
 	}
 	h.save()
@@ -218,11 +229,28 @@ type visibilityAware interface {
 	SetVisible(bool)
 }
 
-// SetVisible tells plugins whether the panel window is currently shown.
+// panelStateAware is an optional richer visibility hook for plugins that
+// distinguish the full dashboard, the compact mini HUD, and the hidden state.
+type panelStateAware interface {
+	SetPanelState(visible, mini bool)
+}
+
+// SetVisible tells plugins whether the full panel window is currently shown.
 func (h *Host) SetVisible(visible bool) {
+	h.SetPanelState(visible, false)
+}
+
+// SetPanelState tells plugins whether the window is visible and whether it is
+// currently collapsed into the floating mini HUD bar.
+func (h *Host) SetPanelState(visible, mini bool) {
+	fullVisible := visible && !mini
 	for _, in := range h.Instances() {
+		if ps, ok := in.monitor.(panelStateAware); ok {
+			ps.SetPanelState(visible, mini)
+			continue
+		}
 		if v, ok := in.monitor.(visibilityAware); ok {
-			v.SetVisible(visible)
+			v.SetVisible(fullVisible)
 		}
 	}
 }
@@ -343,6 +371,10 @@ var userConfigDir = os.UserConfigDir
 // a build that kept its files in the per-user folder. Only the real app calls
 // it: a host made for a test must not read the machine's own settings.
 func (h *Host) AdoptLegacySettings() { h.adoptLegacy = true }
+
+// SetInitialHidden configures whether plugins should start in hidden mode when
+// Load starts them (used for quiet open-at-login launches).
+func (h *Host) SetInitialHidden(hidden bool) { h.initialHidden = hidden }
 
 // adoptLegacyState reads the settings a build that kept its files in the
 // per-user folder left there, and marks that file as taken.

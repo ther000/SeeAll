@@ -3,7 +3,9 @@
 package system
 
 import (
+	"fmt"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -31,6 +33,9 @@ const (
 
 // inventory is what the machine is, as opposed to what it is doing.
 type inventory struct {
+	// Hostname and Platform are static for the lifetime of the process.
+	Hostname string
+	Platform string
 	// CPUName is the processor as the firmware names it.
 	CPUName string
 	// BaseMHz is the clock the processor booted at: the performance counter
@@ -39,9 +44,13 @@ type inventory struct {
 	// OSName is "Windows 11 24H2", or "" when the registry cannot be read.
 	OSName string
 	// Drive names the volume Windows is installed on, "C:", and DrivePath is
-	// the path that volume is addressed by.
-	Drive     string
-	DrivePath string
+	// the path that volume is addressed by. DriveUTF16 and DriveLabel are
+	// resolved once so per-sample free-space checks skip UTF-16 conversion and
+	// GetVolumeInformationW.
+	Drive      string
+	DrivePath  string
+	DriveUTF16 *uint16
+	DriveLabel string
 	// BatteryHealth is the charge the battery holds as a share of the
 	// capacity it was built with; HasBatteryHealth is false on a machine
 	// without a battery that reports both numbers.
@@ -55,8 +64,10 @@ type inventory struct {
 // readInventory reads what the machine says about itself.
 func readInventory() inventory {
 	inv := inventory{
-		CPUName: regString(processorKey, "ProcessorNameString"),
-		BaseMHz: float64(regDword(processorKey, "~MHz")),
+		Hostname: hostname(),
+		Platform: fmt.Sprintf("Windows · %s/%s", runtime.GOOS, runtime.GOARCH),
+		CPUName:  regString(processorKey, "ProcessorNameString"),
+		BaseMHz:  float64(regDword(processorKey, "~MHz")),
 	}
 
 	family := regString(windowsKey, "ProductName")
@@ -78,6 +89,10 @@ func readInventory() inventory {
 		drive = "C:"
 	}
 	inv.Drive, inv.DrivePath = drive, drive+`\`
+	if p, err := syscall.UTF16PtrFromString(inv.DrivePath); err == nil {
+		inv.DriveUTF16 = p
+		inv.DriveLabel = volumeLabelUTF16(p)
+	}
 
 	bmeta := batteryMetadata()
 	inv.BatteryHealth, inv.HasBatteryHealth = bmeta.Health, bmeta.HasHealth

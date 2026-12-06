@@ -79,34 +79,56 @@ var (
 	}
 )
 
-func scanDevices() ([]Device, error) {
-	h, _, err := procSetupDiGetClassDevsW.Call(0, 0, 0, uintptr(digcfAllClasses|digcfPresent))
-	if h == 0 || h == ^uintptr(0) {
-		return nil, err
-	}
-	defer procSetupDiDestroyDeviceInfoLst.Call(h)
+// bluetoothEnumerators restricts SetupDi enumeration to Windows Bluetooth PnP
+// stacks (Classic HFP + BLE GATT) instead of walking all 200+ unrelated PCI,
+// ACPI, storage, and USB devices on every poll.
+var bluetoothEnumerators = []string{"BTHENUM", "BTHLE", "BTHLEDEVICE"}
 
+func scanDevices() ([]Device, error) {
 	var out []Device
-	for idx := uint32(0); ; idx++ {
-		var info spDevinfoData
-		info.CbSize = uint32(unsafe.Sizeof(info))
-		ok, _, _ := procSetupDiEnumDeviceInfo.Call(h, uintptr(idx), uintptr(unsafe.Pointer(&info)))
-		if ok == 0 {
-			break
-		}
-		bat, hasBat := readBatteryProp(h, &info)
-		if !hasBat {
+	var lastErr error
+	succeeded := false
+	for _, enumName := range bluetoothEnumerators {
+		enumPtr, err := syscall.UTF16PtrFromString(enumName)
+		if err != nil {
 			continue
 		}
-		if connected, known := readBoolProp(h, &info, &keyIsConnected); known && !connected {
+		h, _, callErr := procSetupDiGetClassDevsW.Call(
+			0,
+			uintptr(unsafe.Pointer(enumPtr)),
+			0,
+			uintptr(digcfAllClasses|digcfPresent),
+		)
+		if h == 0 || h == ^uintptr(0) {
+			lastErr = callErr
 			continue
 		}
-		name := readStringProp(h, &info, &keyFriendlyName)
-		if name == "" {
-			name = readStringProp(h, &info, &keyDeviceDesc)
+		succeeded = true
+		for idx := uint32(0); ; idx++ {
+			var info spDevinfoData
+			info.CbSize = uint32(unsafe.Sizeof(info))
+			ok, _, _ := procSetupDiEnumDeviceInfo.Call(h, uintptr(idx), uintptr(unsafe.Pointer(&info)))
+			if ok == 0 {
+				break
+			}
+			bat, hasBat := readBatteryProp(h, &info)
+			if !hasBat {
+				continue
+			}
+			if connected, known := readBoolProp(h, &info, &keyIsConnected); known && !connected {
+				continue
+			}
+			name := readStringProp(h, &info, &keyFriendlyName)
+			if name == "" {
+				name = readStringProp(h, &info, &keyDeviceDesc)
+			}
+			id := readGUIDProp(h, &info, &keyContainerID)
+			out = append(out, Device{ID: id, Name: name, Battery: bat})
 		}
-		id := readGUIDProp(h, &info, &keyContainerID)
-		out = append(out, Device{ID: id, Name: name, Battery: bat})
+		procSetupDiDestroyDeviceInfoLst.Call(h)
+	}
+	if !succeeded && lastErr != nil {
+		return nil, lastErr
 	}
 	return out, nil
 }

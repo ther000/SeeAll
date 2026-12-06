@@ -5,17 +5,21 @@ package bluetooth
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"seeall/internal/core"
 	"seeall/internal/plugin"
 )
 
-// pollInterval is how often Bluetooth battery levels are queried. Battery
-// percentages change slowly, so 10 seconds keeps background cost negligible.
-const pollInterval = 10 * time.Second
+const (
+	visiblePollInterval     = 15 * time.Second
+	hiddenActiveInterval    = 30 * time.Second
+	hiddenIdlePollInterval  = 60 * time.Second
+)
 
 // Device is one connected Bluetooth device reporting a battery percentage.
 type Device struct {
@@ -46,61 +50,141 @@ func (Plugin) Manifest() plugin.Manifest { return Manifest() }
 
 // New implements plugin.Plugin.
 func (Plugin) New(env *plugin.Env) plugin.Instance {
-	return &instance{env: env, scan: scanDevices}
+	return &instance{env: env, scan: scanDevices, visible: true}
 }
 
 type instance struct {
-	env     *plugin.Env
-	scan    func() ([]Device, error)
-	started bool
-	quit    chan struct{}
-	lastErr string
+	env       *plugin.Env
+	scan      func() ([]Device, error)
+	mu        sync.Mutex
+	started   bool
+	visible   bool
+	hasActive bool
+	published bool
+	lastDevs  []Device
+	quit      chan struct{}
+	wake      chan struct{}
+	lastErr   string
+}
+
+// SetVisible adapts Bluetooth polling cadence to panel visibility and triggers
+// a fresh scan when the panel reopens.
+func (in *instance) SetVisible(visible bool) {
+	in.mu.Lock()
+	changed := in.visible != visible
+	in.visible = visible
+	wake := in.wake
+	in.mu.Unlock()
+	if changed && wake != nil {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (in *instance) currentInterval() time.Duration {
+	in.mu.Lock()
+	vis, active := in.visible, in.hasActive
+	in.mu.Unlock()
+	if vis {
+		return visiblePollInterval
+	}
+	if active {
+		return hiddenActiveInterval
+	}
+	return hiddenIdlePollInterval
 }
 
 // Start implements plugin.Instance.
 func (in *instance) Start() {
+	in.mu.Lock()
 	if in.started {
+		in.mu.Unlock()
 		return
 	}
 	in.started = true
 	in.quit = make(chan struct{})
+	in.wake = make(chan struct{}, 1)
+	quit, wake := in.quit, in.wake
+	in.mu.Unlock()
 	in.Poll()
-	go func(quit <-chan struct{}) {
-		ticker := time.NewTicker(pollInterval)
-		defer ticker.Stop()
+	go func() {
+		timer := time.NewTimer(in.currentInterval())
+		defer timer.Stop()
 		for {
 			select {
 			case <-quit:
 				return
-			case <-ticker.C:
+			case <-wake:
+				in.mu.Lock()
+				vis := in.visible
+				in.mu.Unlock()
+				if vis {
+					in.Poll()
+				}
+				resetTimer(timer, in.currentInterval())
+			case <-timer.C:
 				in.Poll()
+				resetTimer(timer, in.currentInterval())
 			}
 		}
-	}(in.quit)
+	}()
+}
+
+func resetTimer(t *time.Timer, d time.Duration) {
+	if !t.Stop() {
+		select {
+		case <-t.C:
+		default:
+		}
+	}
+	t.Reset(d)
 }
 
 // Stop implements plugin.Instance.
 func (in *instance) Stop() {
+	in.mu.Lock()
 	if !in.started {
+		in.mu.Unlock()
 		return
 	}
 	in.started = false
-	close(in.quit)
+	quit := in.quit
 	in.quit = nil
+	in.wake = nil
+	in.mu.Unlock()
+	close(quit)
 }
 
 // Poll implements plugin.Instance.
 func (in *instance) Poll() {
 	devices, err := in.scan()
 	if err != nil {
+		in.mu.Lock()
 		if in.lastErr != err.Error() {
 			in.lastErr = err.Error()
+			in.mu.Unlock()
 			in.env.Logf("bluetooth: 读取蓝牙电量失败：%v", err)
+			return
 		}
+		in.mu.Unlock()
 		return
 	}
+	ordered := dedupeAndSort(devices)
+	in.mu.Lock()
 	in.lastErr = ""
-	in.env.Publish(snapshotFor(devices, time.Now()))
+	in.hasActive = len(ordered) > 0
+	unchanged := in.published && slices.Equal(in.lastDevs, ordered)
+	if !unchanged {
+		in.published = true
+		in.lastDevs = ordered
+	}
+	in.mu.Unlock()
+	if unchanged {
+		return
+	}
+	in.env.Publish(snapshotFor(ordered, time.Now()))
 }
 
 // snapshotFor turns the detected Bluetooth devices into one device card

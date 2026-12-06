@@ -20,6 +20,9 @@ func OpenReader(intf Interface) (*Reader, error) { return &Reader{}, nil }
 // Read never returns a report.
 func (r *Reader) Read(timeout time.Duration) ([]byte, error) { return nil, nil }
 
+// Cancel wakes any blocked Read call; no-op elsewhere.
+func (r *Reader) Cancel() {}
+
 // Close releases the reader.
 func (r *Reader) Close() {}
 

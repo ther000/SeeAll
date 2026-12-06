@@ -340,6 +340,8 @@ func (c *Client) sky(ctx context.Context, where place) (Report, error) {
 	return r, nil
 }
 
+var defaultHTTPClient = &http.Client{Timeout: 8 * time.Second}
+
 // get reads one answer, and says what went wrong in the words the log wants.
 func (c *Client) get(ctx context.Context, address string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
@@ -348,7 +350,7 @@ func (c *Client) get(ctx context.Context, address string) ([]byte, error) {
 	}
 	client := c.HTTP
 	if client == nil {
-		client = &http.Client{Timeout: 8 * time.Second}
+		client = defaultHTTPClient
 	}
 	resp, err := client.Do(req)
 	if err != nil {

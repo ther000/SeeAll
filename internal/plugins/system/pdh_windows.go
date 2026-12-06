@@ -44,6 +44,9 @@ type pdhCounter struct {
 type pdhQuery struct {
 	handle   uintptr
 	counters []*pdhCounter
+	// buf is reused across formatted array reads so high-instance counters like
+	// GPU Engine(*) do not allocate hundreds of kilobytes on every tick.
+	buf []byte
 }
 
 // pdhInstance is one instance of a counter: the network interface or the
@@ -98,6 +101,7 @@ func (q *pdhQuery) close() {
 	if q != nil && q.handle != 0 {
 		procPdhCloseQuery.Call(q.handle)
 		q.handle = 0
+		q.buf = nil
 	}
 }
 
@@ -127,45 +131,81 @@ func (q *pdhQuery) value(c *pdhCounter) (float64, bool) {
 	return v.Value, true
 }
 
-// instanceValues reads one counter for each of its instances, named: an
-// adapter's counters have to be told from another's.
-func (q *pdhQuery) instanceValues(c *pdhCounter) []pdhInstance {
+// forEachInstance iterates every valid instance of an array counter without
+// allocating per-instance Go strings. nameUTF16 points into the query's
+// scratch buffer and is only valid during fn.
+func (q *pdhQuery) forEachInstance(c *pdhCounter, fn func(nameUTF16 []uint16, value float64)) {
 	if c == nil || !c.array {
-		return nil
+		return
 	}
 	var size uint32
 	var count uint32
-	status, _, _ := procPdhGetFormattedCounterArray.Call(c.handle, pdhFmtDouble,
-		uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&count)), 0)
-	if uint32(status) != pdhMoreData {
-		return nil
+	if len(q.buf) > 0 {
+		size = uint32(len(q.buf))
+		status, _, _ := procPdhGetFormattedCounterArray.Call(c.handle, pdhFmtDouble,
+			uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&count)),
+			uintptr(unsafe.Pointer(&q.buf[0])))
+		if status == 0 {
+			q.walkArray(count, fn)
+			return
+		}
+		if uint32(status) != pdhMoreData {
+			return
+		}
+	} else {
+		status, _, _ := procPdhGetFormattedCounterArray.Call(c.handle, pdhFmtDouble,
+			uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&count)), 0)
+		if uint32(status) != pdhMoreData {
+			return
+		}
 	}
 	if size == 0 || count == 0 {
-		return nil
+		return
 	}
-	buf := make([]byte, size)
-	status, _, _ = procPdhGetFormattedCounterArray.Call(c.handle, pdhFmtDouble,
+	if int(size) > cap(q.buf) {
+		q.buf = make([]byte, size)
+	} else {
+		q.buf = q.buf[:size]
+	}
+	status, _, _ := procPdhGetFormattedCounterArray.Call(c.handle, pdhFmtDouble,
 		uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&count)),
-		uintptr(unsafe.Pointer(&buf[0])))
+		uintptr(unsafe.Pointer(&q.buf[0])))
 	if status != 0 {
-		return nil
+		return
 	}
+	q.walkArray(count, fn)
+}
 
-	// Each item is a pointer to its name, then its value.
+func (q *pdhQuery) walkArray(count uint32, fn func(nameUTF16 []uint16, value float64)) {
 	type item struct {
 		name   *uint16
 		status uint32
 		value  float64
 	}
 	stride := int(unsafe.Sizeof(item{}))
-	out := make([]pdhInstance, 0, count)
+	if int(count)*stride > len(q.buf) {
+		return
+	}
 	for i := 0; i < int(count); i++ {
-		it := (*item)(unsafe.Pointer(&buf[i*stride]))
+		it := (*item)(unsafe.Pointer(&q.buf[i*stride]))
 		if it.status != 0 || it.name == nil {
 			continue
 		}
-		name := syscall.UTF16ToString(unsafe.Slice(it.name, 256))
-		out = append(out, pdhInstance{Name: name, Value: it.value})
+		raw := unsafe.Slice(it.name, 256)
+		n := 0
+		for n < len(raw) && raw[n] != 0 {
+			n++
+		}
+		fn(raw[:n], it.value)
 	}
+}
+
+// instanceValues reads one counter for each of its instances, named: an
+// adapter's counters have to be told from another's.
+func (q *pdhQuery) instanceValues(c *pdhCounter) []pdhInstance {
+	var out []pdhInstance
+	q.forEachInstance(c, func(nameUTF16 []uint16, value float64) {
+		out = append(out, pdhInstance{Name: syscall.UTF16ToString(nameUTF16), Value: value})
+	})
 	return out
 }

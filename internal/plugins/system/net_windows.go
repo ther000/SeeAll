@@ -3,10 +3,11 @@
 package system
 
 import (
-	"net"
 	"strings"
 	"syscall"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 // Which link the machine is talking over, through iphlpapi. The dashboard's
@@ -25,7 +26,8 @@ const (
 	// afUnspec asks for both address families: IPv6-only adapters are
 	// adapters too.
 	afUnspec = 0
-	// The address lists themselves are not read, so they are not fetched.
+	// Skip address lists we never inspect; unicast is kept so IPv4 is extracted
+	// in the same pass without a second net.Interfaces/GetAdaptersAddresses call.
 	gaaSkipAnycast   = 0x0002
 	gaaSkipMulticast = 0x0004
 	gaaSkipDNSServer = 0x0008
@@ -44,26 +46,11 @@ func isTunnelType(ifType uint32) bool {
 	return ifType == ifTypeTunnel || ifType == ifTypePropVirtual
 }
 
-// adapterPrefix is the front of IP_ADAPTER_ADDRESSES: enough to tell one
-// adapter's index and kind, which is all the badge needs.
-type adapterPrefix struct {
-	Length                uint32
-	IfIndex               uint32
-	Next                  *adapterPrefix
-	AdapterName           *byte
-	FirstUnicastAddress   uintptr
-	FirstAnycastAddress   uintptr
-	FirstMulticastAddress uintptr
-	FirstDnsServerAddress uintptr
-	DnsSuffix             *uint16
-	Description           *uint16
-	FriendlyName          *uint16
-	PhysicalAddress       [8]byte
-	PhysicalAddressLength uint32
-	Flags                 uint32
-	Mtu                   uint32
-	IfType                uint32
-	OperStatus            uint32
+type adapterInfo struct {
+	IfIndex    uint32
+	IfType     uint32
+	OperStatus uint32
+	IPv4       string
 }
 
 const internetSettingsKey = `Software\Microsoft\Windows\CurrentVersion\Internet Settings`
@@ -72,15 +59,13 @@ const internetSettingsKey = `Software\Microsoft\Windows\CurrentVersion\Internet 
 // IPv4 address, and whether a Windows system proxy or TUN tunnel is active.
 func netStatus() (kind, ip, proxy string) {
 	adapters := networkAdapters()
-	var bestIdx uint32
-	var hasBest bool
 	var bestIsTunnel bool
 	if len(adapters) > 0 {
 		if best, ok := bestInterfaceIndex(); ok {
-			bestIdx, hasBest = best, true
 			for _, a := range adapters {
 				if a.IfIndex == best {
 					kind = linkName(a)
+					ip = a.IPv4
 					bestIsTunnel = a.OperStatus == ifOperStatusUp && isTunnelType(a.IfType)
 					break
 				}
@@ -91,20 +76,22 @@ func netStatus() (kind, ip, proxy string) {
 				if a.OperStatus == ifOperStatusUp && a.IfType != ifTypeLoopback && !isTunnelType(a.IfType) {
 					if name := linkName(a); name != "" {
 						kind = name
-						if !hasBest || bestIsTunnel {
-							bestIdx, hasBest = a.IfIndex, true
+						if ip == "" || bestIsTunnel {
+							ip = a.IPv4
 						}
 						break
 					}
 				}
 			}
 		}
-	}
-	if hasBest {
-		ip = interfaceIPv4(int(bestIdx))
-	}
-	if ip == "" {
-		ip = fallbackLANIPv4()
+		if ip == "" {
+			for _, a := range adapters {
+				if a.OperStatus == ifOperStatusUp && a.IfType != ifTypeLoopback && a.IPv4 != "" {
+					ip = a.IPv4
+					break
+				}
+			}
+		}
 	}
 	proxy = systemProxyStatus(bestIsTunnel)
 	return kind, ip, proxy
@@ -116,49 +103,6 @@ func netStatus() (kind, ip, proxy string) {
 func netKind() string {
 	kind, _, _ := netStatus()
 	return kind
-}
-
-func interfaceIPv4(index int) string {
-	iface, err := net.InterfaceByIndex(index)
-	if err != nil {
-		return ""
-	}
-	return ifaceIPv4(iface)
-}
-
-func ifaceIPv4(iface *net.Interface) string {
-	addrs, err := iface.Addrs()
-	if err != nil {
-		return ""
-	}
-	for _, addr := range addrs {
-		ipNet, ok := addr.(*net.IPNet)
-		if !ok || ipNet.IP == nil {
-			continue
-		}
-		v4 := ipNet.IP.To4()
-		if v4 == nil || v4.IsLoopback() || v4.IsLinkLocalUnicast() {
-			continue
-		}
-		return v4.String()
-	}
-	return ""
-}
-
-func fallbackLANIPv4() string {
-	ifaces, err := net.Interfaces()
-	if err != nil {
-		return ""
-	}
-	for i := range ifaces {
-		if ifaces[i].Flags&net.FlagUp == 0 || ifaces[i].Flags&net.FlagLoopback != 0 {
-			continue
-		}
-		if ip := ifaceIPv4(&ifaces[i]); ip != "" {
-			return ip
-		}
-	}
-	return ""
 }
 
 func systemProxyStatus(tunnelRoute bool) string {
@@ -176,7 +120,7 @@ func systemProxyStatus(tunnelRoute bool) string {
 }
 
 // linkName is what the badge calls an adapter's technology.
-func linkName(a adapterPrefix) string {
+func linkName(a adapterInfo) string {
 	if a.OperStatus != ifOperStatusUp {
 		return ""
 	}
@@ -202,8 +146,9 @@ func bestInterfaceIndex() (uint32, bool) {
 	return index, true
 }
 
-// networkAdapters lists the adapters Windows has, in its order.
-func networkAdapters() []adapterPrefix {
+// networkAdapters lists the adapters Windows has, extracting each adapter's
+// first non-loopback, non-link-local IPv4 unicast address in the same call.
+func networkAdapters() []adapterInfo {
 	flags := uintptr(gaaSkipAnycast | gaaSkipMulticast | gaaSkipDNSServer)
 	size := uint32(16 << 10)
 	for attempt := 0; attempt < 3; attempt++ {
@@ -211,9 +156,14 @@ func networkAdapters() []adapterPrefix {
 		status, _, _ := procGetAdaptersAddresses.Call(uintptr(afUnspec), flags, 0,
 			uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)))
 		if status == 0 {
-			var out []adapterPrefix
-			for a := (*adapterPrefix)(unsafe.Pointer(&buf[0])); a != nil; a = a.Next {
-				out = append(out, *a)
+			var out []adapterInfo
+			for a := (*windows.IpAdapterAddresses)(unsafe.Pointer(&buf[0])); a != nil; a = a.Next {
+				out = append(out, adapterInfo{
+					IfIndex:    a.IfIndex,
+					IfType:     a.IfType,
+					OperStatus: a.OperStatus,
+					IPv4:       adapterIPv4(a.FirstUnicastAddress),
+				})
 			}
 			return out
 		}
@@ -223,4 +173,19 @@ func networkAdapters() []adapterPrefix {
 		}
 	}
 	return nil
+}
+
+func adapterIPv4(first *windows.IpAdapterUnicastAddress) string {
+	for u := first; u != nil; u = u.Next {
+		ip := u.Address.IP()
+		if ip == nil {
+			continue
+		}
+		v4 := ip.To4()
+		if v4 == nil || v4.IsLoopback() || v4.IsLinkLocalUnicast() {
+			continue
+		}
+		return v4.String()
+	}
+	return ""
 }

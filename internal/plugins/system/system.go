@@ -12,6 +12,21 @@ import (
 	"seeall/internal/plugin"
 )
 
+const (
+	// activeSampleInterval is the sampling cadence while the dashboard or mini
+	// HUD is on screen.
+	activeSampleInterval = 2 * time.Second
+	// hiddenSampleInterval slows background polling while the window is tucked
+	// away in the tray; opening the window wakes the sampler immediately.
+	hiddenSampleInterval = 5 * time.Second
+)
+
+const (
+	panelHidden int32 = iota
+	panelMini
+	panelFull
+)
+
 // Manifest describes the plugin to the app.
 func Manifest() plugin.Manifest {
 	return plugin.Manifest{
@@ -51,7 +66,7 @@ func (Plugin) Manifest() plugin.Manifest { return Manifest() }
 // New implements plugin.Plugin.
 func (Plugin) New(env *plugin.Env) plugin.Instance {
 	in := &instance{env: env}
-	in.visible.Store(true)
+	in.mode.Store(panelFull)
 	return in
 }
 
@@ -61,7 +76,8 @@ type instance struct {
 	sampler   sampler
 	started   bool
 	quit      chan struct{}
-	visible   atomic.Bool
+	wake      chan struct{}
+	mode      atomic.Int32
 	lastProcs []core.Process
 	// problem is the last thing written to the log, so that a condition that
 	// lasts does not repeat itself on every sample.
@@ -71,13 +87,46 @@ type instance struct {
 	sky skyState
 }
 
-// SetVisible lets the host skip per-process enumeration while the panel is
-// hidden, and triggers an immediate refresh the moment the panel reopens.
+// SetVisible lets the host toggle full-dashboard detail (processes, NVML,
+// volume/SMART polling) while keeping backward compatibility with callers that
+// only pass a boolean.
 func (in *instance) SetVisible(visible bool) {
-	prev := in.visible.Swap(visible)
-	if !prev && visible {
-		go in.collect()
+	in.SetPanelState(visible, false)
+}
+
+// SetPanelState adapts both sampling cadence and per-sample work to whether
+// the full dashboard, the compact mini HUD, or neither is currently visible.
+func (in *instance) SetPanelState(visible, mini bool) {
+	next := panelHidden
+	if visible {
+		if mini {
+			next = panelMini
+		} else {
+			next = panelFull
+		}
 	}
+	prev := in.mode.Swap(next)
+	if prev == next {
+		return
+	}
+	if next == panelHidden {
+		in.collectMu.Lock()
+		in.sampler.releaseIdle()
+		in.collectMu.Unlock()
+	}
+	if in.wake != nil {
+		select {
+		case in.wake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (in *instance) sampleInterval() time.Duration {
+	if in.mode.Load() == panelHidden {
+		return hiddenSampleInterval
+	}
+	return activeSampleInterval
 }
 
 // Start implements plugin.Instance.
@@ -87,6 +136,7 @@ func (in *instance) Start() {
 	}
 	in.started = true
 	in.quit = make(chan struct{})
+	in.wake = make(chan struct{}, 1)
 	in.sampler.logf = in.env.Logf
 	in.sampler.init()
 	in.collect()
@@ -94,18 +144,34 @@ func (in *instance) Start() {
 	// wake it without waiting for the quarter of an hour to be over.
 	in.sky.wake = make(chan struct{}, 1)
 	go in.watchSky(in.quit)
-	go func(quit <-chan struct{}) {
-		ticker := time.NewTicker(2 * time.Second)
-		defer ticker.Stop()
+	go func(quit <-chan struct{}, wake <-chan struct{}) {
+		timer := time.NewTimer(in.sampleInterval())
+		defer timer.Stop()
 		for {
 			select {
 			case <-quit:
 				return
-			case <-ticker.C:
+			case <-wake:
+				if in.mode.Load() != panelHidden {
+					in.collect()
+				}
+				resetTimer(timer, in.sampleInterval())
+			case <-timer.C:
 				in.collect()
+				resetTimer(timer, in.sampleInterval())
 			}
 		}
-	}(in.quit)
+	}(in.quit, in.wake)
+}
+
+func resetTimer(t *time.Timer, d time.Duration) {
+	if !t.Stop() {
+		select {
+		case <-t.C:
+		default:
+		}
+	}
+	t.Reset(d)
 }
 
 // Stop implements plugin.Instance.
@@ -135,11 +201,12 @@ func (in *instance) collect() {
 	defer in.collectMu.Unlock()
 
 	now := time.Now()
-	includeProcs := in.visible.Load()
+	includeProcs := in.mode.Load() == panelFull
 	m := in.sampler.sampleWith(in.env.Settings().Get("gpu"), includeProcs)
 	var procs []core.Process
 	if includeProcs {
 		procs = dashboardProcesses(m.Processes, 24)
+		in.sampler.fillProcessPaths(procs)
 		in.lastProcs = procs
 	} else {
 		procs = in.lastProcs

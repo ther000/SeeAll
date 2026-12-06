@@ -3,7 +3,6 @@
 package system
 
 import (
-	"fmt"
 	"os"
 	"runtime"
 	"syscall"
@@ -86,6 +85,7 @@ type sampler struct {
 	// hidden/mini background ticks avoid enumerating every drive and adapter
 	// every two seconds.
 	metaAt        time.Time
+	volAt         time.Time
 	cachedVolumes []core.Volume
 	cachedNetKind string
 	cachedNetIP   string
@@ -131,7 +131,19 @@ func (s *sampler) close() {
 		s.perf.close()
 		s.perf = nil
 	}
+	s.procs.release()
 	s.inited = false
+}
+
+// releaseIdle drops temporary buffers only needed while the full dashboard is
+// visible (such as the NtQuerySystemInformation snapshot buffer).
+func (s *sampler) releaseIdle() {
+	s.procs.release()
+}
+
+// fillProcessPaths resolves executable paths only for the top merged rows.
+func (s *sampler) fillProcessPaths(procs []core.Process) {
+	s.procs.fillPaths(procs)
 }
 
 // initPerf opens the performance counters and takes the first reading of each
@@ -228,16 +240,17 @@ func (s *sampler) sample(gpuKey string) metrics {
 	return s.sampleWith(gpuKey, true)
 }
 
-// sampleWith reads the machine, optionally skipping process enumeration when
-// the panel is hidden to reduce background overhead.
+// sampleWith reads the machine, optionally skipping process enumeration,
+// live battery wattage, full volume/SMART temperature IOCTLs, and NVML polling
+// when the full dashboard is hidden to keep background cost minimal.
 func (s *sampler) sampleWith(gpuKey string, includeProcs bool) metrics {
 	// A poll that arrives before Start still gets a whole page: what the
 	// machine is, and the counters, are read on the first sample either way.
 	s.init()
 	s.sampleCPU()
 	m := metrics{
-		Hostname:       hostname(),
-		Platform:       fmt.Sprintf("Windows · %s/%s", runtime.GOOS, runtime.GOARCH),
+		Hostname:       s.inv.Hostname,
+		Platform:       s.inv.Platform,
 		CPUPercent:     s.cpu,
 		CPUName:        s.inv.CPUName,
 		Threads:        runtime.NumCPU(),
@@ -264,10 +277,12 @@ func (s *sampler) sampleWith(gpuKey string, includeProcs bool) metrics {
 				m.BatteryMinutes = int(power.BatteryLifeTime / 60)
 			}
 			// The wear and cycle count are properties of the battery, read once
-			// when the program started; live power rate is queried per sample.
+			// when the program started; live power rate is only shown on the
+			// full dashboard/detail view, so skip opening the battery device
+			// handle while hidden or in mini mode.
 			m.HasBatteryHealth, m.BatteryHealth = s.inv.HasBatteryHealth, s.inv.BatteryHealth
 			m.BatteryCycles = s.inv.BatteryCycles
-			if s.inv.BatteryPath != "" && !s.inv.BatteryRelative {
+			if includeProcs && s.inv.BatteryPath != "" && !s.inv.BatteryRelative {
 				m.BatteryPowerW, m.HasBatteryPower = batteryPowerW(s.inv.BatteryPath)
 			}
 		}
@@ -277,20 +292,23 @@ func (s *sampler) sampleWith(gpuKey string, includeProcs bool) metrics {
 		m.Uptime = time.Duration(ticks) * time.Millisecond
 	}
 
-	// Free space moves, so it is read every sample. A volume that cannot be
-	// read leaves the card out rather than showing zero bytes free.
-	if free, total, label, ok := volumeSpace(s.inv.DrivePath); ok {
+	// Free space moves, so it is read every sample via the pre-encoded UTF-16
+	// drive path (volume label is cached once at init).
+	if free, total, ok := volumeFreeTotal(s.inv.DriveUTF16); ok {
 		m.HasDisk, m.DiskFree, m.DiskTotal = true, free, total
-		m.DiskDrive, m.DiskLabel = s.inv.Drive, label
+		m.DiskDrive, m.DiskLabel = s.inv.Drive, s.inv.DriveLabel
 		s.sayClear("disk")
 	} else {
 		s.sayOnce("disk", "system: 读不到 %s 的剩余空间，可用空间读数不会出现", s.inv.Drive)
 	}
 	now := time.Now()
 	if shouldRefreshMeta(s.metaAt, now, includeProcs) {
-		s.cachedVolumes = fixedVolumes()
 		s.cachedNetKind, s.cachedNetIP, s.cachedNetProx = netStatus()
 		s.metaAt = now
+	}
+	if shouldRefreshVolumes(s.volAt, now, includeProcs) {
+		s.cachedVolumes = fixedVolumes()
+		s.volAt = now
 	}
 	m.Volumes = s.cachedVolumes
 	if t, ok := primaryDiskTemp(m.Volumes, m.DiskDrive); ok {
@@ -305,34 +323,35 @@ func (s *sampler) sampleWith(gpuKey string, includeProcs bool) metrics {
 		net := s.sampleNet()
 		m.NetRxRate, m.NetTxRate = net[0], net[1]
 		s.sampleDiskIO(&m)
-		s.sampleGPU(&m, card, found, gpuKey)
 		s.sampleClock(&m)
 		s.sampleTemp(&m)
+		// Sample GPU after thermal zones so we know whether NVML is needed as a
+		// fallback temperature source when the full dashboard is closed.
+		s.sampleGPU(&m, card, found, gpuKey, includeProcs || !m.HasTemp)
 	} else if !found && gpuKey != "" && gpuKey != gpuAuto {
 		m.GPUProblem = missingCard
 	}
 
 	// The program list is only needed while the panel is shown; skipping
-	// Toolhelp32 + OpenProcess while hidden keeps idle overhead tiny while
-	// preserving every chart's 2-second history.
+	// NtQuerySystemInformation while hidden keeps idle overhead tiny.
 	if includeProcs {
-		m.Processes = s.procs.sample(time.Now())
+		m.Processes = s.procs.sample(now)
 	}
 	return m
 }
 
-// sampleNet reads the network's byte rates.
+// sampleNet reads the network's byte rates without allocating per-instance strings.
 func (s *sampler) sampleNet() [2]float64 {
 	var net [2]float64
 	// Every interface is summed, adapters the user is not using included: the
 	// panel answers "how fast is this machine talking", not "how fast is one
 	// adapter". A disconnected adapter reports nothing.
-	for _, in := range s.perf.instanceValues(s.netRx) {
-		net[0] += in.Value
-	}
-	for _, in := range s.perf.instanceValues(s.netTx) {
-		net[1] += in.Value
-	}
+	s.perf.forEachInstance(s.netRx, func(_ []uint16, value float64) {
+		net[0] += value
+	})
+	s.perf.forEachInstance(s.netTx, func(_ []uint16, value float64) {
+		net[1] += value
+	})
 	return net
 }
 
@@ -354,7 +373,7 @@ func (s *sampler) sampleDiskIO(m *metrics) {
 }
 
 // sampleGPU fills the graphics numbers for the card the settings name.
-func (s *sampler) sampleGPU(m *metrics, card gpuAdapter, found bool, gpuKey string) {
+func (s *sampler) sampleGPU(m *metrics, card gpuAdapter, found bool, gpuKey string, sampleNVML bool) {
 	if !found && gpuKey != "" && gpuKey != gpuAuto {
 		// The user picked a card this machine no longer has. Saying so is
 		// better than quietly counting another one.
@@ -375,27 +394,29 @@ func (s *sampler) sampleGPU(m *metrics, card gpuAdapter, found bool, gpuKey stri
 	// and Task Manager's number is their sum. Another adapter's engines are
 	// another card's work.
 	var busy float64
-	for _, in := range s.perf.instanceValues(s.gpuUtil) {
-		if card.isOurs(in.Name) {
-			busy += in.Value
+	s.perf.forEachInstance(s.gpuUtil, func(name []uint16, value float64) {
+		if card.isOursUTF16(name) {
+			busy += value
 		}
-	}
+	})
 	m.GPUPercent = clampPercent(busy)
 
 	// A virtual display adapter sits beside the real one and reports nothing,
 	// so the card's own memory is read rather than the largest of them all.
-	for _, in := range s.perf.instanceValues(s.vram) {
-		if card.isOurs(in.Name) && in.Value > m.VRAMUsed {
-			m.VRAMUsed = in.Value
+	s.perf.forEachInstance(s.vram, func(name []uint16, value float64) {
+		if card.isOursUTF16(name) && value > m.VRAMUsed {
+			m.VRAMUsed = value
 		}
-	}
+	})
 	m.VRAMTotal = card.Memory
 	m.HasGPU = true
 
-	if nv, ok := s.nvml.sample(card); ok {
-		m.HasGPUTemp, m.GPUTempC = nv.HasTemp, nv.TempC
-		m.HasGPUPower, m.GPUPowerW = nv.HasPower, nv.PowerW
-		m.HasGPUFan, m.GPUFanPct = nv.HasFan, nv.FanPct
+	if sampleNVML {
+		if nv, ok := s.nvml.sample(card); ok {
+			m.HasGPUTemp, m.GPUTempC = nv.HasTemp, nv.TempC
+			m.HasGPUPower, m.GPUPowerW = nv.HasPower, nv.PowerW
+			m.HasGPUFan, m.GPUFanPct = nv.HasFan, nv.FanPct
+		}
 	}
 }
 
@@ -452,18 +473,30 @@ func (s *sampler) adapter(key string) (gpuAdapter, bool) {
 	return chosen, found
 }
 
-// shouldRefreshMeta decides when to re-enumerate fixed volumes and network
-// adapter/proxy metadata: promptly (4s) while visible, and every 30s when
-// hidden or in mini mode to keep idle background cost near zero.
+// shouldRefreshMeta decides when to re-query active network adapter/proxy
+// metadata: every 8s while visible, and every 60s when hidden or in mini mode.
 func shouldRefreshMeta(last, now time.Time, visible bool) bool {
 	if last.IsZero() {
 		return true
 	}
-	interval := 30 * time.Second
+	interval := 60 * time.Second
 	if visible {
-		interval = 4 * time.Second
+		interval = 8 * time.Second
 	}
 	return now.Sub(last) >= interval
+}
+
+// shouldRefreshVolumes decides when to enumerate all fixed volumes and issue
+// storage temperature IOCTLs: only while the full dashboard is visible (every
+// 15s) so hidden ticks never wake sleeping disks.
+func shouldRefreshVolumes(last, now time.Time, visible bool) bool {
+	if !visible {
+		return false
+	}
+	if last.IsZero() {
+		return true
+	}
+	return now.Sub(last) >= 15*time.Second
 }
 
 func clampPercent(v float64) float64 {

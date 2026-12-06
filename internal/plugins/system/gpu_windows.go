@@ -94,6 +94,14 @@ func (a gpuAdapter) isOurs(name string) bool {
 	return ok && luid == a.Luid
 }
 
+func (a gpuAdapter) isOursUTF16(name []uint16) bool {
+	if a.Luid == 0 {
+		return true
+	}
+	luid, ok := parseLuidUTF16(name)
+	return ok && luid == a.Luid
+}
+
 // graphicsAdapters lists the cards the GPU counters report on. An adapter
 // that reports no engine has nothing to measure — a card the machine has
 // switched off, and the second half of a pair DXGI lists for one processor —

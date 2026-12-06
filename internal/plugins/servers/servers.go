@@ -107,10 +107,11 @@ type instance struct {
 	cancel       context.CancelFunc
 	wake         chan struct{}
 	wg           sync.WaitGroup
-	hosts        map[string]*hostState
-	lastCfg      string
-	lastKey      string
-	sshConfig    *SSHConfig
+	hosts          map[string]*hostState
+	lastCfg        string
+	lastKey        string
+	sshConfig      *SSHConfig
+	publishedEmpty bool
 }
 
 // Start implements plugin.Instance.
@@ -131,22 +132,37 @@ func (in *instance) Start() {
 	go func() {
 		defer in.wg.Done()
 		defer in.closeAllRunners()
-		in.runOnce(ctx, true)
+		hasTargets := in.runOnce(ctx, true)
 		timer := time.NewTimer(in.currentInterval())
 		defer timer.Stop()
+		if !hasTargets {
+			stopTimer(timer)
+		}
 		for {
+			var tick <-chan time.Time
+			if hasTargets {
+				tick = timer.C
+			}
 			select {
 			case <-ctx.Done():
 				return
 			case <-wake:
 				force, shouldPoll := in.consumeWake()
 				if shouldPoll {
-					in.runOnce(ctx, force)
+					hasTargets = in.runOnce(ctx, force)
 				}
-				resetTimer(timer, in.currentInterval())
-			case <-timer.C:
-				in.runOnce(ctx, false)
-				resetTimer(timer, in.currentInterval())
+				if hasTargets {
+					resetTimer(timer, in.currentInterval())
+				} else {
+					stopTimer(timer)
+				}
+			case <-tick:
+				hasTargets = in.runOnce(ctx, false)
+				if hasTargets {
+					resetTimer(timer, in.currentInterval())
+				} else {
+					stopTimer(timer)
+				}
 			}
 		}
 	}()
@@ -246,13 +262,17 @@ func (in *instance) currentInterval() time.Duration {
 	return hiddenPollInterval
 }
 
-func resetTimer(t *time.Timer, d time.Duration) {
+func stopTimer(t *time.Timer) {
 	if !t.Stop() {
 		select {
 		case <-t.C:
 		default:
 		}
 	}
+}
+
+func resetTimer(t *time.Timer, d time.Duration) {
+	stopTimer(t)
 	t.Reset(d)
 }
 
@@ -328,29 +348,37 @@ func hostKey(t Target, keyPath string) string {
 	return strings.ToLower(t.User + "@" + t.Addr() + "|" + keyPath)
 }
 
-func (in *instance) runOnce(parent context.Context, force bool) {
+func (in *instance) runOnce(parent context.Context, force bool) bool {
 	if parent.Err() != nil {
-		return
+		return false
 	}
 	in.runMu.Lock()
 	defer in.runMu.Unlock()
 	if parent.Err() != nil {
-		return
+		return false
 	}
 	rawTargets := strings.TrimSpace(in.env.Settings().Get("targets"))
 	keyPath := strings.TrimSpace(in.env.Settings().Get("key"))
 
 	in.mu.Lock()
 	active := in.syncTargets(rawTargets, keyPath)
+	alreadyEmpty := in.publishedEmpty
+	if len(active) == 0 {
+		in.publishedEmpty = true
+	} else {
+		in.publishedEmpty = false
+	}
 	in.mu.Unlock()
 
 	if len(active) == 0 {
-		in.env.Publish(core.Snapshot{
-			At:      time.Now(),
-			Status:  core.StatusOffline,
-			Primary: "load",
-		})
-		return
+		if !alreadyEmpty {
+			in.env.Publish(core.Snapshot{
+				At:      time.Now(),
+				Status:  core.StatusOffline,
+				Primary: "load",
+			})
+		}
+		return false
 	}
 
 	now := time.Now()
@@ -365,10 +393,11 @@ func (in *instance) runOnce(parent context.Context, force bool) {
 	}
 	wg.Wait()
 	if parent.Err() != nil {
-		return
+		return true
 	}
 
 	in.env.Publish(snapshotFor(results, time.Now()))
+	return true
 }
 
 func (in *instance) pollHost(ctx context.Context, h *hostState, now time.Time, force bool) core.Server {

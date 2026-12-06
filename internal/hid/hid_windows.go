@@ -41,6 +41,7 @@ var (
 	procReadFile            = kernel32.NewProc("ReadFile")
 	procCancelIoEx          = kernel32.NewProc("CancelIoEx")
 	procCreateEventW        = kernel32.NewProc("CreateEventW")
+	procSetEvent            = kernel32.NewProc("SetEvent")
 	procWaitForSingleObject = kernel32.NewProc("WaitForSingleObject")
 	procGetOverlappedResult = kernel32.NewProc("GetOverlappedResult")
 )
@@ -138,12 +139,8 @@ func Enumerate(filter func(Interface) bool) ([]Interface, error) {
 		if err != nil || path == "" {
 			continue
 		}
-		intf, err := probe(path)
-		if err != nil {
-			// Collections the system owns cannot be opened; skip them.
-			continue
-		}
-		if filter == nil || filter(intf) {
+		intf, matched := probeFiltered(path, filter)
+		if matched {
 			out = append(out, intf)
 		}
 	}
@@ -186,34 +183,36 @@ func interfacePath(set uintptr, data *spDeviceInterfaceData) (string, error) {
 	return syscall.UTF16ToString(utf16[:n]), nil
 }
 
-// probe opens a collection without reading or writing, and asks hid.dll what
-// it is.
-func probe(path string) (Interface, error) {
+// probeFiltered opens a collection without reading or writing, checks
+// attributes and caps against filter first, and only issues USB string
+// descriptor queries (HidD_GetProductString / HidD_GetManufacturerString) for
+// collections that actually matched.
+func probeFiltered(path string, filter func(Interface) bool) (Interface, bool) {
 	handle, err := openDevice(path, 0, 0)
 	if err != nil {
-		return Interface{}, err
+		return Interface{}, false
 	}
 	defer syscall.CloseHandle(handle)
 
 	var attrs hiddAttributes
 	attrs.Size = uint32(unsafe.Sizeof(attrs))
 	if ok, _, _ := procHidDGetAttributes.Call(uintptr(handle), uintptr(unsafe.Pointer(&attrs))); ok == 0 {
-		return Interface{}, fmt.Errorf("hid：读不到设备属性")
+		return Interface{}, false
 	}
 
 	var caps hidpCaps
 	var preparsed uintptr
 	ok, _, _ := procHidDGetPreparsedData.Call(uintptr(handle), uintptr(unsafe.Pointer(&preparsed)))
 	if ok == 0 || preparsed == 0 {
-		return Interface{}, fmt.Errorf("hid：读不到 preparsed data")
+		return Interface{}, false
 	}
 	status, _, _ := procHidPGetCaps.Call(preparsed, uintptr(unsafe.Pointer(&caps)))
 	procHidDFreePreparsedData.Call(preparsed)
 	if status != hidpStatusSuccess {
-		return Interface{}, fmt.Errorf("hid：读不到 caps")
+		return Interface{}, false
 	}
 
-	return Interface{
+	intf := Interface{
 		Path:                    path,
 		VendorID:                attrs.VendorID,
 		ProductID:               attrs.ProductID,
@@ -222,9 +221,13 @@ func probe(path string) (Interface, error) {
 		InputReportByteLength:   caps.InputReportByteLength,
 		OutputReportByteLength:  caps.OutputReportByteLength,
 		FeatureReportByteLength: caps.FeatureReportByteLength,
-		Product:                 hidString(procHidDGetProductString, handle),
-		Manufacturer:            hidString(procHidDGetManufacturerString, handle),
-	}, nil
+	}
+	if filter != nil && !filter(intf) {
+		return Interface{}, false
+	}
+	intf.Product = hidString(procHidDGetProductString, handle)
+	intf.Manufacturer = hidString(procHidDGetManufacturerString, handle)
+	return intf, true
 }
 
 func hidString(proc *syscall.LazyProc, handle syscall.Handle) string {
@@ -357,6 +360,17 @@ func (r *Reader) Read(timeout time.Duration) ([]byte, error) {
 	out := make([]byte, transferred)
 	copy(out, r.buf[:transferred])
 	return out, nil
+}
+
+// Cancel wakes any blocked Read call immediately without closing handles,
+// allowing Stop() to unblock reader goroutines safely before Close().
+func (r *Reader) Cancel() {
+	if r.handle != 0 {
+		procCancelIoEx.Call(uintptr(r.handle), 0)
+	}
+	if r.event != 0 {
+		procSetEvent.Call(uintptr(r.event))
+	}
 }
 
 // Close stops listening and releases the collection.

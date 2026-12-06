@@ -150,16 +150,28 @@ func TestShouldRefreshMetaThrottlesWhenHidden(t *testing.T) {
 	if !shouldRefreshMeta(time.Time{}, base, false) {
 		t.Error("first sample must refresh metadata even when hidden")
 	}
-	if shouldRefreshMeta(base, base.Add(10*time.Second), false) {
-		t.Error("hidden sample refreshed metadata after only 10s")
+	if shouldRefreshMeta(base, base.Add(30*time.Second), false) {
+		t.Error("hidden sample refreshed metadata after only 30s")
 	}
-	if !shouldRefreshMeta(base, base.Add(30*time.Second), false) {
-		t.Error("hidden sample did not refresh metadata after 30s")
+	if !shouldRefreshMeta(base, base.Add(60*time.Second), false) {
+		t.Error("hidden sample did not refresh metadata after 60s")
 	}
-	if shouldRefreshMeta(base, base.Add(2*time.Second), true) {
-		t.Error("visible sample refreshed metadata after 2s")
+	if shouldRefreshMeta(base, base.Add(4*time.Second), true) {
+		t.Error("visible sample refreshed metadata after 4s")
 	}
-	if !shouldRefreshMeta(base, base.Add(4*time.Second), true) {
-		t.Error("visible sample did not refresh metadata after 4s")
+	if !shouldRefreshMeta(base, base.Add(8*time.Second), true) {
+		t.Error("visible sample did not refresh metadata after 8s")
+	}
+	if shouldRefreshVolumes(time.Time{}, base, false) {
+		t.Error("hidden sample must not issue volume/SMART IOCTLs")
+	}
+	if !shouldRefreshVolumes(time.Time{}, base, true) {
+		t.Error("first visible sample must enumerate volumes")
+	}
+	if shouldRefreshVolumes(base, base.Add(10*time.Second), true) {
+		t.Error("visible sample refreshed volumes after only 10s")
+	}
+	if !shouldRefreshVolumes(base, base.Add(15*time.Second), true) {
+		t.Error("visible sample did not refresh volumes after 15s")
 	}
 }

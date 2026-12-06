@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"seeall/internal/core"
+	"seeall/internal/plugin"
 )
 
 func TestSnapshotForDevices(t *testing.T) {
@@ -55,5 +56,31 @@ func TestScanDevicesSmoke(t *testing.T) {
 		if d.Battery < 0 || d.Battery > 100 {
 			t.Errorf("out-of-range battery %+v", d)
 		}
+	}
+}
+
+func TestPollSkipsDuplicatePublish(t *testing.T) {
+	m := Manifest()
+	env := plugin.NewEnv("bluetooth", m, plugin.NewSettings(m.Settings))
+	publishes := 0
+	env.SetPublishHook(func(string, core.Snapshot) { publishes++ })
+
+	current := []Device{{ID: "dev-1", Name: "AirPods Pro", Battery: 80}}
+	in := &instance{
+		env:     env,
+		scan:    func() ([]Device, error) { return current, nil },
+		visible: true,
+	}
+
+	in.Poll()
+	in.Poll()
+	if publishes != 1 {
+		t.Fatalf("duplicate identical polls published %d times, want 1", publishes)
+	}
+
+	current = []Device{{ID: "dev-1", Name: "AirPods Pro", Battery: 75}}
+	in.Poll()
+	if publishes != 2 {
+		t.Fatalf("battery drop published %d times, want 2", publishes)
 	}
 }
