@@ -4,6 +4,7 @@ import (
 	"seeall/internal/plugin"
 	"seeall/internal/plugins/ai"
 	"seeall/internal/plugins/bluetooth"
+	"seeall/internal/plugins/custom"
 	"seeall/internal/plugins/docker"
 	"seeall/internal/plugins/mouse"
 	"seeall/internal/plugins/servers"
@@ -26,5 +27,6 @@ func Builtin() []plugin.Plugin {
 		services.Plugin{},
 		docker.Plugin{},
 		ai.Plugin{},
+		custom.Plugin{},
 	}
 }
