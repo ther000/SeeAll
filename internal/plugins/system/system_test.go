@@ -172,3 +172,36 @@ func TestUptimeIsWrittenAsASpan(t *testing.T) {
 func snapshotOf(m metrics) core.Snapshot {
 	return core.Snapshot{Readings: readings(m), Facts: facts(m)}
 }
+
+// TestCollectPublishDoesNotDeadlockWithSetPanelState guards against the AB-BA
+// deadlock where collect() held collectMu across env.Publish (which triggered
+// main-thread UI calls) while SetPanelState(false, false) on the main thread
+// tried to acquire collectMu.
+func TestCollectPublishDoesNotDeadlockWithSetPanelState(t *testing.T) {
+	in := newTestInstance(t)
+	in.mode.Store(panelFull)
+
+	done := make(chan struct{})
+	in.env.SetPublishHook(func(string, core.Snapshot) {
+		// Simulate hiding the panel synchronously during Publish (same lock
+		// dependency as onMain waiting for the UI thread that is inside OnHide).
+		in.SetPanelState(false, false)
+		// Also verify collectMu itself is already released before Publish runs.
+		in.collectMu.Lock()
+		in.collectMu.Unlock()
+	})
+
+	go func() {
+		defer close(done)
+		in.collect()
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("collect() deadlocked with SetPanelState/collectMu during Publish")
+	}
+	if !in.releasePending.Load() {
+		t.Error("hiding the panel should defer idle buffer release to the sampler loop")
+	}
+}

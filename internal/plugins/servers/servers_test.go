@@ -846,3 +846,30 @@ func TestEncryptedKeyReportsActionableError(t *testing.T) {
 		t.Errorf("expected actionable ssh-add log message, got %v", logs)
 	}
 }
+
+// TestRunOncePublishDoesNotHoldRunMu ensures env.Publish is never invoked
+// while holding runMu, preventing AB-BA deadlocks with closeAllRunners/Stop.
+func TestRunOncePublishDoesNotHoldRunMu(t *testing.T) {
+	m := Manifest()
+	settings := plugin.NewSettings(m.Settings)
+	env := plugin.NewEnv("servers", m, settings)
+	in := &instance{
+		env:       env,
+		homeDir:   t.TempDir(),
+		hosts:     map[string]*hostState{},
+		newRunner: func(string, string) runner { return &fakeRunner{} },
+	}
+	done := make(chan struct{})
+	env.SetPublishHook(func(string, core.Snapshot) {
+		in.closeAllRunners()
+	})
+	go func() {
+		defer close(done)
+		in.runOnce(context.Background(), true)
+	}()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("runOnce deadlocked holding runMu during Publish")
+	}
+}

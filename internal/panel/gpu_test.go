@@ -3,6 +3,7 @@ package panel
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -104,13 +105,21 @@ func TestSettingsChooseTheGPU(t *testing.T) {
 	}
 
 	// And the reading that setting drives is about that card: the plugin names
-	// it in the reading, the panel only shows it.
+	// it in the reading, the panel only shows it. Polling runs asynchronously so
+	// changing settings never blocks the UI thread; wait briefly for the sample.
 	h.RefreshOne("system")
 	var badge string
-	for _, r := range in.Snapshot().Readings {
-		if r.ID == "gpu" {
-			badge = r.Badge
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, r := range in.Snapshot().Readings {
+			if r.ID == "gpu" && r.Badge != "" {
+				badge = r.Badge
+			}
 		}
+		if badge != "" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 	if badge == "" {
 		t.Fatalf("the system page shows no GPU reading: %v", in.Snapshot().Readings)

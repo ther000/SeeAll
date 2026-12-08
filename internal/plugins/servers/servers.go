@@ -381,8 +381,8 @@ func (in *instance) runOnce(parent context.Context, force bool) bool {
 		return false
 	}
 	in.runMu.Lock()
-	defer in.runMu.Unlock()
 	if parent.Err() != nil {
+		in.runMu.Unlock()
 		return false
 	}
 	rawTargets := strings.TrimSpace(in.env.Settings().Get("targets"))
@@ -399,6 +399,7 @@ func (in *instance) runOnce(parent context.Context, force bool) bool {
 	in.mu.Unlock()
 
 	if len(active) == 0 {
+		in.runMu.Unlock()
 		if !alreadyEmpty {
 			in.env.Publish(core.Snapshot{
 				At:      time.Now(),
@@ -420,6 +421,7 @@ func (in *instance) runOnce(parent context.Context, force bool) bool {
 		}(i, hs)
 	}
 	wg.Wait()
+	in.runMu.Unlock()
 	if parent.Err() != nil {
 		return true
 	}

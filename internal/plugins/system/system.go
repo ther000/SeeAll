@@ -77,8 +77,9 @@ type instance struct {
 	started   bool
 	quit      chan struct{}
 	wake      chan struct{}
-	mode      atomic.Int32
-	lastProcs []core.Process
+	mode           atomic.Int32
+	releasePending atomic.Bool
+	lastProcs      []core.Process
 	// problem is the last thing written to the log, so that a condition that
 	// lasts does not repeat itself on every sample.
 	problem string
@@ -112,9 +113,11 @@ func (in *instance) SetPanelState(visible, mini bool) {
 		return
 	}
 	if next == panelHidden {
-		in.collectMu.Lock()
-		in.sampler.releaseIdle()
-		in.collectMu.Unlock()
+		// Release idle process buffers off the UI thread inside the sampler loop
+		// so SetPanelState never contends with collectMu on the main thread.
+		in.releasePending.Store(true)
+	} else {
+		in.releasePending.Store(false)
 	}
 	if in.wake != nil {
 		select {
@@ -158,6 +161,10 @@ func (in *instance) Start() {
 			case <-wake:
 				if in.mode.Load() != panelHidden {
 					in.collect()
+				} else if in.releasePending.Swap(false) {
+					in.collectMu.Lock()
+					in.sampler.releaseIdle()
+					in.collectMu.Unlock()
 				}
 				resetTimer(timer, in.sampleInterval())
 			case <-timer.C:
@@ -224,7 +231,6 @@ func (in *instance) ResetDailyTraffic() {
 // collect samples the machine and publishes what it found.
 func (in *instance) collect() {
 	in.collectMu.Lock()
-	defer in.collectMu.Unlock()
 
 	now := time.Now()
 	includeProcs := in.mode.Load() == panelFull
@@ -245,6 +251,7 @@ func (in *instance) collect() {
 	// stops reporting a problem — whether the card came back or the settings
 	// stopped pointing at one. Otherwise the next time it goes missing there
 	// would be nothing to say, because it would still equal the last line.
+	var problemLog string
 	if m.GPUProblem == "" {
 		in.problem = ""
 	} else if in.problem != m.GPUProblem {
@@ -252,7 +259,13 @@ func (in *instance) collect() {
 		// Said in the log too: the page explains it, but a user asking "why is
 		// my GPU missing" looks at the log, and a line that recurs every few
 		// seconds is noisier than the problem.
-		in.env.Logf("system: %s", m.GPUProblem)
+		problemLog = m.GPUProblem
+	}
+
+	in.collectMu.Unlock()
+
+	if problemLog != "" {
+		in.env.Logf("system: %s", problemLog)
 	}
 
 	status := core.StatusOK

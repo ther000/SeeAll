@@ -47,7 +47,8 @@ type state struct {
 	trayReady bool
 	trayState tray.State
 	tooltip   string
-	quitting  bool
+	quitting  atomic.Bool
+	refresher *refreshCoalescer
 	// keepAwake holds the screen on while the header's button is lit. The
 	// request belongs to one of its threads, so the keeper lives with the app
 	// rather than inside a page that is redrawn sixty times a second.
@@ -64,9 +65,53 @@ type state struct {
 	winVisible       atomic.Bool
 	miniMode         atomic.Bool
 	fsActive         atomic.Bool
-	fullscreenHidden bool
+	fullscreenHidden atomic.Bool
 	fsQuit           chan struct{}
 	fsWake           chan struct{}
+}
+
+// refreshCoalescer marshals background UI refresh requests onto the main thread
+// without ever blocking callers (such as plugin Publish hooks), preventing
+// AB-BA deadlocks between plugin locks/WaitGroups and MyGo's synchronous onMain.
+type refreshCoalescer struct {
+	ch   chan struct{}
+	quit chan struct{}
+	once sync.Once
+}
+
+func newRefreshCoalescer(dispatch func(func()), run func()) *refreshCoalescer {
+	rc := &refreshCoalescer{
+		ch:   make(chan struct{}, 1),
+		quit: make(chan struct{}),
+	}
+	go func() {
+		for {
+			select {
+			case <-rc.quit:
+				return
+			case <-rc.ch:
+				dispatch(run)
+			}
+		}
+	}()
+	return rc
+}
+
+func (rc *refreshCoalescer) Trigger() {
+	if rc == nil {
+		return
+	}
+	select {
+	case rc.ch <- struct{}{}:
+	default:
+	}
+}
+
+func (rc *refreshCoalescer) Close() {
+	if rc == nil {
+		return
+	}
+	rc.once.Do(func() { close(rc.quit) })
 }
 
 func main() {
@@ -129,7 +174,7 @@ func main() {
 	s.keepAwake = awake.New()
 	s.keepAwake.OnExpire = func() {
 		mygo.RunOnMain(func() {
-			if s.quitting {
+			if s.quitting.Load() {
 				return
 			}
 			s.panel.KeepAwake = false
@@ -163,8 +208,8 @@ func main() {
 		go func() {
 			diag := system.CollectNetDiag()
 			deliver(diag)
-			if s.win != nil && s.winVisible.Load() {
-				s.win.Invalidate()
+			if s.winVisible.Load() {
+				s.requestRefresh()
 			}
 		}()
 	}
@@ -199,8 +244,11 @@ func main() {
 	}
 
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
-		s.quitting = true
+		s.quitting.Store(true)
 		s.cancelIdleTrim()
+		if s.refresher != nil {
+			s.refresher.Close()
+		}
 		if s.fsQuit != nil {
 			close(s.fsQuit)
 			s.fsQuit = nil
@@ -231,7 +279,8 @@ func (s *state) ready() {
 	if err := s.host.Load(); err != nil {
 		log.Printf("读取设置失败：%v", err)
 	}
-	s.host.OnChange = s.refresh
+	s.refresher = newRefreshCoalescer(mygo.RunOnMain, s.refresh)
+	s.host.OnChange = s.requestRefresh
 	// The panel was made before the settings file was read, so how solid it
 	// should be is only known now.
 	s.panel.SyncOpacity()
@@ -408,7 +457,7 @@ func (s *state) createWindow() {
 	})
 	s.win.OnClose(func(e *mygo.CloseEvent) {
 		// Alt+F4 and Escape put the panel away; quitting still closes it.
-		if !s.quitting {
+		if !s.quitting.Load() {
 			e.PreventDefault()
 			s.win.Hide()
 		}
@@ -449,7 +498,7 @@ func (s *state) flushMiniPosSave() {
 	s.moveMu.Unlock()
 	if pt != nil {
 		x, y := pt.X, pt.Y
-		if s.win != nil && s.panel.Mini && !s.quitting {
+		if s.win != nil && s.panel.Mini && !s.quitting.Load() {
 			d := mygo.Screen.DisplayNearestPoint(mygo.Point{
 				X: x + s.metrics.Width/2,
 				Y: y + s.metrics.Height/2,
@@ -474,7 +523,7 @@ func (s *state) scheduleIdleTrim() {
 		s.trimTimer.Stop()
 	}
 	s.trimTimer = time.AfterFunc(3*time.Second, func() {
-		if s.quitting || s.winVisible.Load() {
+		if s.quitting.Load() || s.winVisible.Load() {
 			return
 		}
 		runtime.GC()
@@ -521,15 +570,15 @@ func (s *state) watchFullscreen(quit <-chan struct{}, wake <-chan struct{}) {
 			return
 		}
 		stopTicker()
+		if !s.fullscreenHidden.Load() {
+			return
+		}
 		mygo.RunOnMain(func() {
-			if s.win == nil || s.quitting {
+			if s.win == nil || s.quitting.Load() {
 				return
 			}
-			if s.fullscreenHidden {
-				s.fullscreenHidden = false
-				if s.panel.Mini {
-					s.win.ShowInactive()
-				}
+			if s.fullscreenHidden.Swap(false) && s.panel.Mini {
+				s.win.ShowInactive()
 			}
 		})
 	}
@@ -554,23 +603,24 @@ func (s *state) watchFullscreen(quit <-chan struct{}, wake <-chan struct{}) {
 			// then touch window/panel state exclusively inside RunOnMain to
 			// avoid AB-BA deadlocks and data races.
 			fs := system.IsFullscreenActive()
+			if !fs && !s.fullscreenHidden.Load() {
+				continue
+			}
 			mygo.RunOnMain(func() {
-				if s.win == nil || s.quitting {
+				if s.win == nil || s.quitting.Load() {
 					return
 				}
 				if !s.panel.Mini || !s.host.FullscreenHide() {
-					wasHidden := s.fullscreenHidden
-					s.fullscreenHidden = false
+					wasHidden := s.fullscreenHidden.Swap(false)
 					if wasHidden && s.panel.Mini {
 						s.win.ShowInactive()
 					}
 					return
 				}
-				if fs && !s.fullscreenHidden && s.win.IsVisible() {
-					s.fullscreenHidden = true
+				if fs && !s.fullscreenHidden.Load() && s.win.IsVisible() {
+					s.fullscreenHidden.Store(true)
 					s.win.Hide()
-				} else if !fs && s.fullscreenHidden {
-					s.fullscreenHidden = false
+				} else if !fs && s.fullscreenHidden.Swap(false) {
 					s.win.ShowInactive()
 				}
 			})
@@ -579,7 +629,7 @@ func (s *state) watchFullscreen(quit <-chan struct{}, wake <-chan struct{}) {
 }
 
 func (s *state) applyMini(on bool) {
-	s.fullscreenHidden = false
+	s.fullscreenHidden.Store(false)
 	s.miniMode.Store(on)
 	s.host.SetMiniMode(on)
 	s.syncFullscreenWatch()
@@ -630,7 +680,12 @@ func (s *state) createTray() {
 	s.tray = t
 	s.tray.OnClick(s.toggle)
 	s.tray.OnRightClick(func() {
-		s.win.Hide()
+		if s.quitting.Load() || s.tray == nil {
+			return
+		}
+		if s.win != nil {
+			s.win.Hide()
+		}
 		s.tray.SetMenu(s.buildMenu())
 		defer s.tray.SetMenu(nil)
 		s.tray.PopUpMenu()
@@ -639,12 +694,23 @@ func (s *state) createTray() {
 	s.tray.OnAppearanceChange(s.refreshTrayIcon)
 }
 
+// requestRefresh coalesces background refresh requests (e.g. from plugin
+// Publish hooks) onto the main thread without ever blocking the caller.
+func (s *state) requestRefresh() {
+	if s.quitting.Load() {
+		return
+	}
+	s.refresher.Trigger()
+}
+
 // refresh recomputes what the icon and the tooltip say and asks the panel
 // for a frame only while the window is actually visible. Keeping hidden windows
 // out of Invalidate() prevents waking the UI thread on every background tick
 // and lets MyGo's 2s idle timer free its software framebuffer.
+//
+// Must be called on the main UI thread.
 func (s *state) refresh() {
-	if s.tray == nil || s.win == nil {
+	if s.quitting.Load() || s.tray == nil || s.win == nil {
 		return
 	}
 	s.syncFullscreenWatch()
@@ -957,7 +1023,10 @@ func tint(dark bool, dr, dg, db, lr, lg, lb uint8) color.NRGBA {
 
 // toggle shows the panel docked in its corner, or puts it away.
 func (s *state) toggle() {
-	s.fullscreenHidden = false
+	if s.quitting.Load() || s.win == nil {
+		return
+	}
+	s.fullscreenHidden.Store(false)
 	if s.win.IsVisible() {
 		s.win.Hide()
 		return
@@ -966,6 +1035,9 @@ func (s *state) toggle() {
 }
 
 func (s *state) show() {
+	if s.quitting.Load() || s.win == nil {
+		return
+	}
 	s.refit()
 	s.win.Show()
 	s.win.Focus()

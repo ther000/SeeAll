@@ -14,6 +14,13 @@
 - **更多无线鼠标协议**（`internal/plugins/mouse/extra.go` + `internal/hid` Feature Report）：新增雷蛇无线鼠标（`0x1532` 90 字节 Feature Report + XOR CRC）与 CompX/Nordic 2.4G 方案（`0x3554`，覆盖 VGN / VXE / ATK / Scyrox）的电量与充放电读取。
 - **今日累计网络流量**（`internal/plugins/system/traffic.go`）：复用既有网速采样零额外开销累计今日下载/上传总量，跨休眠间隔自动丢弃防虚增、本地零点自动滚日、惰性持久化至 `traffic.json`，网络详情页展示「今日累计流量」卡片并支持一键清零。
 
+### 修复
+
+- **修复偶发 UI 卡死与无法打开面板的死锁问题**：
+  - 根治 `system` 插件 `collectMu` 与 MyGo 主线程 `onMain` 的 AB-BA 死锁：`collect()` 改为在释放 `collectMu` 后再调用 `Publish`，且隐藏面板时的 `SetPanelState` 不再在主线程争抢 `collectMu`，改为将空闲缓冲区释放延迟到采样协程执行；
+  - 将后台插件 `OnChange` 触发的托盘/窗口刷新改为异步合并队列（`refreshCoalescer`），杜绝任意插件在 `Publish` 时同步阻塞等待主线程，避免退出或隐藏窗口时与主线程互等，并消除多协程并发更新托盘图标/提示文本的乱序竞态；
+  - 同步释放 `servers` 插件 `runOnce` 的 `runMu` 后再 `Publish`，并将设置变更触发的 `Poll()` 改为异步执行，避免修改设置阻塞界面主线程。
+
 ## [1.1.0] - 2026-12-08
 
 ### 新增

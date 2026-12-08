@@ -182,7 +182,7 @@ func (h *Host) start(p plugin.Plugin, name string, values map[string]string) *In
 	env.Settings().OnChange(func(key, value string) {
 		h.save()
 		if in.monitor != nil {
-			in.monitor.Poll()
+			go in.monitor.Poll()
 		}
 		h.OnChange()
 	})

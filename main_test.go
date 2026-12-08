@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"seeall/internal/app"
 	"seeall/internal/core"
@@ -247,5 +249,56 @@ func TestSanitizeSSHTargetOnWindows(t *testing.T) {
 		if _, err := sanitizeSSHTarget(bad); err == nil {
 			t.Errorf("sanitizeSSHTarget(%q) unexpectedly accepted", bad)
 		}
+	}
+}
+
+func TestRefreshCoalescerNonBlockingAndCoalesces(t *testing.T) {
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var runs atomic.Int32
+
+	rc := newRefreshCoalescer(func(fn func()) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-release
+		fn()
+	}, func() {
+		runs.Add(1)
+	})
+	defer rc.Close()
+
+	// First trigger occupies the worker inside the blocked main-thread dispatch.
+	rc.Trigger()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("worker did not enter dispatch")
+	}
+
+	// Bursting 20 triggers while the main thread is busy must never block the caller.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 20 {
+			rc.Trigger()
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(200 * time.Millisecond):
+		t.Fatal("Trigger blocked while main-thread dispatch was busy")
+	}
+
+	// Unblock main-thread dispatch: both the in-flight run and the coalesced
+	// pending trigger should complete without dropping the trailing update.
+	close(release)
+	deadline := time.Now().Add(time.Second)
+	for runs.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := runs.Load(); got != 2 {
+		t.Fatalf("coalesced runs = %d, want 2 (1 in-flight + 1 coalesced)", got)
 	}
 }
