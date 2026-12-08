@@ -7,6 +7,7 @@
 
 ### 新增
 
+- **网络详情页入站远程会话监控（SSH / RDP / usbipd）**（`internal/plugins/system/net_diag_windows.go`、`internal/panel/detail.go`）：打开网络详情页按需通过 `GetExtendedTcpTable`（`ESTABLISHED`）、`wtsapi32.dll` 活跃 RDP 会话与 `usbipd list` 检测本机入站 SSH/RDP/usbipd 接入及共享穿透中的 USB 设备，面板关闭时零后台开销，有活跃接入时高亮展示并支持点击复制来源 IP。
 - **NVMe 硬盘健康寿命（SMART）**（`internal/plugins/system`、`internal/panel/detail.go`）：复用 `IOCTL_STORAGE_QUERY_PROPERTY` 免驱动读取 NVMe Health Info Log（Log Page `0x02`），按物理盘去重缓存并在磁盘详情页展示每块盘的剩余健康度、累计写入量（TBW）、通电小时数与硬件告警态（拿不到或非 NVMe 静默省略）。
 - **本地 AI 插件支持 ComfyUI 队列与显存控制**（`internal/plugins/ai`、`internal/panel/detail_dev.go`）：自动探测本机 `8188` / `8000`（严格校验 `/system_stats` 的 `comfyui_version` 防止误判其他本地服务），展示显存占用与运行/排队任务数，详情页支持一键「释放显存」（`POST /free`）与「中断」当前任务（`POST /interrupt`）。
 - **进程榜 GPU 占用排序与过滤**（`internal/plugins/system`、`internal/panel`）：在 PDH 遍历 `\GPU Engine(*)\Utilization Percentage` 时原地解析 `pid_xxxx` 并按所选显卡 LUID 汇总到同名进程，主面板与「全部进程」页新增 `GPU%` 排序列，展开页新增「仅 GPU」一键筛选。

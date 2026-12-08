@@ -126,6 +126,7 @@ func (a *App) readingDetailBody(c *ui.Context, d dash, in *app.Instance, snap co
 				a.detailDailyTrafficCard(c, d, snap)
 			}
 			a.detailNetDiagCard(c, d)
+			a.detailNetInboundCard(c, d)
 			a.detailNetPortsCard(c, d)
 		}
 
@@ -943,6 +944,98 @@ func (a *App) detailNetDiagCard(c *ui.Context, d dash) {
 			} else if loading {
 				ui.Box(c).Shrink(0).Height(1).MarginX(16).Background(d.hairline)
 				ui.Text(c, "正在探测网关与公网延迟…").FontSize(12).TextColor(d.muted).Padding(12, 16)
+			}
+		})
+	})
+}
+
+func (a *App) detailNetInboundCard(c *ui.Context, d dash) {
+	diag, loading := a.netDiagState()
+	total := len(diag.Inbound) + len(diag.SharedUSBs)
+	ui.Column(c).Shrink(0).Gap(6).Children(func() {
+		ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(0, 4).Children(func() {
+			ui.Text(c, "入站远程会话").FontSize(12).FontWeight(600).TextColor(d.muted).Shrink(0).NoWrap()
+			if total > 0 {
+				ui.Text(c, fmt.Sprintf("%d 项活跃", total)).FontSize(11.5).FontWeight(600).
+					FontFeatures("tnum").TextColor(d.Warning).Shrink(0).NoWrap()
+			}
+		})
+		dashSurface(c, d).Padding(12, 16).Gap(8).Children(func() {
+			if total == 0 {
+				msg := "当前无活跃 SSH / RDP / usbipd 入站接入"
+				if loading {
+					msg = "正在检测入站远程会话…"
+				}
+				ui.Text(c, msg).FontSize(12).TextColor(d.muted)
+				return
+			}
+			shown := 0
+			for _, s := range diag.Inbound {
+				if shown > 0 {
+					ui.Box(c).Shrink(0).Height(1).Background(d.hairline)
+				}
+				shown++
+				row := ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).
+					Padding(2, 0).Radius(6)
+				if s.Remote != "" && a.OnCopy != nil {
+					row.Label("复制入站来源 " + s.Remote).Tooltip("点击复制 " + s.Remote)
+				}
+				row.Children(func() {
+					ui.Row(c).Grow(1).Shrink(1).Basis(0).AlignItems(ui.Center).Gap(7).Children(func() {
+						badgeCol := d.Warning
+						if s.Proto == "usbipd" {
+							badgeCol = d.Accent
+						}
+						ui.Box(c).Shrink(0).Padding(2, 6).Radius(5).Background(badgeCol.Alpha(0.14)).Children(func() {
+							ui.Text(c, s.Proto).FontSize(10.5).FontWeight(600).TextColor(badgeCol).NoWrap()
+						})
+						remote := s.Remote
+						if remote == "" {
+							remote = "远端客户端"
+						}
+						ui.Text(c, remote).FontSize(12.5).FontWeight(600).FontFeatures("tnum").
+							TextColor(d.Text).MaxLines(1).Grow(1).Shrink(1).Basis(0)
+					})
+					var meta []string
+					if s.User != "" {
+						meta = append(meta, s.User)
+					}
+					if s.Port > 0 {
+						meta = append(meta, fmt.Sprintf(":%d", s.Port))
+					}
+					if s.Process != "" {
+						meta = append(meta, s.Process)
+					}
+					if len(meta) > 0 {
+						ui.Text(c, strings.Join(meta, " · ")).FontSize(11.5).FontFeatures("tnum").
+							TextColor(d.secondary).MaxWidth(150).TextAlign(ui.End).MaxLines(1)
+					}
+				})
+				if s.Remote != "" && a.OnCopy != nil && row.Clicked() {
+					a.OnCopy(s.Remote)
+					c.Toast("已复制 " + s.Remote)
+				}
+			}
+			for _, u := range diag.SharedUSBs {
+				if shown > 0 {
+					ui.Box(c).Shrink(0).Height(1).Background(d.hairline)
+				}
+				shown++
+				ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Padding(2, 0).Children(func() {
+					ui.Row(c).Grow(1).Shrink(1).Basis(0).AlignItems(ui.Center).Gap(7).Children(func() {
+						stCol := d.Accent
+						if strings.EqualFold(u.State, "Attached") {
+							stCol = d.Warning
+						}
+						ui.Box(c).Shrink(0).Padding(2, 6).Radius(5).Background(stCol.Alpha(0.14)).Children(func() {
+							ui.Text(c, "USB").FontSize(10.5).FontWeight(600).TextColor(stCol).NoWrap()
+						})
+						ui.Text(c, u.Device).FontSize(12.5).FontWeight(500).TextColor(d.Text).
+							MaxLines(1).Grow(1).Shrink(1).Basis(0)
+					})
+					ui.Text(c, u.BusID+" · "+u.State).FontSize(11.5).FontFeatures("tnum").
+						TextColor(d.secondary).Shrink(0).NoWrap()
+				})
 			}
 		})
 	})

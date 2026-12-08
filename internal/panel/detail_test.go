@@ -849,6 +849,44 @@ func TestDiskDetailShowsNVMeSMARTHealth(t *testing.T) {
 	}
 }
 
+func TestNetDetailShowsInboundRemoteSessionsAndSharedUSB(t *testing.T) {
+	h, p := fixture(t)
+	h.Inject("system", core.Snapshot{
+		Status: core.StatusOK,
+		Health: 90,
+		Readings: []core.Reading{
+			{ID: "net", Label: "网络", Value: 1200, Unit: core.UnitBytes, Text: "1.2 KB/s", Badge: "Wi-Fi"},
+		},
+	})
+	copied := ""
+	p.OnCopy = func(s string) { copied = s }
+	p.OnFetchNetDiag = func(deliver func(core.NetDiag)) {
+		deliver(core.NetDiag{
+			Inbound: []core.InboundSession{
+				{Proto: "RDP", Remote: "10.0.0.5", User: "Administrator", Port: 3389, Process: "svchost"},
+				{Proto: "SSH", Remote: "100.64.0.9", Port: 22, Process: "sshd"},
+			},
+			SharedUSBs: []core.SharedUSBDevice{
+				{BusID: "7-4", Device: "XBOX 360 手柄", State: "Attached"},
+			},
+		})
+	}
+	size := Fit(1920, 1080, 1.5)
+	p.OpenDetail("reading:net")
+	tt := ui.NewTester(p.View, size.Width, size.Height)
+	for _, want := range []string{"入站远程会话", "3 项活跃", "RDP", "10.0.0.5", "SSH", "100.64.0.9", "XBOX 360 手柄", "7-4 · Attached"} {
+		if !tt.HasText(want) {
+			t.Errorf("net detail missing %q; texts=%v", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("复制入站来源 100.64.0.9"); err != nil {
+		t.Fatalf("click copy inbound remote: %v", err)
+	}
+	if copied != "100.64.0.9" {
+		t.Errorf("copied = %q, want 100.64.0.9", copied)
+	}
+}
+
 func TestProcessGPUSortFilterAndNetDiagPublicIPFlushDNS(t *testing.T) {
 	h, p := fixture(t)
 	h.Inject("system", core.Snapshot{

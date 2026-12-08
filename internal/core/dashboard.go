@@ -93,15 +93,34 @@ type ListeningPort struct {
 	Process string
 }
 
+// InboundSession describes one active inbound remote session to this host
+// (SSH, RDP, or usbipd client connection).
+type InboundSession struct {
+	Proto   string // "SSH", "RDP", "usbipd"
+	Remote  string
+	User    string
+	Port    uint16
+	Process string
+}
+
+// SharedUSBDevice describes one USB device currently shared or attached via usbipd-win.
+type SharedUSBDevice struct {
+	BusID  string
+	Device string
+	State  string
+}
+
 // NetDiag bundles on-demand network diagnostics (proxy toggle state, gateway &
-// public latency probes, and active local TCP listeners) so the main 2-second
-// sampler pays zero overhead when the network detail page is closed.
+// public latency probes, inbound remote sessions, and active local TCP listeners)
+// so the main 2-second sampler pays zero overhead when the network detail page is closed.
 type NetDiag struct {
 	ProxyEnabled   bool
 	ProxyServer    string
 	PublicIP       string
 	PublicLocation string
 	Probes         []NetProbe
+	Inbound        []InboundSession
+	SharedUSBs     []SharedUSBDevice
 	Ports          []ListeningPort
 	At             time.Time
 }

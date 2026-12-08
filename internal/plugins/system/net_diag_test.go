@@ -56,3 +56,50 @@ func TestCollectNetDiagLive(t *testing.T) {
 		t.Skip("no network probes returned")
 	}
 }
+
+func TestParseUsbipdListAndMergeInbound(t *testing.T) {
+	sample := `Connected:
+BUSID  VID:PID    DEVICE                                                        STATE
+1-4    322e:202c  USB2.0 HD UVC WebCam                                          Not shared
+2-1    24ae:185a  USB 输入设备                                                      Shared
+7-4    045e:028e  支持 Windows 的 XBOX 360 手柄                                      Attached
+8-1    10c4:ea60  CP210x UART Bridge                                            Shared (forced)
+
+Persisted:
+GUID                                  DEVICE
+1111-2222                             Old Device
+`
+	devs := parseUsbipdList(sample)
+	if len(devs) != 3 {
+		t.Fatalf("parseUsbipdList got %d (%+v), want 3", len(devs), devs)
+	}
+	if devs[0].BusID != "2-1" || devs[0].State != "Shared" || devs[0].Device != "USB 输入设备" {
+		t.Errorf("devs[0] = %+v", devs[0])
+	}
+	if devs[1].BusID != "7-4" || devs[1].State != "Attached" {
+		t.Errorf("devs[1] = %+v", devs[1])
+	}
+	if devs[2].BusID != "8-1" || devs[2].State != "Shared (forced)" {
+		t.Errorf("devs[2] = %+v", devs[2])
+	}
+
+	merged := mergeInboundSessions(
+		[]core.InboundSession{
+			{Proto: "SSH", Remote: "100.64.0.9", Port: 22, Process: "sshd"},
+			{Proto: "RDP", Remote: "10.0.0.5", Port: 3389, Process: "svchost"},
+			{Proto: "usbipd", Remote: "172.24.0.2", Port: 3240, Process: "usbipd"},
+		},
+		[]core.InboundSession{
+			{Proto: "RDP", Remote: "", User: "Administrator", Port: 3389},
+		},
+	)
+	if len(merged) != 3 {
+		t.Fatalf("merged = %+v, want 3 deduplicated rows", merged)
+	}
+	if merged[0].Proto != "RDP" || merged[0].User != "Administrator" || merged[0].Remote != "10.0.0.5" {
+		t.Errorf("merged[0] = %+v, want enriched RDP session", merged[0])
+	}
+	if merged[1].Proto != "SSH" || merged[2].Proto != "usbipd" {
+		t.Errorf("order = (%s, %s, %s), want RDP > SSH > usbipd", merged[0].Proto, merged[1].Proto, merged[2].Proto)
+	}
+}

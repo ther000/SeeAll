@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os/exec"
 	"strings"
 	"sync"
 	"syscall"
@@ -20,17 +21,21 @@ import (
 )
 
 var (
-	wininet = syscall.NewLazyDLL("wininet.dll")
-	dnsapi  = syscall.NewLazyDLL("dnsapi.dll")
+	wininet  = syscall.NewLazyDLL("wininet.dll")
+	dnsapi   = syscall.NewLazyDLL("dnsapi.dll")
+	wtsapi32 = syscall.NewLazyDLL("wtsapi32.dll")
 
-	procInternetSetOptionW    = wininet.NewProc("InternetSetOptionW")
-	procDnsFlushResolverCache = dnsapi.NewProc("DnsFlushResolverCache")
-	procRegSetValueExW        = advapi32.NewProc("RegSetValueExW")
-	procGetIpForwardTable   = iphlpapi.NewProc("GetIpForwardTable")
-	procGetExtendedTcpTable = iphlpapi.NewProc("GetExtendedTcpTable")
-	procIcmpCreateFile      = iphlpapi.NewProc("IcmpCreateFile")
-	procIcmpCloseHandle     = iphlpapi.NewProc("IcmpCloseHandle")
-	procIcmpSendEcho        = iphlpapi.NewProc("IcmpSendEcho")
+	procInternetSetOptionW          = wininet.NewProc("InternetSetOptionW")
+	procDnsFlushResolverCache       = dnsapi.NewProc("DnsFlushResolverCache")
+	procRegSetValueExW              = advapi32.NewProc("RegSetValueExW")
+	procGetIpForwardTable           = iphlpapi.NewProc("GetIpForwardTable")
+	procGetExtendedTcpTable         = iphlpapi.NewProc("GetExtendedTcpTable")
+	procIcmpCreateFile              = iphlpapi.NewProc("IcmpCreateFile")
+	procIcmpCloseHandle             = iphlpapi.NewProc("IcmpCloseHandle")
+	procIcmpSendEcho                = iphlpapi.NewProc("IcmpSendEcho")
+	procWTSEnumerateSessionsW       = wtsapi32.NewProc("WTSEnumerateSessionsW")
+	procWTSQuerySessionInformationW = wtsapi32.NewProc("WTSQuerySessionInformationW")
+	procWTSFreeMemory               = wtsapi32.NewProc("WTSFreeMemory")
 )
 
 const (
@@ -40,11 +45,19 @@ const (
 	regKeySetValue = 0x0002
 	regTypeDword   = 4
 
-	afInet                  = 2
-	afInet6                 = 23
-	tcpTableOwnerPidListner = 3
-	errorInsufficientBuffer = 122
-	ipSuccess               = 0
+	afInet                      = 2
+	afInet6                     = 23
+	tcpTableOwnerPidListner     = 3
+	tcpTableOwnerPidConnections = 4
+	mibTcpStateEstab            = 5
+	errorInsufficientBuffer     = 122
+	ipSuccess                   = 0
+
+	wtsCurrentServerHandle = 0
+	wtsActive              = 0
+	wtsUserName            = 5
+	wtsClientName          = 10
+	createNoWindow         = 0x08000000
 )
 
 // SetSystemProxy enables or disables the Windows per-user system proxy in
@@ -164,7 +177,16 @@ func CollectNetDiag() core.NetDiag {
 		}
 	}()
 
-	ports := listeningTCPPorts(48)
+	var sharedUSBs []core.SharedUSBDevice
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		sharedUSBs = queryUsbipdShared()
+	}()
+
+	pidNames := processNameMap()
+	ports := listeningTCPPortsWithNames(pidNames, 48)
+	inbound := mergeInboundSessions(inboundTCPSessions(pidNames), activeRDPSessions())
 	wg.Wait()
 
 	if gw != "" {
@@ -174,6 +196,8 @@ func CollectNetDiag() core.NetDiag {
 	diag.PublicIP = pubIP
 	diag.PublicLocation = pubLoc
 	diag.Probes = probes
+	diag.Inbound = inbound
+	diag.SharedUSBs = sharedUSBs
 	diag.Ports = ports
 	return diag
 }
@@ -318,11 +342,11 @@ type mibTcp6RowOwnerPid struct {
 	OwningPid     uint32
 }
 
-func fetchTCPTable(family uintptr) []byte {
+func fetchTCPTable(family, tableClass uintptr) []byte {
 	var size uint32
 	for attempt := 0; attempt < 3; attempt++ {
 		if size == 0 {
-			procGetExtendedTcpTable.Call(0, uintptr(unsafe.Pointer(&size)), 1, family, tcpTableOwnerPidListner, 0)
+			procGetExtendedTcpTable.Call(0, uintptr(unsafe.Pointer(&size)), 1, family, tableClass, 0)
 		}
 		if size < 4 || size > 8<<20 {
 			return nil
@@ -333,7 +357,7 @@ func fetchTCPTable(family uintptr) []byte {
 			uintptr(unsafe.Pointer(&size)),
 			1,
 			family,
-			tcpTableOwnerPidListner,
+			tableClass,
 			0,
 		)
 		if r == 0 {
@@ -347,7 +371,10 @@ func fetchTCPTable(family uintptr) []byte {
 }
 
 func listeningTCPPorts(limit int) []core.ListeningPort {
-	pidNames := processNameMap()
+	return listeningTCPPortsWithNames(processNameMap(), limit)
+}
+
+func listeningTCPPortsWithNames(pidNames map[uint32]string, limit int) []core.ListeningPort {
 	nameFor := func(pid uint32) string {
 		if n := pidNames[pid]; n != "" {
 			return n
@@ -359,7 +386,7 @@ func listeningTCPPorts(limit int) []core.ListeningPort {
 	}
 
 	var raw []core.ListeningPort
-	if buf := fetchTCPTable(afInet); len(buf) >= 4 {
+	if buf := fetchTCPTable(afInet, tcpTableOwnerPidListner); len(buf) >= 4 {
 		count := int(binary.LittleEndian.Uint32(buf[0:4]))
 		rowSize := int(unsafe.Sizeof(mibTcpRowOwnerPid{}))
 		for i := 0; i < count; i++ {
@@ -376,7 +403,7 @@ func listeningTCPPorts(limit int) []core.ListeningPort {
 			})
 		}
 	}
-	if buf := fetchTCPTable(afInet6); len(buf) >= 4 {
+	if buf := fetchTCPTable(afInet6, tcpTableOwnerPidListner); len(buf) >= 4 {
 		count := int(binary.LittleEndian.Uint32(buf[0:4]))
 		rowSize := int(unsafe.Sizeof(mibTcp6RowOwnerPid{}))
 		for i := 0; i < count; i++ {
@@ -395,6 +422,168 @@ func listeningTCPPorts(limit int) []core.ListeningPort {
 		}
 	}
 	return filterListeningPorts(raw, limit)
+}
+
+func inboundTCPSessions(pidNames map[uint32]string) []core.InboundSession {
+	nameFor := func(pid uint32) string {
+		if n := pidNames[pid]; n != "" {
+			return n
+		}
+		if pid == 4 || pid == 0 {
+			return "System"
+		}
+		return fmt.Sprintf("PID %d", pid)
+	}
+
+	var out []core.InboundSession
+	if buf := fetchTCPTable(afInet, tcpTableOwnerPidConnections); len(buf) >= 4 {
+		count := int(binary.LittleEndian.Uint32(buf[0:4]))
+		rowSize := int(unsafe.Sizeof(mibTcpRowOwnerPid{}))
+		for i := 0; i < count; i++ {
+			off := 4 + i*rowSize
+			if off+rowSize > len(buf) {
+				break
+			}
+			row := (*mibTcpRowOwnerPid)(unsafe.Pointer(&buf[off]))
+			if row.State != mibTcpStateEstab {
+				continue
+			}
+			localPort := networkPort(row.LocalPort)
+			proto, ok := inboundProtoForPort(localPort)
+			if !ok {
+				continue
+			}
+			out = append(out, core.InboundSession{
+				Proto:   proto,
+				Remote:  ipv4FromUint32(row.RemoteAddr),
+				Port:    localPort,
+				Process: nameFor(row.OwningPid),
+			})
+		}
+	}
+	if buf := fetchTCPTable(afInet6, tcpTableOwnerPidConnections); len(buf) >= 4 {
+		count := int(binary.LittleEndian.Uint32(buf[0:4]))
+		rowSize := int(unsafe.Sizeof(mibTcp6RowOwnerPid{}))
+		for i := 0; i < count; i++ {
+			off := 4 + i*rowSize
+			if off+rowSize > len(buf) {
+				break
+			}
+			row := (*mibTcp6RowOwnerPid)(unsafe.Pointer(&buf[off]))
+			if row.State != mibTcpStateEstab {
+				continue
+			}
+			localPort := networkPort(row.LocalPort)
+			proto, ok := inboundProtoForPort(localPort)
+			if !ok {
+				continue
+			}
+			out = append(out, core.InboundSession{
+				Proto:   proto,
+				Remote:  net.IP(row.RemoteAddr[:]).String(),
+				Port:    localPort,
+				Process: nameFor(row.OwningPid),
+			})
+		}
+	}
+	return out
+}
+
+// wtsSessionInfoW matches Windows WTS_SESSION_INFOW on 64-bit Windows.
+type wtsSessionInfoW struct {
+	SessionID      uint32
+	_              uint32
+	WinStationName *uint16
+	State          uint32
+	_              uint32
+}
+
+func activeRDPSessions() []core.InboundSession {
+	if procWTSEnumerateSessionsW.Find() != nil || procWTSQuerySessionInformationW.Find() != nil || procWTSFreeMemory.Find() != nil {
+		return nil
+	}
+	var pInfo *wtsSessionInfoW
+	var count uint32
+	r, _, _ := procWTSEnumerateSessionsW.Call(
+		wtsCurrentServerHandle,
+		0,
+		1,
+		uintptr(unsafe.Pointer(&pInfo)),
+		uintptr(unsafe.Pointer(&count)),
+	)
+	if r == 0 || pInfo == nil || count == 0 {
+		return nil
+	}
+	defer procWTSFreeMemory.Call(uintptr(unsafe.Pointer(pInfo)))
+
+	sessions := unsafe.Slice(pInfo, int(count))
+	var out []core.InboundSession
+	for _, s := range sessions {
+		if s.State != wtsActive || s.WinStationName == nil {
+			continue
+		}
+		station := utf16PtrToString(s.WinStationName, 64)
+		if !strings.HasPrefix(strings.ToUpper(station), "RDP-") {
+			continue
+		}
+		user := wtsQueryString(s.SessionID, wtsUserName)
+		client := wtsQueryString(s.SessionID, wtsClientName)
+		out = append(out, core.InboundSession{
+			Proto:  "RDP",
+			Remote: client,
+			User:   user,
+			Port:   3389,
+		})
+	}
+	return out
+}
+
+func wtsQueryString(sessionID, infoClass uint32) string {
+	var pBuf *uint16
+	var bytesReturned uint32
+	r, _, _ := procWTSQuerySessionInformationW.Call(
+		wtsCurrentServerHandle,
+		uintptr(sessionID),
+		uintptr(infoClass),
+		uintptr(unsafe.Pointer(&pBuf)),
+		uintptr(unsafe.Pointer(&bytesReturned)),
+	)
+	if r == 0 || pBuf == nil {
+		return ""
+	}
+	defer procWTSFreeMemory.Call(uintptr(unsafe.Pointer(pBuf)))
+	maxChars := int(bytesReturned / 2)
+	if maxChars <= 0 {
+		return ""
+	}
+	if maxChars > 256 {
+		maxChars = 256
+	}
+	return strings.TrimSpace(utf16PtrToString(pBuf, maxChars))
+}
+
+func utf16PtrToString(p *uint16, maxChars int) string {
+	if p == nil || maxChars <= 0 {
+		return ""
+	}
+	slice := unsafe.Slice(p, maxChars)
+	return syscall.UTF16ToString(slice)
+}
+
+func queryUsbipdShared() []core.SharedUSBDevice {
+	bin, err := exec.LookPath("usbipd")
+	if err != nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, "list")
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow}
+	out, err := cmd.Output()
+	if err != nil || len(out) == 0 {
+		return nil
+	}
+	return parseUsbipdList(string(out))
 }
 
 func processNameMap() map[uint32]string {
