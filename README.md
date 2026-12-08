@@ -47,11 +47,7 @@ go build -o seeall.exe .  # 快速编译（带控制台，会自动隐藏）
 
 - 左键托盘图标开关面板，右键是监控项菜单（刷新、设置、打开日志、退出都在那里）。
 - 首次运行会打开面板，并把开机自启打开（设置页可关）。
-- **配置和日志就在 exe 旁边**：`seeall.json` 与 `logs\seeall.log` 跟 `SeeAll.exe`
-  同一个目录。整个应用就是一个文件夹，拷走、备份、删掉都是一件事。安装包装在
-  `%LOCALAPPDATA%\Programs\SeeAll`，那是你自己的目录，写权限没问题。
-  从旧版升级时，`%AppData%\SeeAll\seeall.json` 会被接管一次（读到后改名成
-  `.migrated`），各插件的设置与不透明度都跟着过来。
+- **配置、流量统计与日志写入系统默认应用数据目录**：`seeall.json`、`traffic.json` 与 `logs\seeall.log` 统一保存在系统用户配置目录（Windows 为 `%AppData%\SeeAll`，macOS 为 `~/Library/Application Support/SeeAll`，Linux 为 `~/.config/SeeAll`），不再污染可执行文件所在目录。从旧版升级时，若新目录尚无配置，会自动一次性接管 exe 旁边的 `seeall.json` 与 `traffic.json`（旧文件改名成 `.migrated`），各插件设置、不透明度与今日流量无缝保留。
   日志只记真正失败的事（找不到电量通道、性能计数器缺失、选中的显卡不在了），同一问题只记一次。
 - **鼠标接收器自动识别**：按接收器广播状态帧的那个 HID collection 找它，插上就能读，设置页里没有要填的厂商号。
   认的是这个 collection（usage page `0xFF00` / usage `0x0002`），不是某家的 VID——换一个说同一套协议的品牌照样能用，

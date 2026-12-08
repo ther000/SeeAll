@@ -1,14 +1,13 @@
 // Package paths says where SeeAll keeps the files it writes.
 //
-// Everything goes beside the executable: seeall.json and logs/ land in the same
-// folder the user unzipped, so the whole app is one directory that can be
-// copied, backed up or thrown away together. The installer puts it in
-// %LOCALAPPDATA%\Programs\SeeAll, a folder the user owns, so writing there
-// works; a build run from a checkout writes into that checkout.
+// Everything goes into the operating system's per-user application data folder
+// (os.UserConfigDir()/SeeAll — %AppData%\SeeAll on Windows,
+// ~/Library/Application Support/SeeAll on macOS, ~/.config/SeeAll on Linux),
+// keeping the executable's directory clean of runtime settings, traffic state,
+// and logs.
 //
-// The fallback matters for the one case that breaks: an executable run from a
-// read-only place, such as a network share. There the app falls back to the
-// per-user data folder rather than failing to start.
+// If the per-user folder cannot be resolved or created, Data falls back to the
+// folder holding the executable so the app still starts.
 package paths
 
 import (
@@ -19,30 +18,37 @@ import (
 // dir is where the app writes, worked out once.
 var dir string
 
-// Data returns the folder the app keeps its settings and log in, creating it if
-// it is not there.
+// Data returns the folder the app keeps its settings, state, and log in,
+// creating it if it is not there.
 func Data() (string, error) {
 	if dir != "" {
 		return dir, nil
 	}
-	next := besideExecutable()
-	if err := os.MkdirAll(next, 0o755); err != nil {
-		// The executable's folder is not writable. A per-user folder always is.
-		if fallback, err := os.UserConfigDir(); err == nil {
-			next = filepath.Join(fallback, "SeeAll")
-			if err := os.MkdirAll(next, 0o755); err == nil {
-				dir = next
-				return dir, nil
-			}
+	var firstErr error
+	if base, err := userConfigDir(); err == nil && base != "" {
+		next := filepath.Join(base, "SeeAll")
+		if err := os.MkdirAll(next, 0o755); err == nil {
+			dir = next
+			return dir, nil
+		} else {
+			firstErr = err
 		}
-		return "", err
+	} else {
+		firstErr = err
 	}
-	dir = next
-	return dir, nil
+	// Fallback: beside the executable when the OS user config folder is unavailable.
+	fallback := besideExecutable()
+	if err := os.MkdirAll(fallback, 0o755); err == nil {
+		dir = fallback
+		return dir, nil
+	} else if firstErr == nil {
+		firstErr = err
+	}
+	return "", firstErr
 }
 
-// besideExecutable is the folder holding the running executable, which is where
-// a portable app keeps its things.
+// besideExecutable is the folder holding the running executable, used as a
+// fallback when the OS user config folder cannot be created.
 func besideExecutable() string {
 	exe, err := executable()
 	if err != nil {
@@ -79,9 +85,11 @@ func Log() (string, error) {
 	return filepath.Join(logs, "seeall.log"), nil
 }
 
-// executable is os.Executable, replaceable by tests that need a folder the
-// machine cannot write.
-var executable = os.Executable
+// userConfigDir and executable are replaceable by tests.
+var (
+	userConfigDir = os.UserConfigDir
+	executable    = os.Executable
+)
 
 // resetForTest forgets the folder worked out so far, so that a test can make
 // the package work it out again.

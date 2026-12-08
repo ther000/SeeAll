@@ -14,6 +14,10 @@
 - **更多无线鼠标协议**（`internal/plugins/mouse/extra.go` + `internal/hid` Feature Report）：新增雷蛇无线鼠标（`0x1532` 90 字节 Feature Report + XOR CRC）与 CompX/Nordic 2.4G 方案（`0x3554`，覆盖 VGN / VXE / ATK / Scyrox）的电量与充放电读取。
 - **今日累计网络流量**（`internal/plugins/system/traffic.go`）：复用既有网速采样零额外开销累计今日下载/上传总量，跨休眠间隔自动丢弃防虚增、本地零点自动滚日、惰性持久化至 `traffic.json`，网络详情页展示「今日累计流量」卡片并支持一键清零。
 
+### 变更
+
+- **数据目录迁至系统默认应用数据文件夹**（`internal/paths`、`internal/app`）：`seeall.json`、`traffic.json` 与 `logs/seeall.log` 默认写入系统用户配置目录（Windows 为 `%AppData%\SeeAll`），不再写入可执行文件所在目录；首次启动若新目录尚无配置，自动一次性从 exe 同目录迁移旧的 `seeall.json` 与 `traffic.json`（旧文件重命名为 `.migrated`）。
+
 ### 修复
 
 - **修复偶发 UI 卡死与无法打开面板的死锁问题**：

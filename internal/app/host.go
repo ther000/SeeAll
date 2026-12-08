@@ -394,27 +394,26 @@ func (h *Host) readState() (fileState, error) {
 	return state, nil
 }
 
-// userConfigDir is os.UserConfigDir, replaceable by tests that must not touch
-// the machine's real one.
-var userConfigDir = os.UserConfigDir
+// executablePath is os.Executable, replaceable by tests that must not touch
+// the real executable folder.
+var executablePath = os.Executable
 
 // AdoptLegacySettings turns on the one-time move of a settings file written by
-// a build that kept its files in the per-user folder. Only the real app calls
-// it: a host made for a test must not read the machine's own settings.
+// an earlier build that kept its files beside the executable. Only the real app
+// calls it: a host made for a test must not read the machine's own settings.
 func (h *Host) AdoptLegacySettings() { h.adoptLegacy = true }
 
 // SetInitialHidden configures whether plugins should start in hidden mode when
 // Load starts them (used for quiet open-at-login launches).
 func (h *Host) SetInitialHidden(hidden bool) { h.initialHidden = hidden }
 
-// adoptLegacyState reads the settings a build that kept its files in the
-// per-user folder left there, and marks that file as taken.
+// adoptLegacyState reads the settings a build that kept its files beside the
+// executable left there, and marks those files as taken.
 //
-// It runs only when the app's own file is missing, and it moves the old one
-// aside as it reads it. Marking it is what makes this a move rather than a
-// fallback: a user who empties their panel on purpose must not have the old
-// file's monitors come back at the next launch, and only a file that has not
-// been taken yet can be a first-run migration.
+// It runs only when the app's own file in the OS user data folder is missing,
+// and it moves the old one aside as it reads it. Marking it is what makes this
+// a move rather than a fallback: only a file that has not been taken yet can be
+// a first-run migration.
 func (h *Host) adoptLegacyState() (fileState, error) {
 	var state fileState
 	legacy := h.legacyStorePath()
@@ -431,17 +430,47 @@ func (h *Host) adoptLegacyState() (fileState, error) {
 	// Taken. A file that cannot be moved is left alone rather than read
 	// again next launch: the settings already came across.
 	_ = os.Rename(legacy, legacy+".migrated")
+	h.adoptLegacyTraffic(filepath.Dir(legacy))
 	return state, nil
 }
 
-// legacyStorePath is where a build that kept its files in the per-user folder
-// wrote the settings, or "" when that is the same place the app uses now.
-func (h *Host) legacyStorePath() string {
-	userConfig, err := userConfigDir()
+// adoptLegacyTraffic moves an existing daily traffic counter beside the
+// executable into the new data directory if none exists there yet.
+func (h *Host) adoptLegacyTraffic(legacyDir string) {
+	oldPath := filepath.Join(legacyDir, "traffic.json")
+	newDir := filepath.Dir(h.storePath)
+	newPath := filepath.Join(newDir, "traffic.json")
+	if samePath(oldPath, newPath) {
+		return
+	}
+	if _, err := os.Stat(newPath); err == nil {
+		return
+	}
+	data, err := os.ReadFile(oldPath)
 	if err != nil {
+		return
+	}
+	if err := os.MkdirAll(newDir, 0o755); err != nil {
+		return
+	}
+	if err := os.WriteFile(newPath, data, 0o644); err != nil {
+		return
+	}
+	_ = os.Rename(oldPath, oldPath+".migrated")
+}
+
+// legacyStorePath is where an earlier build that kept its files beside the
+// executable wrote the settings, or "" when that is the same place the app uses
+// now.
+func (h *Host) legacyStorePath() string {
+	exe, err := executablePath()
+	if err != nil || exe == "" {
 		return ""
 	}
-	old := filepath.Join(userConfig, "SeeAll", "seeall.json")
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	old := filepath.Join(filepath.Dir(exe), "seeall.json")
 	if samePath(old, h.storePath) {
 		return ""
 	}

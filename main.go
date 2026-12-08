@@ -142,9 +142,10 @@ func main() {
 	}
 	mygo.App.SetName("SeeAll")
 
-	// Everything the app writes lives beside the executable, so the folder
-	// can be copied or removed as one thing. Rotate oversized logs on startup
-	// so long-lived installs never accumulate unbounded log files.
+	// Runtime files (seeall.json, traffic.json, logs/seeall.log) live in the
+	// OS per-user app data directory (%AppData%\SeeAll on Windows), keeping the
+	// executable folder clean. Rotate oversized logs on startup so long-lived
+	// installs never accumulate unbounded log files.
 	if path, err := paths.Log(); err == nil {
 		rotateLogIfNeeded(path, maxLogBytes)
 		if f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
@@ -158,8 +159,9 @@ func main() {
 		dataDir = "."
 	}
 	s.host = app.NewHost(dataDir)
-	// A settings file left in the per-user folder by an earlier build is taken
-	// over once, so that moving where the app writes costs the user nothing.
+	// A settings (and daily traffic) file left beside the executable by an
+	// earlier build is taken over once, so moving into the OS data folder costs
+	// the user nothing.
 	s.host.AdoptLegacySettings()
 	s.host.Logf = func(format string, args ...any) { log.Printf(format, args...) }
 	s.panel = panel.New(s.host)

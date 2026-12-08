@@ -8,15 +8,16 @@ import (
 )
 
 // TestSettingsMoveFromTheOldFolder checks the one thing a change of location
-// can get wrong: an upgrade loses the settings the user gave a monitor, because
-// the new folder is empty and nothing looked in the old one.
+// can get wrong: an upgrade loses the settings (and daily traffic) the user
+// had beside the executable, because the OS data folder is empty and nothing
+// looked in the old one.
 func TestSettingsMoveFromTheOldFolder(t *testing.T) {
-	userConfig := t.TempDir()
-	previous := userConfigDir
-	userConfigDir = func() (string, error) { return userConfig, nil }
-	t.Cleanup(func() { userConfigDir = previous })
+	exeDir := t.TempDir()
+	previous := executablePath
+	executablePath = func() (string, error) { return filepath.Join(exeDir, "SeeAll.exe"), nil }
+	t.Cleanup(func() { executablePath = previous })
 
-	// A settings file as a build that wrote to the per-user folder left it.
+	// A settings file and daily traffic file left beside the executable.
 	faint := 0.5
 	legacy := fileState{
 		Version: 1,
@@ -26,10 +27,7 @@ func TestSettingsMoveFromTheOldFolder(t *testing.T) {
 	}
 	legacy.UI.Opacity = &faint
 
-	old := filepath.Join(userConfig, "SeeAll", "seeall.json")
-	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	old := filepath.Join(exeDir, "seeall.json")
 	data, err := json.Marshal(legacy)
 	if err != nil {
 		t.Fatal(err)
@@ -37,9 +35,14 @@ func TestSettingsMoveFromTheOldFolder(t *testing.T) {
 	if err := os.WriteFile(old, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	oldTraffic := filepath.Join(exeDir, "traffic.json")
+	if err := os.WriteFile(oldTraffic, []byte(`{"date":"2026-12-08","rx":123,"tx":456}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
-	// A fresh folder, as the app beside its executable would have.
-	h := NewHost(t.TempDir())
+	// A fresh OS user data folder.
+	newDir := t.TempDir()
+	h := NewHost(newDir)
 	h.AdoptLegacySettings()
 	if err := h.Load(); err != nil {
 		t.Fatal(err)
@@ -53,22 +56,25 @@ func TestSettingsMoveFromTheOldFolder(t *testing.T) {
 		t.Errorf("the GPU choice = %q, want the old file's 1234", got)
 	}
 	if _, err := os.Stat(old + ".migrated"); err != nil {
-		t.Errorf("the old file was not moved aside: %v", err)
+		t.Errorf("the old settings file was not moved aside: %v", err)
+	}
+	if _, err := os.Stat(oldTraffic + ".migrated"); err != nil {
+		t.Errorf("the old traffic file was not moved aside: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(newDir, "traffic.json")); err != nil {
+		t.Errorf("traffic.json was not copied to the new data folder: %v", err)
 	}
 }
 
 // TestANewFileWinsOverTheOldOne keeps the move from resurrecting settings the
 // user has since changed in the new place.
 func TestANewFileWinsOverTheOldOne(t *testing.T) {
-	userConfig := t.TempDir()
-	previous := userConfigDir
-	userConfigDir = func() (string, error) { return userConfig, nil }
-	t.Cleanup(func() { userConfigDir = previous })
+	exeDir := t.TempDir()
+	previous := executablePath
+	executablePath = func() (string, error) { return filepath.Join(exeDir, "SeeAll.exe"), nil }
+	t.Cleanup(func() { executablePath = previous })
 
-	old := filepath.Join(userConfig, "SeeAll", "seeall.json")
-	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	old := filepath.Join(exeDir, "seeall.json")
 	stale := fileState{Version: 1, Instances: []savedEntry{
 		{PluginID: "system", Name: "本机", Settings: map[string]string{"gpu": "1234"}},
 	}}
@@ -92,6 +98,7 @@ func TestANewFileWinsOverTheOldOne(t *testing.T) {
 	}
 
 	h := NewHost(dir)
+	h.AdoptLegacySettings()
 	if err := h.Load(); err != nil {
 		t.Fatal(err)
 	}
