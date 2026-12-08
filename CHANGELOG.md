@@ -24,6 +24,7 @@
 
 ### 修复
 
+- **移除亚克力无边框窗口右上角残留的系统关闭按钮**（`main.go`）：窗口启用 `Panel: true`，移除 `WS_SYSMENU` 样式，避免 Windows 11 DWM 在亚克力扩展客户区右上角叠加绘制系统关闭按钮 `×` 遮挡健康分。
 - **修复偶发 UI 卡死与无法打开面板的死锁问题**：
   - 根治 `system` 插件 `collectMu` 与 MyGo 主线程 `onMain` 的 AB-BA 死锁：`collect()` 改为在释放 `collectMu` 后再调用 `Publish`，且隐藏面板时的 `SetPanelState` 不再在主线程争抢 `collectMu`，改为将空闲缓冲区释放延迟到采样协程执行；
   - 将后台插件 `OnChange` 触发的托盘/窗口刷新改为异步合并队列（`refreshCoalescer`），杜绝任意插件在 `Publish` 时同步阻塞等待主线程，避免退出或隐藏窗口时与主线程互等，并消除多协程并发更新托盘图标/提示文本的乱序竞态；

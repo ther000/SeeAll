@@ -434,6 +434,7 @@ func (s *state) createWindow() {
 		Y:                 y,
 		Hidden:            true,
 		Frameless:         true,
+		Panel:             true,
 		Transparent:       true,
 		Vibrancy:          mygo.VibrancyAcrylic,
 		DisableResize:     true,
