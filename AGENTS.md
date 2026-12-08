@@ -1,6 +1,6 @@
 # AGENTS.md
 
-本仓库的开发流程。通用偏好见 `~/.dsh/AGENTS.md`，这里只说这个项目怎么改、怎么验。
+本仓库的开发流程。这里只说这个项目怎么改、怎么验。
 
 ## 技术前提
 
@@ -36,12 +36,12 @@ Go + MyGo 原生 UI，**没有 webview、没有前端构建、没有 JS**。别�
 
 6. **同步文档**：用户可见的行为改 `README.md`，架构或约定改 `docs/design.md`，
    行为变更记到 `CHANGELOG.md` 的 `[未发布]`。改了面板就重出 `docs/*.png`。
-7. **提交**：`type: 中文简述`（feat / fix / refactor / chore / docs），
-   body 讲为什么这么改，不复述 diff。
+7. **提交并同步到 GitHub**：`type: 中文简述`（feat / fix / refactor / chore / docs），
+   body 讲为什么这么改，不复述 diff。**每次提交都要同步到 GitHub**（`git push origin main`）。
 
 ## 改配置文件和日志
 
-`seeall.json` 和 `logs/seeall.log` 就在 exe 旁边，也是应用**开着就在用**的东西。
+`seeall.json`、`traffic.json` 和 `logs/seeall.log` 位于系统默认用户数据目录（Windows 下为 `%AppData%\SeeAll`），也是应用**开着就在用**的东西。
 想改它们做验证（比如把 `gpu` 改成一张不存在的显卡看失败路径），先停实例再等两秒：
 
 ```powershell
