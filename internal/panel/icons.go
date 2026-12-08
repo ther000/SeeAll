@@ -41,6 +41,8 @@ const (
 	chevronRightSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 6l6 6-6 6"/></svg>`
 	// slidersSVG marks app preference sections in settings.
 	slidersSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.2"/><circle cx="15" cy="17" r="2.2"/></svg>`
+	// powerSVG marks the quit action in the tray flyout menu.
+	powerSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v8"/><path d="M17.5 6.8a7.8 7.8 0 1 1-11 0"/></svg>`
 	// The dashboard's cards are named by what they measure rather than by a
 	// word, so each of the six parts of a machine has a mark of its own.
 	gpuSVG     = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6.5" width="19" height="11" rx="2"/><circle cx="8.5" cy="12" r="2.3"/><circle cx="15.5" cy="12" r="2.3"/></svg>`
@@ -86,6 +88,7 @@ var (
 	iconCopy    = ui.MustParseSVG([]byte(copySVG))
 	iconChevron = ui.MustParseSVG([]byte(chevronRightSVG))
 	iconSliders = ui.MustParseSVG([]byte(slidersSVG))
+	iconPower   = ui.MustParseSVG([]byte(powerSVG))
 	iconGPU     = ui.MustParseSVG([]byte(gpuSVG))
 	iconMem     = ui.MustParseSVG([]byte(memSVG))
 	iconDisk    = ui.MustParseSVG([]byte(diskSVG))

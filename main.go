@@ -37,10 +37,11 @@ import (
 // state is what main keeps: the host of the plugins, the panel's state, and
 // the window and tray that show them.
 type state struct {
-	host  *app.Host
-	panel *panel.App
-	win   *mygo.Window
-	tray  *mygo.Tray
+	host     *app.Host
+	panel    *panel.App
+	win      *mygo.Window
+	trayMenu *mygo.Window
+	tray     *mygo.Tray
 
 	metrics   panel.Metrics
 	trayMu    sync.Mutex
@@ -279,6 +280,7 @@ func main() {
 		if s.tray != nil {
 			s.tray.Destroy()
 		}
+		s.closeTrayMenu()
 	})
 	mygo.App.WhenReady(s.ready)
 
@@ -696,18 +698,11 @@ func (s *state) createTray() {
 		return
 	}
 	s.tray = t
-	s.tray.OnClick(s.toggle)
-	s.tray.OnRightClick(func() {
-		if s.quitting.Load() || s.tray == nil {
-			return
-		}
-		if s.win != nil && !s.panel.Pinned && !s.panel.Mini {
-			s.win.Hide()
-		}
-		s.tray.SetMenu(s.buildMenu())
-		defer s.tray.SetMenu(nil)
-		s.tray.PopUpMenu()
+	s.tray.OnClick(func() {
+		s.closeTrayMenu()
+		s.toggle()
 	})
+	s.tray.OnRightClick(s.toggleTrayMenu)
 	// The icon's ink follows the taskbar: white on a dark one.
 	s.tray.OnAppearanceChange(s.refreshTrayIcon)
 }
@@ -1056,9 +1051,116 @@ func (s *state) show() {
 	if s.quitting.Load() || s.win == nil {
 		return
 	}
+	s.closeTrayMenu()
 	s.refit()
 	s.win.Show()
 	s.win.Focus()
+}
+
+func (s *state) closeTrayMenu() {
+	if s.trayMenu != nil {
+		m := s.trayMenu
+		s.trayMenu = nil
+		m.Close()
+	}
+}
+
+func (s *state) toggleTrayMenu() {
+	if s.quitting.Load() || s.tray == nil {
+		return
+	}
+	if s.trayMenu != nil {
+		s.closeTrayMenu()
+		return
+	}
+	if s.win != nil && !s.panel.Pinned && !s.panel.Mini {
+		s.win.Hide()
+	}
+	awakeOn, _, awakeUntil := false, time.Time{}, time.Time{}
+	if s.keepAwake != nil {
+		awakeOn, _, awakeUntil = s.keepAwake.Status()
+	}
+	var menu *mygo.Window
+	act := panel.TrayMenuActions{
+		PanelVisible: s.winVisible.Load(),
+		Hotkey:       s.host.Hotkey(),
+		AwakeOn:      awakeOn,
+		AwakeUntil:   awakeUntil,
+		OnOpenDashboard: func() {
+			s.panel.SetMini(false)
+			s.panel.CloseDetail()
+			s.show()
+		},
+		OnOpenDevice: func(id string) {
+			s.panel.SetMini(false)
+			s.panel.OpenDetail("device:" + id)
+			s.show()
+		},
+		OnTogglePanel: s.toggle,
+		OnTogglePin: func() {
+			s.panel.Pinned = !s.panel.Pinned
+			if s.panel.Pinned {
+				s.show()
+			}
+			s.refresh()
+		},
+		OnToggleMini: func() {
+			s.panel.SetMini(!s.panel.Mini)
+			s.show()
+		},
+		OnSetAwake: s.setAwakeFor,
+		OnSetTrayMode: func(mode string) {
+			s.host.SetTrayMode(mode)
+			s.refreshTrayIcon()
+			if menu != nil {
+				menu.Invalidate()
+			}
+		},
+		OnSetAppearance: func(mode string) {
+			s.host.SetAppearance(mode)
+			s.applyAppearance(mode)
+			s.refresh()
+			if menu != nil {
+				menu.Invalidate()
+			}
+		},
+		OnRefresh: func() { s.host.Refresh() },
+		OnOpenSettings: func() {
+			s.panel.SetMini(false)
+			s.panel.CloseDetail()
+			s.panel.SetSelected(panel.SettingsPage)
+			s.show()
+		},
+		OnOpenLogs: func() {
+			if path, err := paths.Log(); err == nil {
+				mygo.Shell.ShowItemInFolder(path)
+			}
+		},
+		OnQuit: func() { mygo.App.Quit() },
+		OnDismiss: func() {
+			s.closeTrayMenu()
+		},
+	}
+	menu = mygo.NewFlyout(mygo.FlyoutOptions{
+		Tray:      s.tray,
+		Placement: mygo.PlacementTopEnd,
+		Gap:       8,
+		Width:     panel.TrayMenuWidth,
+		Height:    s.panel.TrayMenuHeight(),
+		Focusable: true,
+		Shadow:    true,
+		Vibrancy:  mygo.VibrancyAcrylic,
+		Content:   s.panel.TrayMenuContent(act),
+	})
+	if !s.panel.Acrylic {
+		menu.SetVibrancy(mygo.VibrancyNone)
+	}
+	menu.OnClose(func(*mygo.CloseEvent) {
+		if s.trayMenu == menu {
+			s.trayMenu = nil
+		}
+	})
+	s.trayMenu = menu
 }
 
 func (s *state) awakeTooltipLine() string {

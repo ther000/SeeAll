@@ -56,17 +56,19 @@ func main() {
 	// be a third empty.
 	shotScale := float32(*scale) * float32(displayScale)
 	shots := []struct {
-		name   string
-		row    string
-		mini   bool
-		detail string
+		name     string
+		row      string
+		mini     bool
+		trayMenu bool
+		detail   string
 	}{
 		// No row: the dashboard is one page whichever monitor the app
 		// remembers.
-		{"panel-dashboard", "", false, ""},
-		{"panel-dashboard-settings", panel.SettingsPage, false, ""},
-		{"panel-mini", "", true, ""},
-		{"panel-detail", "", false, "reading:gpu"},
+		{"panel-dashboard", "", false, false, ""},
+		{"panel-dashboard-settings", panel.SettingsPage, false, false, ""},
+		{"panel-mini", "", true, false, ""},
+		{"panel-detail", "", false, false, "reading:gpu"},
+		{"panel-traymenu", "", false, true, ""},
 	}
 	for _, shot := range shots {
 		size := fitted
@@ -85,7 +87,15 @@ func main() {
 			p.OpenDetail(shot.detail)
 		}
 		w, h := size.Width, size.Height
-		if !shot.mini {
+		view := p.View
+		if shot.trayMenu {
+			w, h = panel.TrayMenuWidth, p.TrayMenuHeight()
+			act := panel.TrayMenuActions{
+				PanelVisible: true,
+				Hotkey:       "Alt+S",
+			}
+			view = func(c *ui.Context) { p.TrayMenuView(c, act) }
+		} else if !shot.mini {
 			if *width != 0 {
 				w = *width
 			}
@@ -93,7 +103,7 @@ func main() {
 				h = *height
 			}
 		}
-		img := ui.Render(p.View, w, h, shotScale)
+		img := ui.Render(view, w, h, shotScale)
 		path := filepath.Join(*out, shot.name+".png")
 		f, err := os.Create(path)
 		if err != nil {
