@@ -48,8 +48,8 @@ func Manifest() plugin.Manifest {
 				Label:       "引擎通道",
 				Type:        plugin.SettingText,
 				Default:     "",
-				Placeholder: "默认 docker_engine",
-				Description: "留空自动连接本机 Docker 引擎，未启动时自动隐藏",
+				Placeholder: "默认 docker_engine 或 tcp://host:2375",
+				Description: "留空自动连接本机 Docker 引擎，支持 tcp:// 地址，未启动时自动隐藏",
 				Wide:        true,
 			},
 		},
@@ -232,14 +232,35 @@ func (in *instance) runOnce(parent context.Context) {
 }
 
 func dockerHTTPClient(pipePath string, timeout time.Duration) *http.Client {
+	target := strings.TrimSpace(pipePath)
 	return &http.Client{
 		Timeout: timeout,
 		Transport: &http.Transport{
 			DisableKeepAlives: true,
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return dialDockerEngine(ctx, pipePath)
+				if addr, ok := parseTCPDockerAddr(target); ok {
+					d := &net.Dialer{Timeout: timeout}
+					return d.DialContext(ctx, "tcp", addr)
+				}
+				return dialDockerEngine(ctx, target)
 			},
 		},
+	}
+}
+
+// parseTCPDockerAddr returns host:port when pipePath specifies a tcp:// or
+// http:// Docker Engine endpoint (for WSL2 or remote daemons).
+func parseTCPDockerAddr(raw string) (string, bool) {
+	lower := strings.ToLower(raw)
+	switch {
+	case strings.HasPrefix(lower, "tcp://"):
+		addr := strings.TrimRight(strings.TrimSpace(raw[6:]), "/")
+		return addr, addr != ""
+	case strings.HasPrefix(lower, "http://"):
+		addr := strings.TrimRight(strings.TrimSpace(raw[7:]), "/")
+		return addr, addr != ""
+	default:
+		return "", false
 	}
 }
 
@@ -484,4 +505,76 @@ func ContainerAction(pipePath, containerID, action string) error {
 		return nil
 	}
 	return fmt.Errorf("Docker 返回状态 %d", resp.StatusCode)
+}
+
+// ContainerLogs fetches the last tail lines of stdout+stderr for containerID
+// directly from the Docker Engine API and strips Docker's 8-byte multiplexed
+// stream framing when present.
+func ContainerLogs(pipePath, containerID string, tail int) (string, error) {
+	if !validContainerIDRe.MatchString(containerID) {
+		return "", errors.New("无效的容器 ID")
+	}
+	if tail <= 0 || tail > 200 {
+		tail = 30
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), actionTimeout)
+	defer cancel()
+
+	client := dockerHTTPClient(strings.TrimSpace(pipePath), actionTimeout)
+	endpoint := fmt.Sprintf("http://docker/containers/%s/logs?stdout=1&stderr=1&tail=%d", containerID, tail)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("Docker 日志返回状态 %d", resp.StatusCode)
+	}
+	const maxLogBytes = 32 << 10
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxLogBytes))
+	if err != nil {
+		return "", err
+	}
+	return decodeDockerLogStream(raw), nil
+}
+
+// decodeDockerLogStream strips Docker's 8-byte multiplexed frame headers
+// ([streamType, 0, 0, 0, len(4B BE)]) when the stream matches that framing,
+// or returns the raw text as-is for TTY containers.
+func decodeDockerLogStream(raw []byte) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var out strings.Builder
+	pos := 0
+	decoded := 0
+	for pos+8 <= len(raw) {
+		stream := raw[pos]
+		if (stream != 1 && stream != 2) || raw[pos+1] != 0 || raw[pos+2] != 0 || raw[pos+3] != 0 {
+			if decoded == 0 {
+				return strings.TrimSpace(string(raw))
+			}
+			break
+		}
+		size := int(raw[pos+4])<<24 | int(raw[pos+5])<<16 | int(raw[pos+6])<<8 | int(raw[pos+7])
+		pos += 8
+		if size < 0 || pos+size > len(raw) {
+			if decoded == 0 {
+				return strings.TrimSpace(string(raw))
+			}
+			out.Write(raw[pos:])
+			break
+		}
+		out.Write(raw[pos : pos+size])
+		pos += size
+		decoded++
+	}
+	if decoded == 0 {
+		return strings.TrimSpace(string(raw))
+	}
+	return strings.TrimSpace(out.String())
 }

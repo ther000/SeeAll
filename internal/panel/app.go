@@ -87,7 +87,8 @@ type App struct {
 	OnSetPowerPlan func(string) error
 	OnOpenSSH      func(target string) error
 	OnDockerAction func(pipePath, containerID, action string) error
-	OnUnloadAI     func(endpoint, model string) error
+	OnDockerLogs   func(pipePath, containerID string, deliver func(logs string, err error))
+	OnUnloadAI     func(engine, endpoint, model string) error
 	OnResetTraffic func()
 	OnHide         func()
 
@@ -118,6 +119,14 @@ type App struct {
 	netDiag        core.NetDiag
 	netDiagLoading bool
 	netDiagGen     uint64
+
+	dockerLogMu      sync.Mutex
+	dockerLogID      string
+	dockerLogName    string
+	dockerLogText    string
+	dockerLogErr     string
+	dockerLogLoading bool
+	dockerLogGen     uint64
 
 	// procSort switches the process list between memory (default), CPU, and GPU
 	// order when the user clicks the column header.
@@ -301,9 +310,17 @@ func (a *App) CloseDetail() {
 	a.confirmKill = ""
 	a.confirmKillPort = portConfirmKey{}
 	a.procFilter = ""
+	a.procGPUOnly = false
 	a.portFilter = ""
 	a.frozenProcOrder = nil
 	a.procListHovered = false
+	a.dockerLogMu.Lock()
+	a.dockerLogID = ""
+	a.dockerLogName = ""
+	a.dockerLogText = ""
+	a.dockerLogErr = ""
+	a.dockerLogLoading = false
+	a.dockerLogMu.Unlock()
 }
 
 // ClearTransient resets transient confirmation state when the window hides.

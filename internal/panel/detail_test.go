@@ -716,7 +716,12 @@ func TestDockerAIDetailAndDailyTrafficCard(t *testing.T) {
 		t.Fatalf("OnResetTraffic calls = %d, want 1", resetCalls)
 	}
 
-	// 2. Docker detail view renders containers cleanly.
+	// 2. Docker detail view renders containers cleanly and opens inline logs on click.
+	var logCopied string
+	p.OnCopy = func(s string) { logCopied = s }
+	p.OnDockerLogs = func(pipePath, containerID string, deliver func(string, error)) {
+		deliver("FATAL: database connection refused\nretrying...", nil)
+	}
 	p.OpenDetail("device:docker")
 	ttDocker := ui.NewTester(p.View, size.Width, size.Height)
 	for _, want := range []string{"postgres", "redis", "postgres:16", ":5432"} {
@@ -724,11 +729,26 @@ func TestDockerAIDetailAndDailyTrafficCard(t *testing.T) {
 			t.Errorf("docker detail missing %q; texts=%v", want, ttDocker.Texts())
 		}
 	}
+	if rowRect, ok := ttDocker.Find("redis"); ok {
+		ttDocker.Move(rowRect.X+rowRect.W/2, rowRect.Y+rowRect.H/2)
+		if err := ttDocker.Click("查看日志 redis"); err != nil {
+			t.Fatalf("failed to click docker logs: %v", err)
+		}
+		if !ttDocker.HasText("FATAL: database connection refused\nretrying...") {
+			t.Errorf("docker log card missing fetched log text: %v", ttDocker.Texts())
+		}
+		if err := ttDocker.Click("复制容器日志"); err != nil {
+			t.Fatalf("failed to click copy docker log: %v", err)
+		}
+		if logCopied != "FATAL: database connection refused\nretrying..." {
+			t.Errorf("logCopied = %q", logCopied)
+		}
+	}
 
 	// 3. Local AI detail view renders model VRAM and unloads on click.
-	unloadedEndpoint, unloadedModel := "", ""
-	p.OnUnloadAI = func(ep, model string) error {
-		unloadedEndpoint, unloadedModel = ep, model
+	unloadedEngine, unloadedEndpoint, unloadedModel := "", "", ""
+	p.OnUnloadAI = func(engine, ep, model string) error {
+		unloadedEngine, unloadedEndpoint, unloadedModel = engine, ep, model
 		return nil
 	}
 	p.OpenDetail("device:ai")
@@ -739,8 +759,8 @@ func TestDockerAIDetailAndDailyTrafficCard(t *testing.T) {
 	if err := ttAI.Click("卸载模型 qwen2.5:14b"); err != nil {
 		t.Fatalf("failed to click unload AI model: %v", err)
 	}
-	if unloadedEndpoint != "http://127.0.0.1:11434" || unloadedModel != "qwen2.5:14b" {
-		t.Fatalf("OnUnloadAI = (%q, %q)", unloadedEndpoint, unloadedModel)
+	if unloadedEngine != "Ollama" || unloadedEndpoint != "http://127.0.0.1:11434" || unloadedModel != "qwen2.5:14b" {
+		t.Fatalf("OnUnloadAI = (%q, %q, %q)", unloadedEngine, unloadedEndpoint, unloadedModel)
 	}
 }
 

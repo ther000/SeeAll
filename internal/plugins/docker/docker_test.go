@@ -75,3 +75,26 @@ func TestContainerActionValidatesInputs(t *testing.T) {
 		t.Error("expected unsupported docker action to be rejected")
 	}
 }
+
+func TestParseTCPDockerAddrAndDecodeLogStream(t *testing.T) {
+	if addr, ok := parseTCPDockerAddr("tcp://127.0.0.1:2375/"); !ok || addr != "127.0.0.1:2375" {
+		t.Fatalf("parseTCPDockerAddr = (%q, %v)", addr, ok)
+	}
+	if _, ok := parseTCPDockerAddr(`\\.\pipe\docker_engine`); ok {
+		t.Fatalf("named pipe should not be parsed as tcp")
+	}
+
+	// Multiplexed Docker log frame: stdout "hello\n" + stderr "err\n"
+	frame1 := append([]byte{1, 0, 0, 0, 0, 0, 0, 6}, []byte("hello\n")...)
+	frame2 := append([]byte{2, 0, 0, 0, 0, 0, 0, 4}, []byte("err\n")...)
+	got := decodeDockerLogStream(append(frame1, frame2...))
+	if got != "hello\nerr" {
+		t.Fatalf("decodeDockerLogStream(multiplexed) = %q, want %q", got, "hello\nerr")
+	}
+
+	// Plain TTY log output should pass through untouched.
+	tty := decodeDockerLogStream([]byte("2026-12-08 starting server\n"))
+	if tty != "2026-12-08 starting server" {
+		t.Fatalf("decodeDockerLogStream(tty) = %q", tty)
+	}
+}

@@ -240,9 +240,18 @@ func main() {
 		}()
 		return nil
 	}
-	s.panel.OnUnloadAI = func(endpoint, model string) error {
+	s.panel.OnDockerLogs = func(pipePath, containerID string, deliver func(string, error)) {
 		go func() {
-			if err := ai.UnloadOllamaModel(endpoint, model); err != nil {
+			logs, err := docker.ContainerLogs(pipePath, containerID, 30)
+			deliver(logs, err)
+			if s.winVisible.Load() {
+				s.requestRefresh()
+			}
+		}()
+	}
+	s.panel.OnUnloadAI = func(engine, endpoint, model string) error {
+		go func() {
+			if err := ai.UnloadModel(engine, endpoint, model); err != nil {
 				log.Printf("ai 卸载 %s 失败：%v", model, err)
 			}
 			s.host.RefreshOne("ai")

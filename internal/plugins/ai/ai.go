@@ -51,8 +51,8 @@ func Manifest() plugin.Manifest {
 				Label:       "推理地址",
 				Type:        plugin.SettingText,
 				Default:     "",
-				Placeholder: "默认 Ollama / LM Studio",
-				Description: "留空自动探测本机 11434 与 1234 端口，未启动时自动隐藏",
+				Placeholder: "默认 Ollama / LM Studio，或填 llama-server / vLLM 地址",
+				Description: "留空自动探测本机 11434 与 1234，支持 OpenAI 兼容 /v1/models，未启动自动隐藏",
 				Wide:        true,
 			},
 		},
@@ -235,9 +235,17 @@ func parseEndpoints(raw string) []endpointSpec {
 			continue
 		}
 		seen[base] = true
-		engine := "Ollama"
-		if u.Port() == "1234" || strings.Contains(strings.ToLower(p), "lmstudio") {
+		engine := "Auto"
+		lower := strings.ToLower(p)
+		switch {
+		case u.Port() == "11434" || strings.Contains(lower, "ollama"):
+			engine = "Ollama"
+		case u.Port() == "1234" || strings.Contains(lower, "lmstudio"):
 			engine = "LM Studio"
+		case strings.Contains(lower, "vllm"):
+			engine = "vLLM"
+		case strings.Contains(lower, "llama"):
+			engine = "llama.cpp"
 		}
 		out = append(out, endpointSpec{engine: engine, base: base})
 	}
@@ -265,12 +273,24 @@ func (in *instance) runOnce(parent context.Context) {
 			defer wg.Done()
 			var models []core.AIModel
 			var ok bool
-			if spec.engine == "LM Studio" {
+			engine := spec.engine
+			switch spec.engine {
+			case "LM Studio":
 				models, ok = queryLMStudio(ctx, in.client, spec.base)
-			} else {
+			case "Ollama":
 				models, ok = queryOllama(ctx, in.client, spec.base)
+			case "vLLM", "llama.cpp":
+				models, ok = queryOpenAICompat(ctx, in.client, spec.base, spec.engine)
+			default:
+				if m, hit := queryOllama(ctx, in.client, spec.base); hit {
+					engine, models, ok = "Ollama", m, true
+				} else if m, hit := queryLMStudio(ctx, in.client, spec.base); hit {
+					engine, models, ok = "LM Studio", m, true
+				} else if m, hit := queryOpenAICompat(ctx, in.client, spec.base, "OpenAI API"); hit {
+					engine, models, ok = "OpenAI API", m, true
+				}
 			}
-			results[idx] = probeRes{engine: spec.engine, online: ok, models: models}
+			results[idx] = probeRes{engine: engine, online: ok, models: models}
 		}(i, sp)
 	}
 	wg.Wait()
@@ -397,12 +417,53 @@ func queryLMStudio(ctx context.Context, client *http.Client, base string) ([]cor
 	for _, m := range payload.Data {
 		if strings.EqualFold(m.State, "loaded") && m.ID != "" {
 			out = append(out, core.AIModel{
-				Engine:   "LM Studio",
-				Endpoint: base,
-				Name:     m.ID,
-				Quant:    m.Quantization,
+				Engine:    "LM Studio",
+				Endpoint:  base,
+				Name:      m.ID,
+				Quant:     m.Quantization,
+				CanUnload: true,
 			})
 		}
+	}
+	return out, true
+}
+
+func queryOpenAICompat(ctx context.Context, client *http.Client, base, engine string) ([]core.AIModel, bool) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/models", nil)
+	if err != nil {
+		return nil, false
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, false
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	if err != nil {
+		return nil, false
+	}
+	var payload struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil || payload.Data == nil {
+		return nil, false
+	}
+	out := make([]core.AIModel, 0, len(payload.Data))
+	for _, m := range payload.Data {
+		id := strings.TrimSpace(m.ID)
+		if id == "" {
+			continue
+		}
+		out = append(out, core.AIModel{
+			Engine:   engine,
+			Endpoint: base,
+			Name:     id,
+		})
 	}
 	return out, true
 }
@@ -472,6 +533,62 @@ func snapshotFor(engines []string, models []core.AIModel, at time.Time) core.Sna
 		Readings: readings,
 		AIModels: models,
 	}
+}
+
+// UnloadModel evicts a loaded model from Ollama or LM Studio VRAM.
+func UnloadModel(engine, endpoint, model string) error {
+	if strings.EqualFold(strings.TrimSpace(engine), "LM Studio") {
+		return UnloadLMStudioModel(endpoint, model)
+	}
+	return UnloadOllamaModel(endpoint, model)
+}
+
+// UnloadLMStudioModel attempts to unload a model from LM Studio via its REST
+// API (POST /api/v1/models/unload, falling back to DELETE /api/v0/models/{id}).
+func UnloadLMStudioModel(endpoint, model string) error {
+	endpoint = strings.TrimRight(strings.TrimSpace(endpoint), "/")
+	if endpoint == "" {
+		endpoint = defaultLMStudioURL
+	}
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return errors.New("模型名为空")
+	}
+	payload, err := json.Marshal(map[string]any{"instance_id": model})
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), unloadTimeout)
+	defer cancel()
+	client := &http.Client{Timeout: unloadTimeout}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+"/api/v1/models/unload", bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
+		return nil
+	}
+
+	req2, err := http.NewRequestWithContext(ctx, http.MethodDelete, endpoint+"/api/v0/models/"+url.PathEscape(model), nil)
+	if err != nil {
+		return err
+	}
+	resp2, err := client.Do(req2)
+	if err != nil {
+		return err
+	}
+	resp2.Body.Close()
+	if resp2.StatusCode == http.StatusOK || resp2.StatusCode == http.StatusNoContent {
+		return nil
+	}
+	return errors.New("当前 LM Studio 版本未开放 API 卸载，请在 LM Studio 界面操作")
 }
 
 // UnloadOllamaModel asks a local Ollama instance to immediately evict model

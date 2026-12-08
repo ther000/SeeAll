@@ -49,6 +49,8 @@ func (a *App) detailDockerBody(c *ui.Context, d dash, in *app.Instance, snap cor
 			return
 		}
 
+		a.detailDockerLogCard(c, d)
+
 		ui.Column(c).Shrink(0).Gap(6).Children(func() {
 			detailSectionLabel(c, d, fmt.Sprintf("容器列表（%d）", len(containers)))
 			dashSurface(c, d).Padding(4, 12).Children(func() {
@@ -96,19 +98,26 @@ func (a *App) dockerContainerRow(c *ui.Context, d dash, in *app.Instance, ct cor
 			}
 			ui.Text(c, sub).FontSize(11).FontFeatures("tnum").TextColor(d.muted).MaxLines(1)
 		})
-		if hovered && a.OnDockerAction != nil {
+		if hovered && (a.OnDockerAction != nil || a.OnDockerLogs != nil) {
 			pipePath := in.Settings().Get("pipe")
 			ui.Row(c).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
-				if isRun {
-					if dockerActionBtn(c, d, "重启容器 "+ct.Name, "重启", d.Accent).Clicked() {
-						a.runDockerAction(c, in.ID, pipePath, ct, "restart", "已重启 "+ct.Name)
+				if a.OnDockerLogs != nil {
+					if dockerActionBtn(c, d, "查看日志 "+ct.Name, "日志", d.secondary).Clicked() {
+						a.fetchDockerLogs(pipePath, ct)
 					}
-					if dockerActionBtn(c, d, "停止容器 "+ct.Name, "停止", d.Danger).Clicked() {
-						a.runDockerAction(c, in.ID, pipePath, ct, "stop", "已停止 "+ct.Name)
-					}
-				} else {
-					if dockerActionBtn(c, d, "启动容器 "+ct.Name, "启动", d.mintText).Clicked() {
-						a.runDockerAction(c, in.ID, pipePath, ct, "start", "已启动 "+ct.Name)
+				}
+				if a.OnDockerAction != nil {
+					if isRun {
+						if dockerActionBtn(c, d, "重启容器 "+ct.Name, "重启", d.Accent).Clicked() {
+							a.runDockerAction(c, in.ID, pipePath, ct, "restart", "已重启 "+ct.Name)
+						}
+						if dockerActionBtn(c, d, "停止容器 "+ct.Name, "停止", d.Danger).Clicked() {
+							a.runDockerAction(c, in.ID, pipePath, ct, "stop", "已停止 "+ct.Name)
+						}
+					} else {
+						if dockerActionBtn(c, d, "启动容器 "+ct.Name, "启动", d.mintText).Clicked() {
+							a.runDockerAction(c, in.ID, pipePath, ct, "start", "已启动 "+ct.Name)
+						}
 					}
 				}
 			})
@@ -138,6 +147,94 @@ func dockerActionBtn(c *ui.Context, d dash, label, text string, col ui.Color) ui
 		ui.Text(c, text).FontSize(11).FontWeight(600).TextColor(col).NoWrap()
 	})
 	return btn
+}
+
+func (a *App) fetchDockerLogs(pipePath string, ct core.Container) {
+	if a.OnDockerLogs == nil {
+		return
+	}
+	a.dockerLogMu.Lock()
+	a.dockerLogGen++
+	gen := a.dockerLogGen
+	a.dockerLogID = ct.ID
+	a.dockerLogName = ct.Name
+	a.dockerLogText = ""
+	a.dockerLogErr = ""
+	a.dockerLogLoading = true
+	a.dockerLogMu.Unlock()
+
+	a.OnDockerLogs(pipePath, ct.ID, func(logs string, err error) {
+		a.dockerLogMu.Lock()
+		if a.dockerLogGen == gen {
+			a.dockerLogLoading = false
+			if err != nil {
+				a.dockerLogErr = err.Error()
+			} else {
+				a.dockerLogText = logs
+			}
+		}
+		a.dockerLogMu.Unlock()
+	})
+}
+
+func (a *App) detailDockerLogCard(c *ui.Context, d dash) {
+	a.dockerLogMu.Lock()
+	id := a.dockerLogID
+	name := a.dockerLogName
+	text := a.dockerLogText
+	errText := a.dockerLogErr
+	loading := a.dockerLogLoading
+	a.dockerLogMu.Unlock()
+	if id == "" {
+		return
+	}
+	ui.Column(c).Shrink(0).Gap(6).Children(func() {
+		ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(0, 4).Children(func() {
+			ui.Text(c, "最近日志 · "+name).FontSize(12).FontWeight(600).TextColor(d.muted).MaxLines(1).Grow(1).Shrink(1).Basis(0)
+			ui.Row(c).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
+				if text != "" && a.OnCopy != nil {
+					copyBtn := ui.ButtonBase(c).Label("复制容器日志").Padding(2, 6).Radius(6)
+					if copyBtn.Hovered() {
+						copyBtn.Background(d.pill)
+					}
+					copyBtn.Children(func() {
+						ui.Text(c, "复制").FontSize(11.5).FontWeight(500).TextColor(d.Accent).NoWrap()
+					})
+					if copyBtn.Clicked() {
+						a.OnCopy(text)
+						c.Toast("已复制容器日志")
+					}
+				}
+				closeBtn := ui.ButtonBase(c).Label("关闭容器日志").Padding(2, 6).Radius(6)
+				if closeBtn.Hovered() {
+					closeBtn.Background(d.pill)
+				}
+				closeBtn.Children(func() {
+					ui.Text(c, "关闭").FontSize(11.5).FontWeight(500).TextColor(d.muted).NoWrap()
+				})
+				if closeBtn.Clicked() {
+					a.dockerLogMu.Lock()
+					a.dockerLogID = ""
+					a.dockerLogText = ""
+					a.dockerLogErr = ""
+					a.dockerLogLoading = false
+					a.dockerLogMu.Unlock()
+				}
+			})
+		})
+		dashSurface(c, d).Padding(12, 14).Children(func() {
+			switch {
+			case loading:
+				ui.Text(c, "正在拉取最近 30 行日志…").FontSize(12).TextColor(d.muted)
+			case errText != "":
+				ui.Text(c, "拉取日志失败："+errText).FontSize(12).TextColor(d.Danger)
+			case text == "":
+				ui.Text(c, "该容器暂无日志输出").FontSize(12).TextColor(d.muted)
+			default:
+				ui.Text(c, text).FontSize(11).FontFeatures("tnum").TextColor(d.secondary).MaxLines(14)
+			}
+		})
+	})
 }
 
 func (a *App) runDockerAction(c *ui.Context, instID, pipePath string, ct core.Container, action, okToast string) {
@@ -225,7 +322,7 @@ func (a *App) aiModelRow(c *ui.Context, d dash, instID string, m core.AIModel) {
 			})
 			if m.CanUnload && a.OnUnloadAI != nil {
 				btn := ui.ButtonBase(c).Label("卸载模型 "+m.Name).
-					Tooltip("从显存卸载 "+m.Name+"（keep_alive=0）").
+					Tooltip("从显存卸载 "+m.Name).
 					Padding(4, 9).Radius(7).Background(d.Danger.Alpha(0.12)).Shrink(0)
 				if btn.Hovered() {
 					btn.Background(d.Danger.Alpha(0.20))
@@ -234,7 +331,7 @@ func (a *App) aiModelRow(c *ui.Context, d dash, instID string, m core.AIModel) {
 					ui.Text(c, "卸载").FontSize(11.5).FontWeight(600).TextColor(d.Danger).NoWrap()
 				})
 				if btn.Clicked() {
-					if err := a.OnUnloadAI(m.Endpoint, m.Name); err != nil {
+					if err := a.OnUnloadAI(m.Engine, m.Endpoint, m.Name); err != nil {
 						c.Toast("卸载失败：" + err.Error())
 					} else {
 						c.Toast("已卸载 " + m.Name)

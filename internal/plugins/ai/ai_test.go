@@ -79,3 +79,44 @@ func TestQueryOllamaLMStudioAndUnload(t *testing.T) {
 		t.Errorf("unload payload = (%q, %v), want (qwen2.5:14b, 0)", unloadedModel, unloadedKeepAlive)
 	}
 }
+
+func TestOpenAICompatAndUnloadLMStudio(t *testing.T) {
+	var unloadedV1, unloadedV0 bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/models":
+			w.Write([]byte(`{"data":[{"id":"Qwen2.5-Coder-32B-Instruct-Q4_K_M"}]}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/models/unload":
+			unloadedV1 = true
+			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/v0/models/fallback-model":
+			unloadedV0 = true
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	models, ok := queryOpenAICompat(context.Background(), srv.Client(), srv.URL, "llama.cpp")
+	if !ok || len(models) != 1 || models[0].Name != "Qwen2.5-Coder-32B-Instruct-Q4_K_M" || models[0].Engine != "llama.cpp" {
+		t.Fatalf("queryOpenAICompat = (%+v, %v)", models, ok)
+	}
+	if err := UnloadModel("LM Studio", srv.URL, "llama-3.2"); err != nil || !unloadedV1 {
+		t.Fatalf("UnloadModel LM Studio v1 err=%v unloadedV1=%v", err, unloadedV1)
+	}
+
+	// Fallback when /api/v1/models/unload returns 404.
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete && r.URL.Path == "/api/v0/models/fallback-model" {
+			unloadedV0 = true
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv2.Close()
+	if err := UnloadLMStudioModel(srv2.URL, "fallback-model"); err != nil || !unloadedV0 {
+		t.Fatalf("UnloadLMStudioModel v0 fallback err=%v unloadedV0=%v", err, unloadedV0)
+	}
+}
