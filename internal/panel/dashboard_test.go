@@ -529,26 +529,77 @@ func TestDownsampleMaxPreservesSpikes(t *testing.T) {
 
 func TestVibrancyKeepsBackdropTranslucent(t *testing.T) {
 	for _, dark := range []bool{false, true} {
-		var vibDash, opaqueDash dash
+		var offDash, lowDash, midDash, highDash, nonVibDash dash
 		tt := ui.NewTester(func(c *ui.Context) {
-			d := dashForMode(c, dark)
 			if c.Vibrancy() {
-				vibDash = d
+				offDash = dashForBackdrop(c, dark, false, 0.5)
+				lowDash = dashForBackdrop(c, dark, true, 0.0)
+				midDash = dashForBackdrop(c, dark, true, 0.5)
+				highDash = dashForBackdrop(c, dark, true, 1.0)
 			} else {
-				opaqueDash = d
+				nonVibDash = dashForBackdrop(c, dark, true, 0.5)
 			}
 		}, 120, 80)
 		tt.SetVibrancy(false)
 		tt.SetVibrancy(true)
 
-		if opaqueDash.canvasTop.A != 255 || opaqueDash.canvasBot.A != 255 {
-			t.Errorf("dark=%v non-vibrancy canvas must be opaque fallback, got topA=%d botA=%d",
-				dark, opaqueDash.canvasTop.A, opaqueDash.canvasBot.A)
+		if nonVibDash.canvasTop.A != 255 || offDash.canvasTop.A != 255 {
+			t.Errorf("dark=%v disabled/non-vibrancy canvas must be opaque, got nonVib=%d off=%d",
+				dark, nonVibDash.canvasTop.A, offDash.canvasTop.A)
 		}
-		if vibDash.canvasTop.A >= 64 || vibDash.canvasBot.A >= 64 {
-			t.Errorf("dark=%v vibrancy tint too opaque (topA=%d botA=%d), would mask system Acrylic",
-				dark, vibDash.canvasTop.A, vibDash.canvasBot.A)
+		if !(lowDash.canvasTop.A < midDash.canvasTop.A && midDash.canvasTop.A < highDash.canvasTop.A) {
+			t.Errorf("dark=%v strength did not increase frost monotonically: 0%%=%d 50%%=%d 100%%=%d",
+				dark, lowDash.canvasTop.A, midDash.canvasTop.A, highDash.canvasTop.A)
 		}
+		if lowDash.canvasTop.A >= 25 || highDash.canvasTop.A >= 170 {
+			t.Errorf("dark=%v alpha range out of bounds: low=%d high=%d",
+				dark, lowDash.canvasTop.A, highDash.canvasTop.A)
+		}
+	}
+}
+
+func TestAcrylicToggleAndPersistence(t *testing.T) {
+	dir := t.TempDir()
+	h := app.NewHost(dir)
+	if err := h.Load(); err != nil {
+		t.Fatal(err)
+	}
+	h.Stop()
+	h.OnChange = func() {}
+
+	p := New(h)
+	p.SetSize(Fit(1706, 912, 1.5))
+	p.SetSelected(SettingsPage)
+	var events []bool
+	p.OnAcrylic = func(on bool) { events = append(events, on) }
+
+	tt := ui.NewTester(p.View, p.Size.Width, p.Size.Height)
+	if !tt.HasText("亚克力背景") || !tt.HasText("亚克力程度") {
+		t.Fatalf("settings missing acrylic controls when enabled: %v", tt.Texts())
+	}
+	if err := tt.Click("切换亚克力背景"); err != nil {
+		t.Fatalf("cannot toggle acrylic off: %v", err)
+	}
+	if p.Acrylic || len(events) != 1 || events[0] {
+		t.Fatalf("after toggle off: Acrylic=%v, events=%v", p.Acrylic, events)
+	}
+	tt = ui.NewTester(p.View, p.Size.Width, p.Size.Height)
+	if tt.HasText("亚克力程度") {
+		t.Errorf("acrylic strength slider should hide when acrylic is off")
+	}
+
+	h.SetAcrylicStrength(0.25)
+
+	h2 := app.NewHost(dir)
+	if err := h2.Load(); err != nil {
+		t.Fatal(err)
+	}
+	h2.Stop()
+	if h2.Acrylic() {
+		t.Errorf("reloaded host lost Acrylic=false")
+	}
+	if got := h2.AcrylicStrength(); got != 0.25 {
+		t.Errorf("reloaded AcrylicStrength = %v, want 0.25", got)
 	}
 }
 

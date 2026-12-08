@@ -108,12 +108,17 @@ func dashFor(c *ui.Context) dash {
 	return dashForMode(c, c.Theme().Dark)
 }
 
-// dashForMode installs the active light or dark glass theme onto the MyGo UI
-// context. When Windows 11 Acrylic vibrancy is active, surfaces turn translucent
-// so the desktop shines through; on Windows 10 or headless renders, opaque
-// cool-tinted fallbacks preserve the same airy contrast.
 func dashForMode(c *ui.Context, dark bool) dash {
-	vib := c.Vibrancy()
+	return dashForBackdrop(c, dark, true, app.DefaultAcrylicStrength)
+}
+
+// dashForBackdrop installs the active light or dark glass theme onto the MyGo
+// UI context. When Windows 11 Acrylic vibrancy is active and enabled, surfaces
+// turn translucent with tint density scaled by strength (0 = clearest glass,
+// 1 = heaviest frost); otherwise opaque cool-tinted fallbacks take over.
+func dashForBackdrop(c *ui.Context, dark, acrylic bool, strength float64) dash {
+	vib := c.Vibrancy() && acrylic
+	s := float32(clamp01(strength))
 	base := *c.Theme()
 	base.Dark = dark
 	base.Radius = controlRadius
@@ -146,14 +151,13 @@ func dashForMode(c *ui.Context, dark bool) dash {
 		cardBg, cardHov := ui.RGBA(255, 255, 255, 0.075), ui.RGBA(255, 255, 255, 0.12)
 		rowHov := ui.RGBA(255, 255, 255, 0.095)
 		if vib {
-			// System Acrylic already supplies the blurred dark backdrop; keep
-			// our tint light so desktop translucency shines through while
-			// lifting the charcoal cast into a crisp cool slate.
-			cTop = ui.RGBA(66, 86, 120, 0.18)
-			cBot = ui.RGBA(24, 34, 52, 0.12)
-			cardBg = ui.RGBA(255, 255, 255, 0.065)
-			cardHov = ui.RGBA(255, 255, 255, 0.11)
-			rowHov = ui.RGBA(255, 255, 255, 0.10)
+			// System Acrylic supplies the blurred dark backdrop; strength scales
+			// our cool slate frost from 0 (0.06/0.04, ultra clear) to 1 (0.56/0.52).
+			cTop = ui.RGBA(54, 70, 98, 0.06+0.50*s)
+			cBot = ui.RGBA(24, 34, 52, 0.04+0.48*s)
+			cardBg = ui.RGBA(255, 255, 255, 0.055+0.03*s)
+			cardHov = ui.RGBA(255, 255, 255, 0.10+0.03*s)
+			rowHov = ui.RGBA(255, 255, 255, 0.09+0.03*s)
 		}
 
 		return dash{
@@ -221,13 +225,13 @@ func dashForMode(c *ui.Context, dark bool) dash {
 	cardBg, cardHov := ui.RGBA(255, 255, 255, 0.76), ui.RGBA(255, 255, 255, 0.92)
 	rowHov := ui.RGBA(255, 255, 255, 0.72)
 	if vib {
-		// Let Windows 11 native Acrylic show through with only a whisper white
-		// sheen so text and waveforms stay crisp over busy wallpapers.
-		cTop = ui.RGBA(255, 255, 255, 0.14)
-		cBot = ui.RGBA(244, 248, 255, 0.08)
-		cardBg = ui.RGBA(255, 255, 255, 0.36)
-		cardHov = ui.RGBA(255, 255, 255, 0.52)
-		rowHov = ui.RGBA(255, 255, 255, 0.42)
+		// Let Windows 11 native Acrylic show through; strength scales the frosted
+		// white sheen from 0 (0.04/0.02, clearest glass) to 1 (0.60/0.54, thick frost).
+		cTop = ui.RGBA(255, 255, 255, 0.04+0.56*s)
+		cBot = ui.RGBA(244, 248, 255, 0.02+0.52*s)
+		cardBg = ui.RGBA(255, 255, 255, 0.22+0.36*s)
+		cardHov = ui.RGBA(255, 255, 255, 0.36+0.32*s)
+		rowHov = ui.RGBA(255, 255, 255, 0.30+0.26*s)
 	}
 
 	return dash{
@@ -299,10 +303,10 @@ func dashSurface(c *ui.Context, d dash) ui.Element {
 }
 
 func (a *App) dashboard(c *ui.Context) {
-	if c.Vibrancy() {
+	d := dashForBackdrop(c, a.effectiveDark(c), a.Acrylic, a.AcrylicStrength)
+	if d.vibrancy {
 		c.Root().Background(ui.Transparent)
 	}
-	d := dashForMode(c, a.effectiveDark(c))
 	instances := a.sorted(a.Host.Instances())
 	if a.Mini {
 		a.miniBar(c, d, instances)

@@ -36,6 +36,8 @@ func (a *App) settings(c *ui.Context, p palette, instances []*app.Instance) {
 				a.hotkeyRow(c, p)
 				hline(c, p)
 				a.opacityRow(c, p)
+				hline(c, p)
+				a.acrylicRow(c, p)
 			})
 		})
 
@@ -112,6 +114,49 @@ func (a *App) setOpacity(v float64, dragging bool) {
 	if !dragging {
 		a.opacityDirty = false
 		a.Host.SetPanelOpacity(a.Opacity)
+	}
+}
+
+func (a *App) acrylicRow(c *ui.Context, p palette) {
+	ui.Column(c).Gap(8).Children(func() {
+		controlRow(c, p, "亚克力背景", "Win11 毛玻璃半透明效果", func() {
+			on := a.Acrylic
+			if ui.Switch(c, &on).Label("切换亚克力背景").Changed() {
+				a.Acrylic = on
+				a.Host.SetAcrylic(on)
+				if a.OnAcrylic != nil {
+					a.OnAcrylic(on)
+				}
+			}
+		})
+		if !a.Acrylic {
+			return
+		}
+		ui.Column(c).Gap(6).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "亚克力程度").FontSize(13).FontWeight(500).TextColor(p.Text).Grow(1)
+				ui.Text(c, fmt.Sprintf("%d%%", int(a.AcrylicStrength*100+0.5))).
+					FontSize(12.5).FontWeight(600).FontFeatures("tnum").
+					TextColor(p.TextMuted).Width(38).TextAlign(ui.End).NoWrap()
+			})
+			value := a.AcrylicStrength * 100
+			slider := ui.Slider(c, &value, 0, 100).Label("亚克力程度").
+				Step(1).FillWidth()
+			if slider.Changed() {
+				a.setAcrylicStrength(value/100, slider.Pressed())
+			} else if !slider.Pressed() && a.acrylicDirty {
+				a.setAcrylicStrength(a.AcrylicStrength, false)
+			}
+		})
+	})
+}
+
+func (a *App) setAcrylicStrength(v float64, dragging bool) {
+	a.AcrylicStrength = clamp01(v)
+	a.acrylicDirty = true
+	if !dragging {
+		a.acrylicDirty = false
+		a.Host.SetAcrylicStrength(a.AcrylicStrength)
 	}
 }
 

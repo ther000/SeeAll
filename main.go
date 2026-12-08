@@ -173,6 +173,17 @@ func main() {
 			s.win.SetOpacity(v)
 		}
 	}
+	s.panel.OnAcrylic = func(on bool) {
+		if s.win == nil {
+			return
+		}
+		if on {
+			s.win.SetVibrancy(mygo.VibrancyAcrylic)
+		} else {
+			s.win.SetVibrancy(mygo.VibrancyNone)
+		}
+		s.win.Invalidate()
+	}
 	s.keepAwake = awake.New()
 	s.keepAwake.OnExpire = func() {
 		mygo.RunOnMain(func() {
@@ -434,6 +445,9 @@ func (s *state) createWindow() {
 		Content:           panel.Content(s.panel),
 	})
 	s.win.SetOpacity(s.panel.Opacity)
+	if !s.panel.Acrylic {
+		s.win.SetVibrancy(mygo.VibrancyNone)
+	}
 	s.win.OnBlur(func() {
 		if !s.panel.Pinned && !s.panel.Mini {
 			s.win.Hide()

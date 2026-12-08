@@ -371,6 +371,11 @@ type savedUI struct {
 	FullscreenHide *bool `json:"fullscreenHide,omitempty"`
 	// Appearance picks light, dark, or system-following ("auto") panel look.
 	Appearance string `json:"appearance,omitempty"`
+	// Acrylic toggles Windows 11 Acrylic translucent backdrop (nil means on).
+	Acrylic *bool `json:"acrylic,omitempty"`
+	// AcrylicStrength tunes the frosted tint density over Acrylic from 0 (most
+	// translucent) to 1 (most frosted); nil means DefaultAcrylicStrength.
+	AcrylicStrength *float64 `json:"acrylicStrength,omitempty"`
 }
 
 func (h *Host) readState() (fileState, error) {
@@ -575,6 +580,66 @@ func ClampOpacityForTest(v float64) float64 { return clampOpacity(v) }
 func clampOpacity(v float64) float64 {
 	if v < MinPanelOpacity {
 		return MinPanelOpacity
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
+}
+
+// DefaultAcrylicStrength is the balanced frosted tint density over Win11 Acrylic.
+const DefaultAcrylicStrength = 0.5
+
+// Acrylic reports whether the Windows 11 Acrylic backdrop is enabled.
+func (h *Host) Acrylic() bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.saved.UI.Acrylic == nil {
+		return true
+	}
+	return *h.saved.UI.Acrylic
+}
+
+// SetAcrylic persists whether the Acrylic backdrop is enabled.
+func (h *Host) SetAcrylic(on bool) {
+	h.mu.Lock()
+	if h.saved.UI.Acrylic != nil && *h.saved.UI.Acrylic == on {
+		h.mu.Unlock()
+		return
+	}
+	h.saved.UI.Acrylic = &on
+	h.mu.Unlock()
+	h.save()
+	h.OnChange()
+}
+
+// AcrylicStrength returns the frosted tint density over Acrylic, from 0 to 1.
+func (h *Host) AcrylicStrength() float64 {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.saved.UI.AcrylicStrength == nil {
+		return DefaultAcrylicStrength
+	}
+	return clampUnit(*h.saved.UI.AcrylicStrength)
+}
+
+// SetAcrylicStrength persists the frosted tint density over Acrylic (0 to 1).
+func (h *Host) SetAcrylicStrength(v float64) {
+	h.mu.Lock()
+	value := clampUnit(v)
+	if h.saved.UI.AcrylicStrength != nil && *h.saved.UI.AcrylicStrength == value {
+		h.mu.Unlock()
+		return
+	}
+	h.saved.UI.AcrylicStrength = &value
+	h.mu.Unlock()
+	h.save()
+	h.OnChange()
+}
+
+func clampUnit(v float64) float64 {
+	if v < 0 {
+		return 0
 	}
 	if v > 1 {
 		return 1

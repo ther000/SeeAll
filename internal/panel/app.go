@@ -41,6 +41,13 @@ type App struct {
 	// opacityDirty is set while a drag has changed the value but not saved it.
 	opacityDirty bool
 
+	// Acrylic enables the Windows 11 Acrylic backdrop, and AcrylicStrength
+	// tunes the frosted tint density over it (0 = most clear, 1 = most frosted).
+	Acrylic         bool
+	AcrylicStrength float64
+	OnAcrylic       func(bool)
+	acrylicDirty    bool
+
 	// KeepAwake is whether the panel is holding the screen on, and
 	// OnKeepAwake asks the machine for that. The app owns the request — a
 	// hold belongs to a thread, and this one is the app's, not the panel's —
@@ -125,9 +132,12 @@ func New(host *app.Host) *App {
 		Host:      host,
 		selected:  host.LastInstance(),
 		drafts:    map[string]string{},
-		Size:      Fit(1920, 1040, 1),
-		Opacity:   host.PanelOpacity(),
-		OnOpacity: func(float64) {},
+		Size:            Fit(1920, 1040, 1),
+		Opacity:         host.PanelOpacity(),
+		OnOpacity:       func(float64) {},
+		Acrylic:         host.Acrylic(),
+		AcrylicStrength: host.AcrylicStrength(),
+		OnAcrylic:       func(bool) {},
 		// A panel made on its own has no machine to hold: the app puts the
 		// real request here.
 		OnKeepAwake: func(bool) error { return nil },
@@ -147,6 +157,9 @@ func New(host *app.Host) *App {
 func (a *App) SyncOpacity() {
 	a.Opacity = a.Host.PanelOpacity()
 	a.OnOpacity(a.Opacity)
+	a.Acrylic = a.Host.Acrylic()
+	a.AcrylicStrength = a.Host.AcrylicStrength()
+	a.OnAcrylic(a.Acrylic)
 }
 
 // SetSize changes the panel's size, as another display asks for.
