@@ -244,6 +244,15 @@ func (in *instance) SetVisible(visible bool) {
 	in.mu.Unlock()
 }
 
+// OnResume tears down pooled SSH connections that likely went half-open across
+// system sleep and immediately reconnects when targets are configured.
+func (in *instance) OnResume() {
+	in.closeAllRunners()
+	if strings.TrimSpace(in.env.Settings().Get("targets")) != "" {
+		in.Poll()
+	}
+}
+
 func (in *instance) consumeWake() (force, shouldPoll bool) {
 	in.mu.Lock()
 	force = in.forcePending

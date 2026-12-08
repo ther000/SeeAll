@@ -81,8 +81,11 @@ type metrics struct {
 
 	// NetRxRate and NetTxRate are the bytes per second the machine is
 	// receiving and sending, over every interface that is not a loopback.
-	NetRxRate float64
-	NetTxRate float64
+	NetRxRate       float64
+	NetTxRate       float64
+	DailyRxBytes    float64
+	DailyTxBytes    float64
+	HasDailyTraffic bool
 
 	// HasGPU is false on a machine whose graphics cannot be counted, or on
 	// the card the settings name when it is no longer there.

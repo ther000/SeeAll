@@ -138,6 +138,30 @@ type Server struct {
 	At         time.Time
 }
 
+// Container describes one local Docker container for the zero-presence Docker plugin.
+type Container struct {
+	ID       string
+	Name     string
+	Image    string
+	State    string // running / exited / paused / restarting / created / dead
+	Status   string
+	ExitCode int
+	HasExit  bool
+	Ports    string
+}
+
+// AIModel describes one locally loaded LLM/inference model (Ollama / LM Studio).
+type AIModel struct {
+	Engine    string
+	Endpoint  string
+	Name      string
+	SizeBytes float64
+	VRAMBytes float64
+	ParamSize string
+	Quant     string
+	CanUnload bool
+}
+
 var protectedProcesses = map[string]bool{
 	"system":             true,
 	"registry":           true,

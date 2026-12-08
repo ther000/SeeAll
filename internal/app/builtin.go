@@ -2,7 +2,9 @@ package app
 
 import (
 	"seeall/internal/plugin"
+	"seeall/internal/plugins/ai"
 	"seeall/internal/plugins/bluetooth"
+	"seeall/internal/plugins/docker"
 	"seeall/internal/plugins/mouse"
 	"seeall/internal/plugins/servers"
 	"seeall/internal/plugins/services"
@@ -22,5 +24,7 @@ func Builtin() []plugin.Plugin {
 		system.Plugin{},
 		servers.Plugin{},
 		services.Plugin{},
+		docker.Plugin{},
+		ai.Plugin{},
 	}
 }

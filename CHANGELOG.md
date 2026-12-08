@@ -5,6 +5,15 @@
 
 ## [未发布]
 
+### 新增
+
+- **系统休眠/唤醒感知**（`internal/powerwatch`）：通过 `powrprof.dll` 注册 `PowerRegisterSuspendResumeNotification`（兼容传统 S3 与现代待机 S0ix，含 2 秒事件防抖），唤醒后自动通知各插件 `OnResume()`——丢弃跨休眠期的 CPU/PDH/流量异常尖峰、重建半开 SSH 长连接、立即补拉天气并刷新外设与服务状态。
+- **零存在感开发者插件**：
+  - **Docker 容器监控**（`internal/plugins/docker`）：纯 Go Overlapped Named Pipe 直连 `\\.\pipe\docker_engine`（无子进程开销），未启动 Docker 时自动隐藏；运行时展示运行/总容器数、标红告警非零退出码或重启中容器，详情页支持一键启动/重启/停止容器；
+  - **本地 AI 推理监控**（`internal/plugins/ai`）：自动探测本机 Ollama（`11434`）与 LM Studio（`1234`），未启动时自动隐藏；运行时展示已加载模型的显存占用与参数/量化规格，详情页支持一键卸载 Ollama 模型（`keep_alive=0`）即时释放显存。
+- **更多无线鼠标协议**（`internal/plugins/mouse/extra.go` + `internal/hid` Feature Report）：新增雷蛇无线鼠标（`0x1532` 90 字节 Feature Report + XOR CRC）与 CompX/Nordic 2.4G 方案（`0x3554`，覆盖 VGN / VXE / ATK / Scyrox）的电量与充放电读取。
+- **今日累计网络流量**（`internal/plugins/system/traffic.go`）：复用既有网速采样零额外开销累计今日下载/上传总量，跨休眠间隔自动丢弃防虚增、本地零点自动滚日、惰性持久化至 `traffic.json`，网络详情页展示「今日累计流量」卡片并支持一键清零。
+
 ## [1.1.0] - 2026-12-08
 
 ### 新增

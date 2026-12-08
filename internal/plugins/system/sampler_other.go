@@ -28,6 +28,7 @@ type sampler struct {
 func (s *sampler) init()                         {}
 func (s *sampler) close()                        {}
 func (s *sampler) releaseIdle()                  {}
+func (s *sampler) onResume()                     {}
 func (s *sampler) fillProcessPaths([]core.Process) {}
 
 func (s *sampler) sample(gpuKey string) metrics {

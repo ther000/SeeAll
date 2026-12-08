@@ -108,6 +108,7 @@ type Env struct {
 
 	manifest Manifest
 	settings *Settings
+	dataDir  string
 
 	mu     sync.RWMutex
 	snap   core.Snapshot
@@ -131,6 +132,22 @@ func (e *Env) Manifest() Manifest { return e.manifest }
 
 // Settings returns the instance's settings.
 func (e *Env) Settings() *Settings { return e.settings }
+
+// DataDir returns the app's persistent data directory (next to seeall.json),
+// or "" in tests that do not configure one.
+func (e *Env) DataDir() string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.dataDir
+}
+
+// SetDataDir configures the directory where a plugin may store lightweight
+// state files (such as daily traffic counters).
+func (e *Env) SetDataDir(dir string) {
+	e.mu.Lock()
+	e.dataDir = dir
+	e.mu.Unlock()
+}
 
 // Logf writes a line to SeeAll's log.
 func (e *Env) Logf(format string, args ...any) { e.logf(format, args...) }

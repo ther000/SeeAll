@@ -254,29 +254,39 @@ func voltageToPercent(mv int) int {
 	return int(math.Round(pct))
 }
 
-// selectMouseCollections keeps all non-Logitech broadcast collections untouched
-// and picks one HID++ collection per Logitech device (preferring Usage 0x0002
-// long reports over Usage 0x0001 short reports) to avoid competing pollers.
+// selectMouseCollections keeps Rapoo/CompX collections and deduplicates
+// Logitech HID++ (preferring Usage 0x0002 long reports) and Razer feature
+// collections per device to avoid spawning competing pollers on one dongle.
 func selectMouseCollections(intfs []hid.Interface) []hid.Interface {
-	type logiKey struct {
+	type devKey struct {
 		vid, pid uint16
 		product  string
 	}
-	bestLogi := map[logiKey]int{}
+	bestLogi := map[devKey]int{}
+	seenRazer := map[devKey]bool{}
 	out := make([]hid.Interface, 0, len(intfs))
 	for _, intf := range intfs {
-		if !IsLogitechHIDPP(intf) {
+		if IsLogitechHIDPP(intf) {
+			k := devKey{vid: intf.VendorID, pid: intf.ProductID, product: intf.Product}
+			if prevIdx, exists := bestLogi[k]; exists {
+				if intf.Usage == 0x0002 && out[prevIdx].Usage != 0x0002 {
+					out[prevIdx] = intf
+				}
+				continue
+			}
+			bestLogi[k] = len(out)
 			out = append(out, intf)
 			continue
 		}
-		k := logiKey{vid: intf.VendorID, pid: intf.ProductID, product: intf.Product}
-		if prevIdx, exists := bestLogi[k]; exists {
-			if intf.Usage == 0x0002 && out[prevIdx].Usage != 0x0002 {
-				out[prevIdx] = intf
+		if IsRazerBattery(intf) {
+			k := devKey{vid: intf.VendorID, pid: intf.ProductID, product: intf.Product}
+			if seenRazer[k] {
+				continue
 			}
+			seenRazer[k] = true
+			out = append(out, intf)
 			continue
 		}
-		bestLogi[k] = len(out)
 		out = append(out, intf)
 	}
 	return out

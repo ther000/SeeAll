@@ -35,5 +35,11 @@ func WriteConfig(intf Interface, payload []byte) error { return nil }
 // SendOutputReport is a no-op on systems without HID support.
 func SendOutputReport(intf Interface, report []byte) error { return nil }
 
+// SendFeatureReport is a no-op on systems without HID support.
+func SendFeatureReport(intf Interface, report []byte) error { return nil }
+
+// GetFeatureReport returns nil on systems without HID support.
+func GetFeatureReport(intf Interface, reportID byte, size int) ([]byte, error) { return nil, nil }
+
 // RapooReportID returns 0: no Rapoo collections exist here.
 func RapooReportID(outputReportByteLength int) byte { return 0 }

@@ -36,6 +36,8 @@ var (
 	procHidDGetManufacturerString = hid.NewProc("HidD_GetManufacturerString")
 	procHidPGetCaps               = hid.NewProc("HidP_GetCaps")
 	procHidDSetOutputReport       = hid.NewProc("HidD_SetOutputReport")
+	procHidDSetFeature            = hid.NewProc("HidD_SetFeature")
+	procHidDGetFeature            = hid.NewProc("HidD_GetFeature")
 
 	procCreateFileW         = kernel32.NewProc("CreateFileW")
 	procReadFile            = kernel32.NewProc("ReadFile")
@@ -463,6 +465,69 @@ func SendOutputReport(intf Interface, report []byte) error {
 		}
 	}
 	return nil
+}
+
+// SendFeatureReport writes a HID feature report (report[0] = report ID) via
+// HidD_SetFeature and immediately closes the device handle.
+func SendFeatureReport(intf Interface, report []byte) error {
+	if len(report) == 0 {
+		return fmt.Errorf("空特征报告")
+	}
+	fLen := int(intf.FeatureReportByteLength)
+	if fLen <= 0 {
+		fLen = len(report)
+	}
+	if len(report) > fLen {
+		return fmt.Errorf("特征报告长度 %d 超过上限 %d", len(report), fLen)
+	}
+	buf := make([]byte, fLen)
+	copy(buf, report)
+
+	handle, err := openDevice(intf.Path, 0, 0)
+	if err != nil {
+		handle, err = openDevice(intf.Path, genericRead|genericWrite, 0)
+		if err != nil {
+			return fmt.Errorf("打开特征通道失败（%v）", err)
+		}
+	}
+	defer syscall.CloseHandle(handle)
+
+	if ok, _, callErr := procHidDSetFeature.Call(
+		uintptr(handle), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)),
+	); ok == 0 {
+		return fmt.Errorf("发送特征报告失败（%v）", callErr)
+	}
+	return nil
+}
+
+// GetFeatureReport reads a HID feature report (prefixed with reportID) via
+// HidD_GetFeature and immediately closes the device handle.
+func GetFeatureReport(intf Interface, reportID byte, size int) ([]byte, error) {
+	fLen := int(intf.FeatureReportByteLength)
+	if fLen <= 0 {
+		fLen = size
+	}
+	if fLen <= 0 {
+		return nil, fmt.Errorf("无效的特征报告长度")
+	}
+	buf := make([]byte, fLen)
+	buf[0] = reportID
+
+	handle, err := openDevice(intf.Path, 0, 0)
+	if err != nil {
+		handle, err = openDevice(intf.Path, genericRead|genericWrite, 0)
+		if err != nil {
+			return nil, fmt.Errorf("打开特征通道失败（%v）", err)
+		}
+	}
+	defer syscall.CloseHandle(handle)
+
+	if ok, _, callErr := procHidDGetFeature.Call(
+		uintptr(handle), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)),
+	); ok == 0 {
+		return nil, fmt.Errorf("读取特征报告失败（%v）", callErr)
+	}
+	return buf, nil
 }
 
 // RapooReportID is the report ID of a Rapoo vendor collection, by the length

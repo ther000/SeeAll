@@ -85,6 +85,8 @@ type instance struct {
 	// sky is the weather over the machine, kept on its own clock: see
 	// weather.go.
 	sky skyState
+	// traffic tracks today's accumulated local download/upload bytes.
+	traffic dailyTraffic
 }
 
 // SetVisible lets the host toggle full-dashboard detail (processes, NVML,
@@ -140,6 +142,7 @@ func (in *instance) Start() {
 	in.wake = make(chan struct{}, 1)
 	in.sampler.logf = in.env.Logf
 	in.sampler.init()
+	in.traffic.init(in.env.DataDir(), time.Now())
 	in.collect()
 	// The sky is asked for on a channel of its own, so that a refresh can
 	// wake it without waiting for the quarter of an hour to be over.
@@ -184,6 +187,7 @@ func (in *instance) Stop() {
 	close(in.quit)
 	in.quit = nil
 	in.collectMu.Lock()
+	in.traffic.flush(time.Now())
 	in.sampler.close()
 	in.collectMu.Unlock()
 }
@@ -196,6 +200,27 @@ func (in *instance) Poll() {
 	in.refreshSky()
 }
 
+// OnResume resets pre-sleep CPU/PDH/network baselines, wakes weather refresh,
+// and triggers a clean post-wake sample.
+func (in *instance) OnResume() {
+	in.collectMu.Lock()
+	in.sampler.onResume()
+	in.traffic.resetBaseline()
+	in.collectMu.Unlock()
+	in.refreshSky()
+	in.collect()
+}
+
+// ResetDailyTraffic zeroes today's accumulated network counters and publishes
+// an updated snapshot immediately.
+func (in *instance) ResetDailyTraffic() {
+	in.collectMu.Lock()
+	in.traffic.init(in.env.DataDir(), time.Now())
+	in.traffic.resetToday(time.Now())
+	in.collectMu.Unlock()
+	in.collect()
+}
+
 // collect samples the machine and publishes what it found.
 func (in *instance) collect() {
 	in.collectMu.Lock()
@@ -204,6 +229,9 @@ func (in *instance) collect() {
 	now := time.Now()
 	includeProcs := in.mode.Load() == panelFull
 	m := in.sampler.sampleWith(in.env.Settings().Get("gpu"), includeProcs)
+	in.traffic.init(in.env.DataDir(), now)
+	m.DailyRxBytes, m.DailyTxBytes = in.traffic.add(now, m.NetRxRate, m.NetTxRate)
+	m.HasDailyTraffic = true
 	var procs []core.Process
 	if includeProcs {
 		procs = dashboardProcesses(m.Processes, 24)
@@ -245,18 +273,21 @@ func (in *instance) collect() {
 	// say the same thing in more detail underneath.
 	health, note, healthDesc := healthOf(m)
 	in.env.Publish(core.Snapshot{
-		At:           now,
-		Status:       status,
-		Title:        m.Hostname,
-		Subtitle:     m.Platform,
-		Primary:      "cpu",
-		Readings:     readings(m),
-		Health:       health,
-		HealthNote:   note,
-		HealthDetail: healthDesc,
-		Weather:      in.weather(),
-		Facts:        facts(m),
-		Processes:    procs,
-		Volumes:      m.Volumes,
+		At:              now,
+		Status:          status,
+		Title:           m.Hostname,
+		Subtitle:        m.Platform,
+		Primary:         "cpu",
+		Readings:        readings(m),
+		Health:          health,
+		HealthNote:      note,
+		HealthDetail:    healthDesc,
+		Weather:         in.weather(),
+		Facts:           facts(m),
+		Processes:       procs,
+		Volumes:         m.Volumes,
+		DailyRxBytes:    m.DailyRxBytes,
+		DailyTxBytes:    m.DailyTxBytes,
+		HasDailyTraffic: m.HasDailyTraffic,
 	})
 }

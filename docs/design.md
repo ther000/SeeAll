@@ -13,7 +13,7 @@ SeeAll 是「鼠标电量显示」的完全重写：同一个托盘小工具，�
 ```
 core    ← 与插件无关的读数模型（Reading / Snapshot / Status / Severity / Ring / 单位格式化）
 plugin  ← 插件契约（Plugin / Instance / Manifest / Env / Settings），只依赖 core
-plugins/* ← 具体插件（mouse、bluetooth、system、servers、services），依赖 core + plugin + hid（需要时）
+plugins/* ← 具体插件（mouse、bluetooth、system、servers、services、docker、ai），依赖 core + plugin + hid（需要时）
 app     ← 宿主：加载/保存设置、创建与停止实例、快照与历史，只依赖 core + plugin + plugins
 panel   ← 视图，依赖 app + core + plugin + mygo/ui
 tray    ← 图标绘制与面板定位，只依赖 mygo（无 UI 依赖）
@@ -355,7 +355,9 @@ Windows 上 `SetOpacity` 走 `WS_EX_LAYERED` + `SetLayeredWindowAttributes`：�
 - 渲染与后台低耗：主程序默认设置 `MYGO_GPU=0`（可由环境变量覆盖）走软件光栅化，避免把 GPU 用户态驱动与几十条驱动线程常驻在托盘进程内，并启用 MyGo 的 2 秒空闲帧缓冲释放；窗口隐藏时跳过 `Invalidate()`、将本机采样降频至 5 秒（跳过进程、磁盘温度 IOCTL、电池功率与非必要 NVML/ADL，开机静默启动不预载 `nvml.dll` / `atiadlxx.dll`，暂停天气定时外网请求），并在隐藏 3 秒后触发一次 `GC + FreeOSMemory + SetProcessWorkingSetSize(-1, -1)` 回收物理页。外设与网络插件均按需退避或零目标停表。
 - 电池健康度：`CM_Get_Device_Interface_List` 找到电池设备，`IOCTL_BATTERY_QUERY_INFORMATION`
   读 `DesignedCapacity` 与 `FullChargedCapacity`；拿不到就不写「健康 78%」那个徽标。
-- 自带鼠标、蓝牙、本机、服务器、服务五个内置插件：可选/未配置插件通过 `HideWhenOffline` 自动隐身，不占仪表盘空间。
+- **休眠/唤醒感知**：`internal/powerwatch` 注册 `PowerRegisterSuspendResumeNotification`（同时覆盖 S3 睡眠与现代待机 S0ix），收到唤醒广播后 2 秒防抖分发至各插件 `OnResume()`——重置 CPU/PDH/流量基线丢弃跨休眠尖峰、重建失活 SSH 长连接、唤醒天气与外设扫描。
+- **今日累计流量**：基于既有 2 秒/5 秒网速读数积分，单步间隔超 15 秒自动丢弃防休眠虚增，按本地自然日零点自动归零，延迟落盘至 `traffic.json`（每 60 秒或退出时原子写入），网络详情页提供「清零」入口。
+- 自带鼠标、蓝牙、本机、服务器、服务、Docker、本地 AI 七个内置插件：可选/未运行插件通过 `HideWhenOffline` 自动隐身，不占仪表盘空间。
 - 天气靠 IP 定位：认的是**出口 IP**，挂着全局代理时会定到代理落地那座城市。这是免 key 方案的
   固有限制；服务不通时左上角回到健康分，不显示一个编出来的温度。
 

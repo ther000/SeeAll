@@ -157,6 +157,11 @@ func (in *instance) Stop() {
 	close(quit)
 }
 
+// OnResume refreshes Bluetooth device battery levels promptly after system wake.
+func (in *instance) OnResume() {
+	in.Poll()
+}
+
 // Poll implements plugin.Instance.
 func (in *instance) Poll() {
 	devices, err := in.scan()

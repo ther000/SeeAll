@@ -46,6 +46,7 @@ type instance struct {
 
 	mu               sync.Mutex
 	readers          []*hid.Reader
+	featurePaths     map[string]bool
 	device           string
 	frame            Frame
 	hasFrame         bool
@@ -102,7 +103,7 @@ func (in *instance) SetVisible(visible bool) {
 		return
 	}
 	in.mu.Lock()
-	needScan := len(in.readers) == 0
+	needScan := len(in.readers) == 0 && len(in.featurePaths) == 0
 	wake := in.wake
 	in.mu.Unlock()
 	if needScan && wake != nil {
@@ -111,6 +112,20 @@ func (in *instance) SetVisible(visible bool) {
 		default:
 		}
 	}
+}
+
+// OnResume triggers receiver re-discovery and refreshes status after wake.
+func (in *instance) OnResume() {
+	in.mu.Lock()
+	wake := in.wake
+	in.mu.Unlock()
+	if wake != nil {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	}
+	in.publish()
 }
 
 // Poll implements plugin.Instance: the host's timer republishes the last
@@ -141,7 +156,7 @@ func (in *instance) loop(quit <-chan struct{}, wake <-chan struct{}) {
 // no receiver is plugged in.
 func (in *instance) scanInterval() time.Duration {
 	in.mu.Lock()
-	hasReaders := len(in.readers) > 0
+	hasReaders := len(in.readers) > 0 || len(in.featurePaths) > 0
 	misses := in.missCount
 	in.mu.Unlock()
 	if hasReaders {
@@ -179,22 +194,24 @@ func resetTimer(t *time.Timer, d time.Duration) {
 // send a state frame never becomes a reading.
 func (in *instance) ensureReaders() {
 	intfs, err := hid.Enumerate(func(i hid.Interface) bool {
-		return IsBatteryChannel(i) || IsLogitechHIDPP(i)
+		return IsBatteryChannel(i) || IsLogitechHIDPP(i) || IsCompXBattery(i) || IsRazerBattery(i)
 	})
 	if err != nil {
 		in.fail(fmt.Sprintf("枚举 HID 设备失败：%v", err))
 		return
 	}
 
-	// Deduplicate Logitech HID++ collections per receiver: prefer the 20-byte
-	// long report collection (Usage 0x0002) over the 7-byte short collection
-	// (Usage 0x0001) so one receiver does not spawn two competing pollers.
+	// Deduplicate Logitech HID++ and Razer feature collections per receiver so
+	// one receiver does not spawn competing pollers.
 	intfs = selectMouseCollections(intfs)
 
 	in.mu.Lock()
-	known := make(map[string]bool, len(in.readers))
+	known := make(map[string]bool, len(in.readers)+len(in.featurePaths))
 	for _, r := range in.readers {
 		known[r.Path()] = true
+	}
+	for p := range in.featurePaths {
+		known[p] = true
 	}
 	in.mu.Unlock()
 
@@ -206,6 +223,23 @@ func (in *instance) ensureReaders() {
 		if known[intf.Path] {
 			continue
 		}
+		name := strings.TrimSpace(intf.Product)
+		if IsRazerBattery(intf) {
+			in.mu.Lock()
+			if in.featurePaths == nil {
+				in.featurePaths = map[string]bool{}
+			}
+			in.featurePaths[intf.Path] = true
+			problemCleared := in.problem
+			in.problem = ""
+			in.mu.Unlock()
+			in.wg.Add(1)
+			go in.readRazer(intf, name)
+			if problemCleared != "" {
+				in.publish()
+			}
+			continue
+		}
 		reader, err := hid.OpenReader(intf)
 		if err != nil {
 			openErr = err
@@ -215,16 +249,18 @@ func (in *instance) ensureReaders() {
 		// name rather than one guessed from the vendor ID. It is only shown
 		// once this channel reports, so a candidate that never speaks cannot
 		// rename the mouse.
-		name := strings.TrimSpace(intf.Product)
 		in.mu.Lock()
 		in.readers = append(in.readers, reader)
 		problemCleared := in.problem
 		in.problem = ""
 		in.mu.Unlock()
 		in.wg.Add(1)
-		if IsLogitechHIDPP(intf) {
+		switch {
+		case IsLogitechHIDPP(intf):
 			go in.readLogitech(reader, intf, name)
-		} else {
+		case IsCompXBattery(intf):
+			go in.readCompX(reader, intf, name)
+		default:
 			go in.read(reader, name)
 		}
 		if problemCleared != "" {
@@ -233,7 +269,7 @@ func (in *instance) ensureReaders() {
 	}
 
 	in.mu.Lock()
-	count := len(in.readers)
+	count := len(in.readers) + len(in.featurePaths)
 	if count > 0 {
 		in.missCount = 0
 		in.publishedOffline = false
@@ -302,6 +338,12 @@ func (in *instance) read(reader *hid.Reader, name string) {
 		in.mu.Unlock()
 		in.publish()
 	}
+}
+
+func (in *instance) dropFeaturePath(path string) {
+	in.mu.Lock()
+	delete(in.featurePaths, path)
+	in.mu.Unlock()
 }
 
 func (in *instance) dropReader(reader *hid.Reader) {

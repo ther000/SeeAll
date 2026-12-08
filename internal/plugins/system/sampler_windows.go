@@ -144,6 +144,22 @@ func (s *sampler) releaseIdle() {
 	s.procs.release()
 }
 
+// onResume clears pre-sleep baselines so the first post-wake sample does not
+// report synthetic CPU/network spikes or stale network adapter metadata.
+func (s *sampler) onResume() {
+	s.havePrev = false
+	s.cpu = 0
+	s.metaAt = time.Time{}
+	s.volAt = time.Time{}
+	s.procs.release()
+	if s.inited {
+		s.sampleCPU()
+		if s.perf != nil {
+			s.perf.refresh()
+		}
+	}
+}
+
 // fillProcessPaths resolves executable paths only for the top merged rows.
 func (s *sampler) fillProcessPaths(procs []core.Process) {
 	s.procs.fillPaths(procs)

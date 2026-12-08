@@ -122,6 +122,9 @@ func (a *App) readingDetailBody(c *ui.Context, d dash, in *app.Instance, snap co
 		}
 
 		if r.ID == "net" {
+			if snap.HasDailyTraffic {
+				a.detailDailyTrafficCard(c, d, snap)
+			}
 			a.detailNetDiagCard(c, d)
 			a.detailNetPortsCard(c, d)
 		}
@@ -135,6 +138,14 @@ func (a *App) readingDetailBody(c *ui.Context, d dash, in *app.Instance, snap co
 func (a *App) deviceDetailBody(c *ui.Context, d dash, in *app.Instance, snap core.Snapshot, primary core.Reading, reported bool) {
 	if len(snap.Servers) > 0 {
 		a.detailServersBody(c, d, in, snap)
+		return
+	}
+	if in.PluginID == "docker" {
+		a.detailDockerBody(c, d, in, snap)
+		return
+	}
+	if in.PluginID == "ai" {
+		a.detailAIBody(c, d, in, snap)
 		return
 	}
 	accent := dashColor(d, primary)
@@ -648,6 +659,42 @@ func (a *App) detailProcsBody(c *ui.Context, d dash, procs []core.Process) {
 					}
 				})
 			}
+		})
+	})
+}
+
+func (a *App) detailDailyTrafficCard(c *ui.Context, d dash, snap core.Snapshot) {
+	ui.Column(c).Shrink(0).Gap(6).Children(func() {
+		ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(0, 4).Children(func() {
+			ui.Text(c, "今日累计流量").FontSize(12).FontWeight(600).TextColor(d.muted).Shrink(0).NoWrap()
+			if a.OnResetTraffic != nil {
+				btn := ui.ButtonBase(c).Label("清零今日流量").Padding(2, 6).Radius(6)
+				if btn.Hovered() {
+					btn.Background(d.pill)
+				}
+				btn.Children(func() {
+					ui.Text(c, "清零").FontSize(11.5).FontWeight(500).TextColor(d.Accent).NoWrap()
+				})
+				if btn.Clicked() {
+					a.OnResetTraffic()
+					c.Toast("已清零今日流量统计")
+				}
+			}
+		})
+		dashSurface(c, d).Children(func() {
+			ui.Row(c).Shrink(0).AlignItems(ui.Stretch).Children(func() {
+				ui.Column(c).Grow(1).Shrink(1).Basis(0).Padding(12, 16).Gap(3).Children(func() {
+					ui.Text(c, "今日下载 ↓").FontSize(11.5).FontWeight(600).TextColor(d.blue).NoWrap()
+					ui.Text(c, core.FormatBytes(snap.DailyRxBytes)).FontSize(16).FontWeight(700).
+						FontFeatures("tnum").TextColor(d.Text).MaxLines(1)
+				})
+				ui.Box(c).Shrink(0).Width(1).MarginY(12).Background(d.hairline)
+				ui.Column(c).Grow(1).Shrink(1).Basis(0).Padding(12, 16).Gap(3).Children(func() {
+					ui.Text(c, "今日上传 ↑").FontSize(11.5).FontWeight(600).TextColor(d.secondary).NoWrap()
+					ui.Text(c, core.FormatBytes(snap.DailyTxBytes)).FontSize(16).FontWeight(700).
+						FontFeatures("tnum").TextColor(d.Text).MaxLines(1)
+				})
+			})
 		})
 	})
 }

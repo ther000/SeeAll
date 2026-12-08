@@ -242,6 +242,10 @@ func netReading(m metrics) core.Reading {
 	} else {
 		details = append(details, core.Fact{Label: "系统代理", Value: "未开启"})
 	}
+	if m.HasDailyTraffic && (m.DailyRxBytes > 0 || m.DailyTxBytes > 0) {
+		tipParts = append(tipParts, fmt.Sprintf("今日 ↓%s ↑%s",
+			core.FormatBytes(m.DailyRxBytes), core.FormatBytes(m.DailyTxBytes)))
+	}
 	return core.Reading{
 		ID: "net", Label: "网络",
 		// The number is the download rate, which is what a chart of this card

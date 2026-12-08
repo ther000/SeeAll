@@ -27,7 +27,10 @@ import (
 	"seeall/internal/panel"
 	"seeall/internal/paths"
 	"seeall/internal/plugin"
+	"seeall/internal/plugins/ai"
+	"seeall/internal/plugins/docker"
 	"seeall/internal/plugins/system"
+	"seeall/internal/powerwatch"
 	"seeall/internal/tray"
 )
 
@@ -48,7 +51,8 @@ type state struct {
 	// keepAwake holds the screen on while the header's button is lit. The
 	// request belongs to one of its threads, so the keeper lives with the app
 	// rather than inside a page that is redrawn sixty times a second.
-	keepAwake *awake.Keeper
+	keepAwake  *awake.Keeper
+	powerWatch *powerwatch.Watcher
 
 	applyingBounds   bool
 	moveMu           sync.Mutex
@@ -167,6 +171,27 @@ func main() {
 	s.panel.OnPowerPlan = system.ActivePowerPlan
 	s.panel.OnSetPowerPlan = system.SetPowerPlan
 	s.panel.OnOpenSSH = openSSHTerminal
+	s.panel.OnDockerAction = func(pipePath, containerID, action string) error {
+		go func() {
+			if err := docker.ContainerAction(pipePath, containerID, action); err != nil {
+				log.Printf("docker %s %s 失败：%v", action, containerID, err)
+			}
+			s.host.RefreshOne("docker")
+		}()
+		return nil
+	}
+	s.panel.OnUnloadAI = func(endpoint, model string) error {
+		go func() {
+			if err := ai.UnloadOllamaModel(endpoint, model); err != nil {
+				log.Printf("ai 卸载 %s 失败：%v", model, err)
+			}
+			s.host.RefreshOne("ai")
+		}()
+		return nil
+	}
+	s.panel.OnResetTraffic = func() {
+		s.host.ResetDailyTraffic()
+	}
 	s.panel.OnHide = func() {
 		if s.win != nil {
 			s.win.Hide()
@@ -183,6 +208,10 @@ func main() {
 		s.flushMiniPosSave()
 		mygo.GlobalShortcut.UnregisterAll()
 		s.host.Stop()
+		if s.powerWatch != nil {
+			s.powerWatch.Close()
+			s.powerWatch = nil
+		}
 		if s.keepAwake != nil {
 			s.keepAwake.Close()
 		}
@@ -227,6 +256,10 @@ func (s *state) ready() {
 	s.fsWake = make(chan struct{}, 1)
 	s.syncFullscreenWatch()
 	go s.watchFullscreen(s.fsQuit, s.fsWake)
+	s.powerWatch = powerwatch.Start(func() {
+		log.Printf("powerwatch: 系统唤醒，重建连接并刷新监控状态")
+		s.host.NotifyResume()
+	})
 	if err := s.applyHotkey(s.host.Hotkey()); err != nil {
 		log.Printf("注册全局快捷键 %s 失败：%v", s.host.Hotkey(), err)
 	}

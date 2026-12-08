@@ -201,6 +201,13 @@ func (in *instance) Poll() {
 	in.runOnce(context.Background())
 }
 
+// OnResume immediately re-probes configured endpoints after system wake.
+func (in *instance) OnResume() {
+	if strings.TrimSpace(in.env.Settings().Get("targets")) != "" {
+		in.Poll()
+	}
+}
+
 func (in *instance) runOnce(parent context.Context) bool {
 	if parent.Err() != nil {
 		return false

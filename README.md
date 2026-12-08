@@ -13,15 +13,17 @@
 新增一种「可以监视的东西」= 写一个实现 `plugin.Plugin` 的包，放进 `internal/app/builtin.go` 的切片里。
 设置页、持久化、托盘全都自动出现，不需要改 UI；面板上还会自动多一张设备卡。监控项本身就是内置的，不用添加也不用移除。
 
-自带五个插件：
+自带七个插件（可选插件未运行或未配置时自动隐藏，零存在感）：
 
 | 插件 | 监视什么 | 状态 |
 | --- | --- | --- |
-| 鼠标 | 雷柏 2.4G 广播与罗技 HID++ 2.0（Unifying / Bolt / Lightspeed）无线鼠标的电量、连接方式、DPI，接收器自动识别、设备名取自它的产品字符串 | 雷柏已真机验证，罗技协议已单测验证 |
+| 鼠标 | 雷柏 2.4G 广播、罗技 HID++ 2.0（Unifying / Bolt / Lightspeed）、雷蛇（Razer 90B Feature Report）与 CompX/Nordic 2.4G（VGN / VXE / ATK / Scyrox，`0x3554`）无线鼠标的电量、连接方式、DPI，接收器自动识别、设备名取自它的产品字符串 | 雷柏已真机验证，罗技 / 雷蛇 / CompX 协议已单测验证 |
 | 蓝牙 | Windows 标准蓝牙外设（耳机、蓝牙键鼠、手柄等）的电量，走 Win32 PnP 属性无驱动读取；未连接时不占卡片位 | 可用（连接时自动出现，多台设备按最低电量置顶、悬停看全量） |
-| 本机 | CPU 占用与频率、内存、电池（电量、健康度、实时充放电功率与循环次数）、网络速率/出口类型/内网 IP/系统代理态、GPU 占用/显存/NVIDIA（NVML）与 AMD（ADL2）真实核心温度功耗风扇、系统温度与 NVMe 硬盘复合温度、系统盘剩余空间与全盘实时读写速率、开机时长、高占用进程，以及左上角**天气**；显卡可在设置里挑 | 可用（PDH + 用户态 `nvml.dll` / `atiadlxx.dll` + 存储温度 IOCTL + 电池 IOCTL + NtQuerySystemInformation + Open-Meteo） |
+| 本机 | CPU 占用与频率、内存、电池（电量、健康度、实时充放电功率与循环次数）、网络速率/出口类型/内网 IP/系统代理态/**今日累计流量**、GPU 占用/显存/NVIDIA（NVML）与 AMD（ADL2）真实核心温度功耗风扇、系统温度与 NVMe 硬盘复合温度、系统盘剩余空间与全盘实时读写速率、开机时长、高占用进程，以及左上角**天气**；显卡可在设置里挑 | 可用（PDH + 用户态 `nvml.dll` / `atiadlxx.dll` + 存储温度 IOCTL + 电池 IOCTL + NtQuerySystemInformation + Open-Meteo） |
 | 服务器 | 通过 SSH 免装 Agent 监控远端 Linux 服务器（VPS / NAS / Docker 宿主机）的 CPU、Load 1/5/15、内存/Swap、磁盘挂载点与网卡实时吞吐；复用 `~/.ssh/config`（含 `ProxyJump` 跳板机）、本地私钥与 Windows OpenSSH Agent，详情页支持一键打开终端连 SSH，默认留空不占卡片位，失联或爆负载自动触发托盘标红接管 | 可用（在设置页填写服务器别名或 `user@IP` 即可启用） |
 | 服务 | 常用 HTTP(S) 网址与本地 TCP 端口（如 NAS、本地 Ollama）的在线率与延迟，支持可选跳过自签名证书校验与详情页一键浏览器打开；默认留空不占卡片位，任一服务不可达时触发托盘圆环标红接管 | 可用（在设置页填写探活目标即可启用） |
+| Docker | 直连本机 Docker Engine 命名管道（`\\.\pipe\docker_engine`，无子进程开销），监视运行中与异常退出容器，详情页支持一键启动/重启/停止；未启动 Docker 时自动隐藏 | 可用（Docker 运行时自动出现） |
+| 本地 AI | 自动探测本机 Ollama（`11434`）与 LM Studio（`1234`），展示已加载模型的显存占用与量化规格，详情页支持一键卸载 Ollama 模型释放显存；未启动推理服务时自动隐藏 | 可用（服务启动时自动出现） |
 
 ## 用法
 
@@ -126,11 +128,14 @@ internal/console/           藏掉自定义的控制台窗口（只有 Windows �
 internal/core/              读数模型：Reading / Snapshot / Fact / Process / Severity / 环形历史 / 单位格式化
 internal/plugin/            插件契约：Plugin / Instance / Manifest / Env / Settings
 internal/hid/               Windows HID 枚举与只读接收（无 cgo）；其他平台是空实现
-internal/plugins/mouse/     雷柏 2.4G 与罗技 HID++ 2.0 无线鼠标电量与 DPI（frame.go / logitech.go）
+internal/plugins/mouse/     雷柏 2.4G、罗技 HID++ 2.0、雷蛇 90B 与 CompX 2.4G 无线鼠标电量与 DPI
 internal/plugins/bluetooth/ Windows 标准蓝牙设备电量（setupapi PnP 属性，无 cgo）
-internal/plugins/system/    CPU / 内存 / 电池 / 网络排障 / 磁盘 / 温度 / GPU（NVML + ADL2）/ 进程 / 电源模式
+internal/plugins/system/    CPU / 内存 / 电池 / 网络排障 / 今日流量 / 磁盘 / 温度 / GPU（NVML + ADL2）/ 进程 / 电源模式
 internal/plugins/servers/   SSH 免装 Agent 远端 Linux 服务器监控（复用 ~/.ssh/config 与 ProxyJump）
 internal/plugins/services/  HTTP(S) 与 TCP 端口服务探活（支持自签名 HTTPS）
+internal/plugins/docker/    直连 Docker Engine 命名管道的零存在感容器监控与启停
+internal/plugins/ai/        Ollama / LM Studio 本地模型显存监控与一键卸载
+internal/powerwatch/        Windows 休眠/现代待机唤醒感知（PowerRegisterSuspendResumeNotification）
 internal/weather/           IP 定位 + Open-Meteo：机器所在城市的温度与天气码
 internal/awake/             保持屏幕常亮（SetThreadExecutionState，一条锁定的线程）
 internal/app/               宿主：设置落盘、实例生命周期、快照与历史
@@ -182,7 +187,7 @@ go test ./...
 ## 已知边界
 
 - **雷柏接收器没有读回通道**：除状态帧里的 DPI，写进去的参数没法确认。SeeAll 这一版只读不写，不显示任何「你以为写进去了」的状态。
-- **支持的鼠标 HID 协议**：自动识别雷柏 2.4G 广播通道（usage page `0xFF00` / usage `0x0002`）以及罗技 HID++ 2.0（`0x046D`，Unifying / Bolt / Lightspeed）；其他厂商私有通道在解析器阶段自动忽略。
+- **支持的鼠标 HID 协议**：自动识别雷柏 2.4G 广播通道（usage page `0xFF00` / usage `0x0002`）、罗技 HID++ 2.0（`0x046D`，Unifying / Bolt / Lightspeed）、雷蛇 90 字节 Feature Report（`0x1532`）以及 CompX/Nordic 2.4G（`0x3554`，VGN / VXE / ATK / Scyrox）；其他厂商私有通道在解析器阶段自动忽略。
 - HID 读取目前只有 Windows 实现；其他平台能编译，鼠标插件会报告没有通道。
 - **温度来源边界**：系统温度读取 ACPI thermal zone（主板/机箱级读数），文案写「系统 59°」不冒充 CPU 封装温度；GPU 核心温度/功耗/风扇走用户态 `nvml.dll`（NVIDIA）与 `atiadlxx.dll`（AMD），免驱动免管理员，读不到的显卡不编造数字。
 - **磁盘主卡只统计系统盘**（`%SystemDrive%`，通常 C:），点击卡片进详情页可查看所有固定分区余量与 NVMe/SATA 硬盘温度。

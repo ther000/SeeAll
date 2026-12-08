@@ -78,6 +78,9 @@ type App struct {
 	OnPowerPlan    func() string
 	OnSetPowerPlan func(string) error
 	OnOpenSSH      func(target string) error
+	OnDockerAction func(pipePath, containerID, action string) error
+	OnUnloadAI     func(endpoint, model string) error
+	OnResetTraffic func()
 	OnHide         func()
 
 	// detailTarget selects the drill-down detail page ("reading:<id>",

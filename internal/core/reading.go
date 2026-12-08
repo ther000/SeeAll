@@ -316,6 +316,14 @@ type Snapshot struct {
 	Peripherals []Peripheral
 	// Servers lists remote Linux hosts monitored by the servers plugin.
 	Servers []Server
+	// Containers lists local Docker containers when Docker is active.
+	Containers []Container
+	// AIModels lists locally loaded inference models (Ollama / LM Studio).
+	AIModels []AIModel
+	// DailyTraffic holds today's accumulated local network download/upload bytes.
+	DailyRxBytes    float64
+	DailyTxBytes    float64
+	HasDailyTraffic bool
 	// Err is the last poll's failure, if it failed.
 	Err string
 }

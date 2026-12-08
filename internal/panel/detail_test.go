@@ -657,3 +657,88 @@ func TestNetworkPortFilterAndServerSSHLauncher(t *testing.T) {
 		t.Fatalf("OnOpenSSH called with %q, want prod-alias", launchedSSH)
 	}
 }
+
+func TestDockerAIDetailAndDailyTrafficCard(t *testing.T) {
+	h := app.NewHost(t.TempDir())
+	if err := h.Load(); err != nil {
+		t.Fatal(err)
+	}
+	h.Stop()
+
+	h.Inject("system", core.Snapshot{
+		Status: core.StatusOK,
+		Readings: []core.Reading{
+			{ID: "net", Label: "网络", Value: 2048, Text: "2 KB/s", Badge: "Wi-Fi"},
+		},
+		DailyRxBytes:    1.5 * 1024 * 1024 * 1024,
+		DailyTxBytes:    256 * 1024 * 1024,
+		HasDailyTraffic: true,
+	})
+	h.Inject("docker", core.Snapshot{
+		Status:  core.StatusOK,
+		Primary: "containers",
+		Readings: []core.Reading{
+			{ID: "containers", Label: "容器", Value: 50, Text: "1/2", Severity: core.SeverityOK},
+		},
+		Containers: []core.Container{
+			{ID: "abcdef123456", Name: "postgres", Image: "postgres:16", State: "running", Status: "Up 2h", Ports: ":5432"},
+			{ID: "123456abcdef", Name: "redis", Image: "redis:7", State: "exited", Status: "Exited (0) 1h ago"},
+		},
+	})
+	h.Inject("ai", core.Snapshot{
+		Status:  core.StatusOK,
+		Primary: "models",
+		Readings: []core.Reading{
+			{ID: "models", Label: "模型", Value: 8 * 1024 * 1024 * 1024, Unit: core.UnitBytes, Severity: core.SeverityOK},
+		},
+		AIModels: []core.AIModel{
+			{Engine: "Ollama", Endpoint: "http://127.0.0.1:11434", Name: "qwen2.5:14b", SizeBytes: 9 << 30, VRAMBytes: 8 << 30, ParamSize: "14B", Quant: "Q4_K_M", CanUnload: true},
+		},
+	})
+
+	p := New(h)
+	size := Fit(1920, 1040, 1.5)
+	p.SetSize(size)
+
+	// 1. Daily traffic card & reset callback on network detail page.
+	resetCalls := 0
+	p.OnResetTraffic = func() { resetCalls++ }
+	p.OpenDetail("reading:net")
+	ttNet := ui.NewTester(p.View, size.Width, size.Height)
+	if !ttNet.HasText("今日累计流量") || !ttNet.HasText("1.5 GB") || !ttNet.HasText("256 MB") {
+		t.Errorf("network detail missing daily traffic; texts=%v", ttNet.Texts())
+	}
+	if err := ttNet.Click("清零今日流量"); err != nil {
+		t.Fatalf("failed to click reset traffic: %v", err)
+	}
+	if resetCalls != 1 {
+		t.Fatalf("OnResetTraffic calls = %d, want 1", resetCalls)
+	}
+
+	// 2. Docker detail view renders containers cleanly.
+	p.OpenDetail("device:docker")
+	ttDocker := ui.NewTester(p.View, size.Width, size.Height)
+	for _, want := range []string{"postgres", "redis", "postgres:16", ":5432"} {
+		if !ttDocker.HasText(want) {
+			t.Errorf("docker detail missing %q; texts=%v", want, ttDocker.Texts())
+		}
+	}
+
+	// 3. Local AI detail view renders model VRAM and unloads on click.
+	unloadedEndpoint, unloadedModel := "", ""
+	p.OnUnloadAI = func(ep, model string) error {
+		unloadedEndpoint, unloadedModel = ep, model
+		return nil
+	}
+	p.OpenDetail("device:ai")
+	ttAI := ui.NewTester(p.View, size.Width, size.Height)
+	if !ttAI.HasText("qwen2.5:14b") {
+		t.Errorf("ai detail missing model name; texts=%v", ttAI.Texts())
+	}
+	if err := ttAI.Click("卸载模型 qwen2.5:14b"); err != nil {
+		t.Fatalf("failed to click unload AI model: %v", err)
+	}
+	if unloadedEndpoint != "http://127.0.0.1:11434" || unloadedModel != "qwen2.5:14b" {
+		t.Fatalf("OnUnloadAI = (%q, %q)", unloadedEndpoint, unloadedModel)
+	}
+}

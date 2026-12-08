@@ -174,6 +174,7 @@ func (h *Host) start(p plugin.Plugin, name string, values map[string]string) *In
 		settings.Load(values)
 	}
 	env := plugin.NewEnv(m.ID, m, settings)
+	env.SetDataDir(filepath.Dir(h.storePath))
 	in := &Instance{ID: m.ID, PluginID: m.ID, Name: name, Env: env, history: map[string]*core.Ring{}}
 	env.SetLog(h.Logf)
 	env.SetPublishHook(h.storeSnapshot)
@@ -251,6 +252,36 @@ func (h *Host) SetPanelState(visible, mini bool) {
 		}
 		if v, ok := in.monitor.(visibilityAware); ok {
 			v.SetVisible(fullVisible)
+		}
+	}
+}
+
+// resumeAware is an optional hook a plugin instance may implement to recover
+// cleanly after the host machine wakes from sleep or Modern Standby.
+type resumeAware interface {
+	OnResume()
+}
+
+// NotifyResume tells every resume-aware plugin that the machine just woke from
+// sleep so stale sockets, deltas, and caches recover immediately.
+func (h *Host) NotifyResume() {
+	for _, in := range h.Instances() {
+		if r, ok := in.monitor.(resumeAware); ok {
+			go r.OnResume()
+		}
+	}
+}
+
+type trafficResetter interface {
+	ResetDailyTraffic()
+}
+
+// ResetDailyTraffic asks any plugin tracking daily traffic counters to zero
+// today's totals immediately.
+func (h *Host) ResetDailyTraffic() {
+	for _, in := range h.Instances() {
+		if tr, ok := in.monitor.(trafficResetter); ok {
+			go tr.ResetDailyTraffic()
 		}
 	}
 }

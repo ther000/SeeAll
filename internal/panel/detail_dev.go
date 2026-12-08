@@ -1,0 +1,253 @@
+package panel
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"seeall/internal/app"
+	"seeall/internal/core"
+)
+
+func (a *App) detailDockerBody(c *ui.Context, d dash, in *app.Instance, snap core.Snapshot) {
+	containers := snap.Containers
+	running, crashed := 0, 0
+	for _, ct := range containers {
+		if ct.State == "running" {
+			running++
+		}
+		if ct.State == "dead" || ct.State == "restarting" || (ct.State == "exited" && ct.HasExit && ct.ExitCode != 0) {
+			crashed++
+		}
+	}
+
+	ui.Scroll(c).Fill().Padding(12, dashGutter, dashBottom, dashGutter).Gap(14).Children(func() {
+		dashSurface(c, d).Padding(16).Gap(8).Children(func() {
+			ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
+				detailHeroValue(c, d, fmt.Sprintf("%d", running), fmt.Sprintf("/ %d 运行中", len(containers)), snap.Subtitle)
+				refreshBtn := ui.ButtonBase(c).Label("刷新容器列表").Shrink(0).Padding(4, 9).Radius(7)
+				if refreshBtn.Hovered() {
+					refreshBtn.Background(d.pill)
+				}
+				refreshBtn.Children(func() {
+					ui.Text(c, "刷新").FontSize(12).FontWeight(500).TextColor(d.Accent).NoWrap()
+				})
+				if refreshBtn.Clicked() {
+					a.Host.RefreshOne(in.ID)
+				}
+			})
+			if crashed > 0 {
+				ui.Text(c, fmt.Sprintf("%d 个容器异常退出或重启中", crashed)).FontSize(12).FontWeight(500).TextColor(d.Danger)
+			}
+		})
+
+		if len(containers) == 0 {
+			dashSurface(c, d).Padding(16).Children(func() {
+				ui.Text(c, "当前没有本机 Docker 容器").FontSize(12.5).TextColor(d.muted)
+			})
+			return
+		}
+
+		ui.Column(c).Shrink(0).Gap(6).Children(func() {
+			detailSectionLabel(c, d, fmt.Sprintf("容器列表（%d）", len(containers)))
+			dashSurface(c, d).Padding(4, 12).Children(func() {
+				for i, ct := range containers {
+					if i > 0 {
+						ui.Box(c).Shrink(0).Height(1).MarginX(4).Background(d.hairline)
+					}
+					a.dockerContainerRow(c, d, in, ct)
+				}
+			})
+		})
+	})
+}
+
+func (a *App) dockerContainerRow(c *ui.Context, d dash, in *app.Instance, ct core.Container) {
+	isRun := ct.State == "running"
+	isBad := ct.State == "dead" || ct.State == "restarting" || (ct.State == "exited" && ct.HasExit && ct.ExitCode != 0)
+	dotCol := d.muted
+	if isRun {
+		dotCol = d.mint
+	} else if isBad {
+		dotCol = d.Danger
+	}
+
+	row := ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(8).Padding(9, 4).Radius(7)
+	tip := ct.Image
+	if ct.Status != "" {
+		tip += " · " + ct.Status
+	}
+	if ct.Ports != "" {
+		tip += " · " + ct.Ports
+	}
+	row.Tooltip(tip)
+	hovered := row.Hovered()
+	if hovered {
+		row.Background(d.rowHover)
+	}
+	row.Children(func() {
+		ui.Box(c).Shrink(0).Size(7, 7).Radius(4).Background(dotCol)
+		ui.Column(c).Grow(1).Shrink(1).Basis(0).Gap(2).Children(func() {
+			ui.Text(c, ct.Name).FontSize(12.5).FontWeight(600).TextColor(d.Text).MaxLines(1)
+			sub := ct.Image
+			if ct.Ports != "" {
+				sub += " · " + ct.Ports
+			}
+			ui.Text(c, sub).FontSize(11).FontFeatures("tnum").TextColor(d.muted).MaxLines(1)
+		})
+		if hovered && a.OnDockerAction != nil {
+			pipePath := in.Settings().Get("pipe")
+			ui.Row(c).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
+				if isRun {
+					if dockerActionBtn(c, d, "重启容器 "+ct.Name, "重启", d.Accent).Clicked() {
+						a.runDockerAction(c, in.ID, pipePath, ct, "restart", "已重启 "+ct.Name)
+					}
+					if dockerActionBtn(c, d, "停止容器 "+ct.Name, "停止", d.Danger).Clicked() {
+						a.runDockerAction(c, in.ID, pipePath, ct, "stop", "已停止 "+ct.Name)
+					}
+				} else {
+					if dockerActionBtn(c, d, "启动容器 "+ct.Name, "启动", d.mintText).Clicked() {
+						a.runDockerAction(c, in.ID, pipePath, ct, "start", "已启动 "+ct.Name)
+					}
+				}
+			})
+		} else {
+			stCol := d.muted
+			if isBad {
+				stCol = d.Danger
+			} else if isRun {
+				stCol = d.secondary
+			}
+			statusText := ct.Status
+			if statusText == "" {
+				statusText = ct.State
+			}
+			ui.Text(c, statusText).FontSize(11.5).FontFeatures("tnum").TextColor(stCol).
+				MaxWidth(120).TextAlign(ui.End).MaxLines(1)
+		}
+	})
+}
+
+func dockerActionBtn(c *ui.Context, d dash, label, text string, col ui.Color) ui.Element {
+	btn := ui.ButtonBase(c).Label(label).Padding(2, 7).Radius(6).Background(col.Alpha(0.12)).Shrink(0)
+	if btn.Hovered() {
+		btn.Background(col.Alpha(0.20))
+	}
+	btn.Children(func() {
+		ui.Text(c, text).FontSize(11).FontWeight(600).TextColor(col).NoWrap()
+	})
+	return btn
+}
+
+func (a *App) runDockerAction(c *ui.Context, instID, pipePath string, ct core.Container, action, okToast string) {
+	if a.OnDockerAction == nil {
+		return
+	}
+	if err := a.OnDockerAction(pipePath, ct.ID, action); err != nil {
+		c.Toast(ct.Name + " 操作失败：" + err.Error())
+		return
+	}
+	c.Toast(okToast)
+	a.Host.RefreshOne(instID)
+}
+
+func (a *App) detailAIBody(c *ui.Context, d dash, in *app.Instance, snap core.Snapshot) {
+	models := snap.AIModels
+	var totalVRAM float64
+	for _, m := range models {
+		totalVRAM += m.VRAMBytes
+	}
+
+	ui.Scroll(c).Fill().Padding(12, dashGutter, dashBottom, dashGutter).Gap(14).Children(func() {
+		dashSurface(c, d).Padding(16).Gap(6).Children(func() {
+			ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
+				val, unit := "空闲", ""
+				if totalVRAM > 0 {
+					val, unit = splitUnit(core.FormatBytes(totalVRAM))
+				} else if len(models) > 0 {
+					val, unit = fmt.Sprintf("%d", len(models)), "个模型"
+				}
+				detailHeroValue(c, d, val, unit, snap.Subtitle)
+				refreshBtn := ui.ButtonBase(c).Label("刷新本地 AI").Shrink(0).Padding(4, 9).Radius(7)
+				if refreshBtn.Hovered() {
+					refreshBtn.Background(d.pill)
+				}
+				refreshBtn.Children(func() {
+					ui.Text(c, "刷新").FontSize(12).FontWeight(500).TextColor(d.Accent).NoWrap()
+				})
+				if refreshBtn.Clicked() {
+					a.Host.RefreshOne(in.ID)
+				}
+			})
+		})
+
+		if len(models) == 0 {
+			dashSurface(c, d).Padding(16).Children(func() {
+				ui.Text(c, "推理服务在线，当前没有驻留显存的模型").FontSize(12.5).TextColor(d.muted)
+			})
+			return
+		}
+
+		ui.Column(c).Shrink(0).Gap(6).Children(func() {
+			detailSectionLabel(c, d, fmt.Sprintf("已加载模型（%d）", len(models)))
+			dashSurface(c, d).Clip().Children(func() {
+				for i, m := range models {
+					if i > 0 {
+						ui.Box(c).Shrink(0).Height(1).MarginX(16).Background(d.hairline)
+					}
+					a.aiModelRow(c, d, in.ID, m)
+				}
+			})
+		})
+	})
+}
+
+func (a *App) aiModelRow(c *ui.Context, d dash, instID string, m core.AIModel) {
+	var meta []string
+	meta = append(meta, m.Engine)
+	if m.ParamSize != "" {
+		meta = append(meta, m.ParamSize)
+	}
+	if m.Quant != "" {
+		meta = append(meta, m.Quant)
+	}
+	if m.VRAMBytes > 0 {
+		meta = append(meta, "显存 "+core.FormatBytes(m.VRAMBytes))
+	}
+
+	ui.Column(c).Shrink(0).Padding(12, 16).Gap(7).Children(func() {
+		ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
+			ui.Column(c).Grow(1).Shrink(1).Basis(0).Gap(2).Children(func() {
+				ui.Text(c, m.Name).FontSize(13).FontWeight(600).TextColor(d.Text).MaxLines(1)
+				ui.Text(c, strings.Join(meta, " · ")).FontSize(11.5).FontFeatures("tnum").
+					TextColor(d.muted).MaxLines(1)
+			})
+			if m.CanUnload && a.OnUnloadAI != nil {
+				btn := ui.ButtonBase(c).Label("卸载模型 "+m.Name).
+					Tooltip("从显存卸载 "+m.Name+"（keep_alive=0）").
+					Padding(4, 9).Radius(7).Background(d.Danger.Alpha(0.12)).Shrink(0)
+				if btn.Hovered() {
+					btn.Background(d.Danger.Alpha(0.20))
+				}
+				btn.Children(func() {
+					ui.Text(c, "卸载").FontSize(11.5).FontWeight(600).TextColor(d.Danger).NoWrap()
+				})
+				if btn.Clicked() {
+					if err := a.OnUnloadAI(m.Endpoint, m.Name); err != nil {
+						c.Toast("卸载失败：" + err.Error())
+					} else {
+						c.Toast("已卸载 " + m.Name)
+						a.Host.RefreshOne(instID)
+					}
+				}
+			}
+		})
+		if m.SizeBytes > 0 && m.VRAMBytes > 0 {
+			gpuPct := clamp01(m.VRAMBytes / m.SizeBytes)
+			ui.Box(c).Shrink(0).Height(6).Draw(func(pt *ui.Painter, rect ui.Rect) {
+				drawBar(pt, rect, d.track, gpuPct, d.Accent)
+			})
+		}
+	})
+}
