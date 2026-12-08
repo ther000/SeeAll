@@ -1141,12 +1141,14 @@ func (s *state) toggleTrayMenu() {
 			s.closeTrayMenu()
 		},
 	}
+	menuH := s.panel.TrayMenuHeight()
 	menu = mygo.NewFlyout(mygo.FlyoutOptions{
 		Tray:      s.tray,
-		Placement: mygo.PlacementTopEnd,
-		Gap:       8,
+		Placement: mygo.PlacementRightEnd,
+		Gap:       6,
 		Width:     panel.TrayMenuWidth,
-		Height:    s.panel.TrayMenuHeight(),
+		Height:    menuH,
+		Hidden:    true,
 		Focusable: true,
 		Shadow:    true,
 		Vibrancy:  mygo.VibrancyAcrylic,
@@ -1155,12 +1157,53 @@ func (s *state) toggleTrayMenu() {
 	if !s.panel.Acrylic {
 		menu.SetVibrancy(mygo.VibrancyNone)
 	}
+	d := s.display()
+	x, y := trayMenuPos(s.tray.Bounds(), s.dockArea(d), panel.TrayMenuWidth, menuH)
+	menu.SetPosition(x, y)
+	menu.Show()
+	menu.Focus()
 	menu.OnClose(func(*mygo.CloseEvent) {
 		if s.trayMenu == menu {
 			s.trayMenu = nil
 		}
 	})
 	s.trayMenu = menu
+}
+
+// trayMenuPos places the custom tray menu to the right of the tray icon
+// without flipping to its left; when the icon sits near the screen's right
+// edge, the menu clamps flush against the work area's right edge.
+func trayMenuPos(anchor, area mygo.Rectangle, w, h int) (int, int) {
+	if anchor.Width <= 0 || anchor.Height <= 0 {
+		return tray.Dock(area, w, h)
+	}
+	const gap = 6
+	x := anchor.X + anchor.Width + gap
+	if maxX := area.X + area.Width - w; x > maxX {
+		x = maxX
+	}
+	if x < area.X {
+		x = area.X
+	}
+	var y int
+	switch {
+	case anchor.Y+anchor.Height <= area.Y:
+		// Top taskbar: open directly below it.
+		y = area.Y
+	case anchor.Y >= area.Y+area.Height:
+		// Bottom taskbar: sit directly above it.
+		y = area.Y + area.Height - h
+	default:
+		// Tray overflow flyout inside the work area: bottom-align with the icon.
+		y = anchor.Y + anchor.Height - h
+	}
+	if maxY := area.Y + area.Height - h; y > maxY {
+		y = maxY
+	}
+	if y < area.Y {
+		y = area.Y
+	}
+	return x, y
 }
 
 func (s *state) awakeTooltipLine() string {

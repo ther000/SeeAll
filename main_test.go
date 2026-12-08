@@ -391,3 +391,33 @@ func TestBuildMenuItemsStructureAndActions(t *testing.T) {
 		t.Errorf("quit item = %+v, want Label=退出 SeeAll with RoleQuit", quitItem)
 	}
 }
+
+func TestTrayMenuPosPlacesRightOfAnchor(t *testing.T) {
+	area := mygo.Rectangle{X: 8, Y: 8, Width: 1264, Height: 700}
+	const w, h = 264, 460
+
+	// 1. Plenty of room on the right -> sits directly to the right of the icon.
+	anchor := mygo.Rectangle{X: 800, Y: 720, Width: 24, Height: 24}
+	x, y := trayMenuPos(anchor, area, w, h)
+	if x != 830 || y != area.Y+area.Height-h {
+		t.Errorf("open right: got (%d, %d), want (830, %d)", x, y, area.Y+area.Height-h)
+	}
+
+	// 2. Near right edge -> clamps flush to right edge instead of flipping left of anchor.
+	nearRight := mygo.Rectangle{X: 1120, Y: 720, Width: 24, Height: 24}
+	x, y = trayMenuPos(nearRight, area, w, h)
+	wantX := area.X + area.Width - w
+	if x != wantX {
+		t.Errorf("near right edge: x = %d, want %d (clamped right, not flipped left)", x, wantX)
+	}
+	if y != area.Y+area.Height-h {
+		t.Errorf("near right edge: y = %d, want %d", y, area.Y+area.Height-h)
+	}
+
+	// 3. Top taskbar -> sits at top of work area, right of anchor.
+	topBar := mygo.Rectangle{X: 800, Y: 0, Width: 24, Height: 8}
+	x, y = trayMenuPos(topBar, area, w, h)
+	if x != 830 || y != area.Y {
+		t.Errorf("top taskbar: got (%d, %d), want (830, %d)", x, y, area.Y)
+	}
+}
