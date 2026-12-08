@@ -748,3 +748,101 @@ func (c *closingRunner) Close() {
 		c.onClose()
 	}
 }
+
+func TestSSHConfigProxyJumpResolutionAndCycleGuard(t *testing.T) {
+	cfgText := strings.Join([]string{
+		"Host bastion",
+		"  HostName 198.51.100.1",
+		"  User jumpuser",
+		"  Port 2222",
+		"",
+		"Host mid",
+		"  HostName 10.0.1.2",
+		"  User ops",
+		"  ProxyJump bastion",
+		"",
+		"Host prod",
+		"  HostName 10.0.2.9",
+		"  User deploy",
+		"  ProxyJump mid",
+		"",
+		"Host direct",
+		"  HostName 10.0.3.4",
+		"  ProxyJump none",
+		"",
+		"Host loopA",
+		"  HostName 10.0.9.1",
+		"  ProxyJump loopB",
+		"",
+		"Host loopB",
+		"  HostName 10.0.9.2",
+		"  ProxyJump loopA",
+	}, "\n")
+	cfg := ParseSSHConfig(bufio.NewScanner(strings.NewReader(cfgText)), "/home/dev", "", 0)
+
+	prod := cfg.Resolve(ParseTargets("prod")[0], "local")
+	if len(prod.ProxyJumps) != 2 {
+		t.Fatalf("prod ProxyJumps = %+v, want 2 flattened hops", prod.ProxyJumps)
+	}
+	if prod.ProxyJumps[0].Addr() != "198.51.100.1:2222" || prod.ProxyJumps[0].User != "jumpuser" {
+		t.Errorf("first hop = %+v, want jumpuser@198.51.100.1:2222", prod.ProxyJumps[0])
+	}
+	if prod.ProxyJumps[1].Addr() != "10.0.1.2:22" || prod.ProxyJumps[1].User != "ops" {
+		t.Errorf("second hop = %+v, want ops@10.0.1.2:22", prod.ProxyJumps[1])
+	}
+
+	direct := cfg.Resolve(ParseTargets("direct")[0], "local")
+	if len(direct.ProxyJumps) != 0 {
+		t.Errorf("ProxyJump none should yield 0 hops, got %+v", direct.ProxyJumps)
+	}
+
+	// Cycle guard must terminate and avoid infinite recursion.
+	loopA := cfg.Resolve(ParseTargets("loopA")[0], "local")
+	if len(loopA.ProxyJumps) != 1 || loopA.ProxyJumps[0].Alias != "loopB" {
+		t.Errorf("cyclic ProxyJump = %+v, want single loopB hop", loopA.ProxyJumps)
+	}
+}
+
+func TestEncryptedKeyReportsActionableError(t *testing.T) {
+	dir := t.TempDir()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("ed25519: %v", err)
+	}
+	block, err := ssh.MarshalPrivateKeyWithPassphrase(priv, "", []byte("secret-pass"))
+	if err != nil {
+		t.Fatalf("MarshalPrivateKeyWithPassphrase: %v", err)
+	}
+	encPath := filepath.Join(dir, "id_ed25519_enc")
+	if err := os.WriteFile(encPath, pem.EncodeToMemory(block), 0o600); err != nil {
+		t.Fatalf("write encrypted key: %v", err)
+	}
+
+	var logs []string
+	tr := newSSHTransport("", encPath, func(format string, args ...any) {
+		logs = append(logs, fmt.Sprintf(format, args...))
+	})
+	tr.dialAgent = func() (io.ReadWriteCloser, error) {
+		return nil, errors.New("agent unavailable")
+	}
+
+	authMethod, cleanup := tr.buildAuthMethod(context.Background(), Target{Host: "127.0.0.1", Port: 22, User: "root"})
+	defer cleanup()
+
+	// Exercise the PublicKeysCallback by dialing a mock server (or triggering handshake).
+	srv := startMockSSHServer(t, nil, nil, func(string, int32) string { return "" })
+	_ = authMethod
+	host, portStr, _ := net.SplitHostPort(srv.ln.Addr().String())
+	var port int
+	fmt.Sscanf(portStr, "%d", &port)
+	_, _, runErr := tr.Run(context.Background(), Target{Name: "enc", Host: host, Port: port, User: "root"}, probeCommand)
+	if !errors.Is(runErr, errEncryptedKey) {
+		t.Fatalf("expected errEncryptedKey, got %v", runErr)
+	}
+	if got := formatSSHError(runErr); got != "私钥已加密(需ssh-add)" {
+		t.Errorf("formatSSHError = %q, want 私钥已加密(需ssh-add)", got)
+	}
+	if !strings.Contains(strings.Join(logs, "\n"), "ssh-add") {
+		t.Errorf("expected actionable ssh-add log message, got %v", logs)
+	}
+}

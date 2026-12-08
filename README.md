@@ -19,9 +19,9 @@
 | --- | --- | --- |
 | 鼠标 | 雷柏 2.4G 广播与罗技 HID++ 2.0（Unifying / Bolt / Lightspeed）无线鼠标的电量、连接方式、DPI，接收器自动识别、设备名取自它的产品字符串 | 雷柏已真机验证，罗技协议已单测验证 |
 | 蓝牙 | Windows 标准蓝牙外设（耳机、蓝牙键鼠、手柄等）的电量，走 Win32 PnP 属性无驱动读取；未连接时不占卡片位 | 可用（连接时自动出现，多台设备按最低电量置顶、悬停看全量） |
-| 本机 | CPU 占用与频率、内存、电池（电量、健康度、实时充放电功率与循环次数）、网络速率/出口类型/内网 IP/系统代理态、GPU 占用/显存/NVIDIA 真实核心温度与功耗风扇、系统温度与 NVMe 硬盘复合温度、系统盘剩余空间与全盘实时读写速率、开机时长、高占用进程，以及左上角**天气**；显卡可在设置里挑 | 可用（PDH + 用户态 `nvml.dll` + 存储温度 IOCTL + 电池 IOCTL + Toolhelp32 + Open-Meteo） |
-| 服务器 | 通过 SSH 免装 Agent 监控远端 Linux 服务器（VPS / NAS / Docker 宿主机）的 CPU、Load 1/5/15、内存/Swap、磁盘挂载点与网卡实时吞吐；复用 `~/.ssh/config`、本地私钥与 Windows OpenSSH Agent，默认留空不占卡片位，失联或爆负载自动触发托盘标红接管 | 可用（在设置页填写服务器别名或 `user@IP` 即可启用） |
-| 服务 | 常用 HTTP(S) 网址与本地 TCP 端口（如 NAS、本地 Ollama）的在线率与延迟；默认留空不占卡片位，任一服务不可达时触发托盘圆环标红接管 | 可用（在设置页填写探活目标即可启用） |
+| 本机 | CPU 占用与频率、内存、电池（电量、健康度、实时充放电功率与循环次数）、网络速率/出口类型/内网 IP/系统代理态、GPU 占用/显存/NVIDIA（NVML）与 AMD（ADL2）真实核心温度功耗风扇、系统温度与 NVMe 硬盘复合温度、系统盘剩余空间与全盘实时读写速率、开机时长、高占用进程，以及左上角**天气**；显卡可在设置里挑 | 可用（PDH + 用户态 `nvml.dll` / `atiadlxx.dll` + 存储温度 IOCTL + 电池 IOCTL + NtQuerySystemInformation + Open-Meteo） |
+| 服务器 | 通过 SSH 免装 Agent 监控远端 Linux 服务器（VPS / NAS / Docker 宿主机）的 CPU、Load 1/5/15、内存/Swap、磁盘挂载点与网卡实时吞吐；复用 `~/.ssh/config`（含 `ProxyJump` 跳板机）、本地私钥与 Windows OpenSSH Agent，详情页支持一键打开终端连 SSH，默认留空不占卡片位，失联或爆负载自动触发托盘标红接管 | 可用（在设置页填写服务器别名或 `user@IP` 即可启用） |
+| 服务 | 常用 HTTP(S) 网址与本地 TCP 端口（如 NAS、本地 Ollama）的在线率与延迟，支持可选跳过自签名证书校验与详情页一键浏览器打开；默认留空不占卡片位，任一服务不可达时触发托盘圆环标红接管 | 可用（在设置页填写探活目标即可启用） |
 
 ## 用法
 
@@ -36,7 +36,7 @@ go build -o seeall.exe .  # 快速编译（带控制台，会自动隐藏）
 | 文件 | 用途 |
 | --- | --- |
 | `build/windows-amd64/SeeAll.exe` | 双击即用，免安装 |
-| `build/windows-amd64/SeeAll Setup 1.0.1 amd64.exe` | 安装包：开始菜单、卸载项、开机自启 |
+| `build/windows-amd64/SeeAll Setup 1.1.0 amd64.exe` | 安装包：开始菜单、卸载项、开机自启 |
 
 > **关于终端窗口**：`go build` 默认产出控制台程序，双击会带一个黑窗口。
 > SeeAll 启动时会把**只属于自己的**那个控制台藏起来（`internal/console`）；
@@ -62,7 +62,7 @@ go build -o seeall.exe .  # 快速编译（带控制台，会自动隐藏）
 - 设置里的「全局快捷键」可在 `Alt+Shift+S`、`Ctrl+Alt+S`、`Alt+Space`、`Ctrl+Shift+M` 与「禁用」间切换，避免与其他软件撞键。
 - 面板不发系统通知：电量低这类事情自己看面板或托盘圆环，别在右下角再弹一个。
 
-快捷键：`Alt+Shift+S`（可在设置中修改）全局显示/隐藏面板，`Ctrl+P` 固定/取消固定面板，`Ctrl+M` 切换迷你悬浮条，`Ctrl+R` 或 `F5` 刷新全部，`Esc` 收起面板。
+快捷键：`Alt+Shift+S`（可在设置中修改）全局显示/隐藏面板，`Ctrl+P` 固定/取消固定面板，`Ctrl+M` 切换迷你悬浮条，`Ctrl+R` 或 `F5` 刷新全部，`Esc` 从设置页/详情页逐级返回主面板、在主面板收起窗口。
 
 ## 面板
 
@@ -126,9 +126,11 @@ internal/console/           藏掉自定义的控制台窗口（只有 Windows �
 internal/core/              读数模型：Reading / Snapshot / Fact / Process / Severity / 环形历史 / 单位格式化
 internal/plugin/            插件契约：Plugin / Instance / Manifest / Env / Settings
 internal/hid/               Windows HID 枚举与只读接收（无 cgo）；其他平台是空实现
-internal/plugins/mouse/     雷柏 2.4G 协议（frame.go 里有逐字节的帧格式）
+internal/plugins/mouse/     雷柏 2.4G 与罗技 HID++ 2.0 无线鼠标电量与 DPI（frame.go / logitech.go）
 internal/plugins/bluetooth/ Windows 标准蓝牙设备电量（setupapi PnP 属性，无 cgo）
-internal/plugins/system/    CPU / 内存 / 电池 / 网络 / 磁盘 / 温度 / GPU / 进程 / 开机时长（Windows 采样分文件）
+internal/plugins/system/    CPU / 内存 / 电池 / 网络排障 / 磁盘 / 温度 / GPU（NVML + ADL2）/ 进程 / 电源模式
+internal/plugins/servers/   SSH 免装 Agent 远端 Linux 服务器监控（复用 ~/.ssh/config 与 ProxyJump）
+internal/plugins/services/  HTTP(S) 与 TCP 端口服务探活（支持自签名 HTTPS）
 internal/weather/           IP 定位 + Open-Meteo：机器所在城市的温度与天气码
 internal/awake/             保持屏幕常亮（SetThreadExecutionState，一条锁定的线程）
 internal/app/               宿主：设置落盘、实例生命周期、快照与历史
@@ -180,10 +182,10 @@ go test ./...
 ## 已知边界
 
 - **雷柏接收器没有读回通道**：除状态帧里的 DPI，写进去的参数没法确认。SeeAll 这一版只读不写，不显示任何「你以为写进去了」的状态。
-- **只读这一套 HID 协议**：接收器自动识别的是 usage page `0xFF00` / usage `0x0002` 那个 collection，说的是别的协议的鼠标（比如各家厂商的私有驱动通道）没有这个 collection，面板上就没有它。
+- **支持的鼠标 HID 协议**：自动识别雷柏 2.4G 广播通道（usage page `0xFF00` / usage `0x0002`）以及罗技 HID++ 2.0（`0x046D`，Unifying / Bolt / Lightspeed）；其他厂商私有通道在解析器阶段自动忽略。
 - HID 读取目前只有 Windows 实现；其他平台能编译，鼠标插件会报告没有通道。
-- **温度只有 ACPI thermal zone**：那是机箱/主板级的读数，所以文案写「系统 59°」，不冒充 CPU 封装温度；GPU 温度 Windows 没有通用 API，读不到就不往 GPU 卡的说明行里写，也不编一个数字。
-- **磁盘只统计系统盘**（`%SystemDrive%`，通常 C:），不是所有卷求和——本机那张「可用空间」卡问的就是这个盘。
+- **温度来源边界**：系统温度读取 ACPI thermal zone（主板/机箱级读数），文案写「系统 59°」不冒充 CPU 封装温度；GPU 核心温度/功耗/风扇走用户态 `nvml.dll`（NVIDIA）与 `atiadlxx.dll`（AMD），免驱动免管理员，读不到的显卡不编造数字。
+- **磁盘主卡只统计系统盘**（`%SystemDrive%`，通常 C:），点击卡片进详情页可查看所有固定分区余量与 NVMe/SATA 硬盘温度。
 
 ## 许可
 

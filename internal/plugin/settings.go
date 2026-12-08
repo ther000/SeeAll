@@ -39,6 +39,9 @@ type Setting struct {
 	// running machine knows: the graphics cards it has. It is asked on every
 	// frame the settings are built, so it must be cheap or cache its answer.
 	OptionsFor func() []Option
+	// Wide renders a text field on its own full-width row below the label so
+	// multi-entry lists (servers, URLs, file paths) stay readable while editing.
+	Wide bool
 }
 
 // Settings is one instance's values: the defaults of its manifest's

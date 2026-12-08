@@ -247,6 +247,7 @@ func netReading(m metrics) core.Reading {
 		// The number is the download rate, which is what a chart of this card
 		// plots; the words say it in the unit people read rates in.
 		Value: m.NetRxRate, Unit: core.UnitBytes, Text: rateText(m.NetRxRate),
+		SecondaryValue: m.NetTxRate, HasSecondary: true,
 		Severity: core.SeverityNone,
 		Badge:    badge,
 		Detail:   "上传 " + rateText(m.NetTxRate),

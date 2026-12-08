@@ -120,6 +120,7 @@ func (in *instance) SetPanelState(visible, mini bool) {
 		default:
 		}
 	}
+	in.wakeSky()
 }
 
 func (in *instance) sampleInterval() time.Duration {

@@ -2,6 +2,9 @@ package main
 
 import (
 	"image/color"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 
 	"seeall/internal/app"
@@ -192,5 +195,57 @@ func TestNormalizeTrayStateDeduplicatesFractionalLevels(t *testing.T) {
 	offB := normalizeTrayState(tray.State{Level: 0, Offline: true, Dark: true})
 	if offA != offB || offA.Level != -1 {
 		t.Fatalf("offline states normalized to %+v vs %+v, want identical Level=-1", offA, offB)
+	}
+}
+
+func TestRotateLogIfNeeded(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "seeall.log")
+	oldPath := logPath + ".old"
+
+	// Below threshold: must stay in place.
+	if err := os.WriteFile(logPath, make([]byte, 100), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rotateLogIfNeeded(logPath, 200)
+	if _, err := os.Stat(logPath); err != nil {
+		t.Fatalf("small log was unexpectedly rotated: %v", err)
+	}
+	if _, err := os.Stat(oldPath); !os.IsNotExist(err) {
+		t.Fatalf("unexpected .old file created for small log")
+	}
+
+	// At/above threshold: moves to .old and replaces previous .old.
+	if err := os.WriteFile(oldPath, []byte("ancient"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	big := make([]byte, 256)
+	big[0] = 'X'
+	if err := os.WriteFile(logPath, big, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rotateLogIfNeeded(logPath, 200)
+	if _, err := os.Stat(logPath); !os.IsNotExist(err) {
+		t.Fatalf("oversized log still exists after rotation")
+	}
+	got, err := os.ReadFile(oldPath)
+	if err != nil || len(got) != 256 || got[0] != 'X' {
+		t.Fatalf("rotated .old content mismatch: err=%v len=%d", err, len(got))
+	}
+}
+
+func TestSanitizeSSHTargetOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("windows-only helper")
+	}
+	for _, good := range []string{"prod", "root@10.0.0.5", "admin@nas.local:2222"} {
+		if got, err := sanitizeSSHTarget(good); err != nil || got != good {
+			t.Errorf("sanitizeSSHTarget(%q) = (%q, %v), want valid", good, got, err)
+		}
+	}
+	for _, bad := range []string{"", "   ", "-oProxyCommand=calc", "host; calc", "root@host && whoami"} {
+		if _, err := sanitizeSSHTarget(bad); err == nil {
+			t.Errorf("sanitizeSSHTarget(%q) unexpectedly accepted", bad)
+		}
 	}
 }

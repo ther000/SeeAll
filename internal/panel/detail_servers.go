@@ -74,22 +74,44 @@ func (a *App) detailServersBody(c *ui.Context, d dash, in *app.Instance, snap co
 					ui.Text(c, srv.Name).FontSize(13).FontWeight(600).TextColor(d.secondary).
 						Grow(1).Shrink(1).Basis(0).MaxLines(1)
 				})
-				refreshBtn := ui.ButtonBase(c).Label("刷新服务器 " + srv.Name).
-					Shrink(0).Padding(3, 8).Radius(7)
-				if refreshBtn.Hovered() {
-					refreshBtn.Background(d.pill)
-				}
-				refreshBtn.Children(func() {
-					lbl := "刷新"
-					if !srv.Online {
-						lbl = "立即重连"
+				ui.Row(c).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
+					sshTarget := srv.Target
+					if sshTarget == "" {
+						sshTarget = srv.Addr
 					}
-					ui.Text(c, lbl).FontSize(12).FontWeight(500).TextColor(d.Accent).NoWrap()
+					if sshTarget != "" && a.OnOpenSSH != nil {
+						sshBtn := ui.ButtonBase(c).Label("打开终端 " + srv.Name).
+							Tooltip("在终端中运行 ssh " + sshTarget).
+							Shrink(0).Padding(3, 8).Radius(7)
+						if sshBtn.Hovered() {
+							sshBtn.Background(d.pill)
+						}
+						sshBtn.Children(func() {
+							ui.Text(c, "终端").FontSize(12).FontWeight(500).TextColor(d.secondary).NoWrap()
+						})
+						if sshBtn.Clicked() {
+							if err := a.OnOpenSSH(sshTarget); err != nil {
+								c.Toast("打不开终端：" + err.Error())
+							}
+						}
+					}
+					refreshBtn := ui.ButtonBase(c).Label("刷新服务器 " + srv.Name).
+						Shrink(0).Padding(3, 8).Radius(7)
+					if refreshBtn.Hovered() {
+						refreshBtn.Background(d.pill)
+					}
+					refreshBtn.Children(func() {
+						lbl := "刷新"
+						if !srv.Online {
+							lbl = "立即重连"
+						}
+						ui.Text(c, lbl).FontSize(12).FontWeight(500).TextColor(d.Accent).NoWrap()
+					})
+					if refreshBtn.Clicked() {
+						a.Host.RefreshOne(in.ID)
+						c.Toast("正在刷新 " + srv.Name)
+					}
 				})
-				if refreshBtn.Clicked() {
-					a.Host.RefreshOne(in.ID)
-					c.Toast("正在刷新 " + srv.Name)
-				}
 			})
 
 			if !srv.Online {

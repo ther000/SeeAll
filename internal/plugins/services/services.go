@@ -8,6 +8,7 @@ package services
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -62,6 +63,14 @@ func Manifest() plugin.Manifest {
 				Default:     "",
 				Placeholder: "IP:端口 或 https://...",
 				Description: "逗号或空格隔开，支持 名称=地址，留空停用",
+				Wide:        true,
+			},
+			{
+				Key:         "insecure",
+				Label:       "跳过证书校验",
+				Type:        plugin.SettingBool,
+				Default:     "false",
+				Description: "允许自签名 HTTPS（NAS / 路由器 / 内网服务）",
 			},
 		},
 	}
@@ -76,8 +85,7 @@ func (Plugin) Manifest() plugin.Manifest { return Manifest() }
 // New implements plugin.Plugin.
 func (Plugin) New(env *plugin.Env) plugin.Instance {
 	return &instance{
-		env:   env,
-		probe: probeTarget,
+		env: env,
 	}
 }
 
@@ -220,13 +228,21 @@ func (in *instance) runOnce(parent context.Context) bool {
 	ctx, cancel := context.WithTimeout(parent, probeTimeout+500*time.Millisecond)
 	defer cancel()
 
+	insecure := in.env.Settings().Bool("insecure", false)
+	probeFn := in.probe
+	if probeFn == nil {
+		probeFn = func(c context.Context, t Target) Result {
+			return probeTargetWithTLS(c, t, insecure)
+		}
+	}
+
 	results := make([]Result, len(targets))
 	var wg sync.WaitGroup
 	for i, tgt := range targets {
 		wg.Add(1)
 		go func(idx int, t Target) {
 			defer wg.Done()
-			results[idx] = in.probe(ctx, t)
+			results[idx] = probeFn(ctx, t)
 		}(i, tgt)
 	}
 	wg.Wait()
@@ -332,7 +348,19 @@ var probeHTTPClient = &http.Client{
 	},
 }
 
+var probeInsecureHTTPClient = &http.Client{
+	Timeout: probeTimeout,
+	Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+	},
+	CheckRedirect: probeHTTPClient.CheckRedirect,
+}
+
 func probeTarget(ctx context.Context, t Target) Result {
+	return probeTargetWithTLS(ctx, t, false)
+}
+
+func probeTargetWithTLS(ctx context.Context, t Target, insecureSkipVerify bool) Result {
 	start := time.Now()
 	if t.IsTCP {
 		dialer := net.Dialer{Timeout: probeTimeout}
@@ -346,6 +374,9 @@ func probeTarget(ctx context.Context, t Target) Result {
 	}
 
 	client := probeHTTPClient
+	if insecureSkipVerify {
+		client = probeInsecureHTTPClient
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodHead, t.Addr, nil)
 	if err != nil {
 		return Result{Target: t, OK: false, RTTMs: -1, Status: "无效地址"}
@@ -471,6 +502,7 @@ func snapshotFor(results []Result, at time.Time) core.Snapshot {
 			ID:       fmt.Sprintf("svc_%d", i),
 			Label:    r.Target.Name,
 			Text:     val,
+			Detail:   r.Target.Addr,
 			Severity: rSev,
 			At:       at,
 		})

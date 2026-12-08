@@ -144,7 +144,17 @@ func miniMetrics(d dash, preset string, snap core.Snapshot, devices []*app.Insta
 				color:    d.Accent,
 				valColor: d.Text,
 			})
-			if up := miniUploadToken(r); up != "" {
+			if r.HasSecondary {
+				upText := miniRate(core.Reading{Value: r.SecondaryValue})
+				upTip := "上传 " + core.FormatBytes(r.SecondaryValue) + "/s"
+				out = append(out, miniMetric{
+					icon:     iconNet,
+					value:    "↑" + upText,
+					tooltip:  upTip,
+					color:    d.muted,
+					valColor: d.Text,
+				})
+			} else if up := miniUploadToken(r); up != "" {
 				out = append(out, miniMetric{
 					icon:     iconNet,
 					value:    "↑" + up,

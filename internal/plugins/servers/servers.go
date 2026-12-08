@@ -46,6 +46,7 @@ func Manifest() plugin.Manifest {
 				Default:     "",
 				Placeholder: "别名 或 user@IP",
 				Description: "复用 ~/.ssh/config，逗号隔开，支持 名称=目标",
+				Wide:        true,
 			},
 			{
 				Key:         "key",
@@ -54,6 +55,7 @@ func Manifest() plugin.Manifest {
 				Default:     "",
 				Placeholder: "自动探测",
 				Description: "可选私钥路径，未在 ssh/config 指定时生效",
+				Wide:        true,
 			},
 		},
 	}
@@ -345,7 +347,24 @@ func (in *instance) syncTargets(rawTargets, keyPath string) []*hostState {
 }
 
 func hostKey(t Target, keyPath string) string {
-	return strings.ToLower(t.User + "@" + t.Addr() + "|" + keyPath)
+	var b strings.Builder
+	b.WriteString(t.User)
+	b.WriteByte('@')
+	b.WriteString(t.Addr())
+	if len(t.ProxyJumps) > 0 {
+		b.WriteString("|via:")
+		for i, hop := range t.ProxyJumps {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteString(hop.User)
+			b.WriteByte('@')
+			b.WriteString(hop.Addr())
+		}
+	}
+	b.WriteByte('|')
+	b.WriteString(keyPath)
+	return strings.ToLower(b.String())
 }
 
 func (in *instance) runOnce(parent context.Context, force bool) bool {

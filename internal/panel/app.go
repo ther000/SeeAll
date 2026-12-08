@@ -77,6 +77,8 @@ type App struct {
 	OnFetchNetDiag func(deliver func(core.NetDiag))
 	OnPowerPlan    func() string
 	OnSetPowerPlan func(string) error
+	OnOpenSSH      func(target string) error
+	OnHide         func()
 
 	// detailTarget selects the drill-down detail page ("reading:<id>",
 	// "device:<instanceID>", or "procs"), or "" for the main dashboard.
@@ -85,11 +87,18 @@ type App struct {
 	selectedServer string
 	// procFilter filters the expanded process detail list by program name.
 	procFilter string
+	// portFilter filters local TCP listening ports on the network detail page.
+	portFilter string
 	// powerPlan caches the active Windows power plan when viewing CPU/battery detail.
 	powerPlan string
 	// confirmKill holds the program name awaiting a second click to terminate.
 	confirmKill   string
 	confirmKillAt time.Time
+	// frozenProcOrder stabilizes process row ordering while the user hovers over
+	// the list or confirms termination, preventing 2-second re-sorts from shifting
+	// a row under the pointer.
+	frozenProcOrder []string
+	procListHovered bool
 	// confirmKillPort holds the (port, pid) pair awaiting a second click to release.
 	confirmKillPort   portConfirmKey
 	confirmKillPortAt time.Time
@@ -166,6 +175,9 @@ func (a *App) SetSelected(id string) {
 		a.confirmKill = ""
 		a.confirmKillPort = portConfirmKey{}
 		a.procFilter = ""
+		a.portFilter = ""
+		a.frozenProcOrder = nil
+		a.procListHovered = false
 	}
 	if id != SettingsPage {
 		a.Host.SetLastInstance(id)
@@ -177,8 +189,8 @@ func (a *App) SetSelected(id string) {
 
 // View builds the panel: the machine's dashboard, or the settings it opens.
 func (a *App) View(c *ui.Context) {
-	a.handleKeys(c)
 	a.dashboard(c)
+	a.handleKeys(c)
 }
 
 func (a *App) handleKeys(c *ui.Context) {
@@ -190,6 +202,16 @@ func (a *App) handleKeys(c *ui.Context) {
 	}
 	if c.Shortcut(ui.Cmd, ui.KeyM) {
 		a.SetMini(!a.Mini)
+	}
+	if c.Shortcut(0, ui.KeyEscape) {
+		switch {
+		case a.Selected() == SettingsPage:
+			a.dashBack()
+		case a.detailTarget != "":
+			a.CloseDetail()
+		case a.OnHide != nil:
+			a.OnHide()
+		}
 	}
 }
 
@@ -212,6 +234,9 @@ func (a *App) SetMini(on bool) {
 		a.confirmKill = ""
 		a.confirmKillPort = portConfirmKey{}
 		a.procFilter = ""
+		a.portFilter = ""
+		a.frozenProcOrder = nil
+		a.procListHovered = false
 	}
 	if a.OnMini != nil {
 		a.OnMini(on)
@@ -232,6 +257,11 @@ func (a *App) OpenDetail(target string) {
 	if target != "procs" {
 		a.procFilter = ""
 	}
+	if target != "reading:net" {
+		a.portFilter = ""
+	}
+	a.frozenProcOrder = nil
+	a.procListHovered = false
 }
 
 // CloseDetail returns from a card drill-down page back to the dashboard.
@@ -241,12 +271,17 @@ func (a *App) CloseDetail() {
 	a.confirmKill = ""
 	a.confirmKillPort = portConfirmKey{}
 	a.procFilter = ""
+	a.portFilter = ""
+	a.frozenProcOrder = nil
+	a.procListHovered = false
 }
 
 // ClearTransient resets transient confirmation state when the window hides.
 func (a *App) ClearTransient() {
 	a.confirmKill = ""
 	a.confirmKillPort = portConfirmKey{}
+	a.frozenProcOrder = nil
+	a.procListHovered = false
 }
 
 type portConfirmKey struct {
@@ -325,8 +360,8 @@ func (a *App) sorted(instances []*app.Instance) []*app.Instance {
 // emptyDetail is the page for a panel with no monitors at all.
 func (a *App) emptyDetail(c *ui.Context, p palette) {
 	ui.Column(c).Fill().Center().Gap(8).Padding(24).Children(func() {
-		ui.Icon(c, iconPlus).FontSize(28).TextColor(p.TextMuted)
+		ui.Icon(c, iconGauge).FontSize(28).TextColor(p.TextMuted)
 		ui.Text(c, "没有监控项").FontSize(13).Bold()
-		ui.Text(c, "到设置里加一个").FontSize(11).TextColor(p.TextMuted)
+		ui.Text(c, "暂无可用监控数据源").FontSize(11).TextColor(p.TextMuted)
 	})
 }

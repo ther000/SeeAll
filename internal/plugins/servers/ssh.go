@@ -28,11 +28,13 @@ var (
 	errHostKeyMismatch = errors.New("主机指纹变更")
 	errKnownHostsBad   = errors.New("known_hosts 格式异常")
 	errNoAuthMethod    = errors.New("未找到可用密钥")
+	errEncryptedKey    = errors.New("私钥已加密(需ssh-add)")
 )
 
 type sshTransport struct {
 	mu      sync.Mutex
 	client  *ssh.Client
+	jumps   []*ssh.Client
 	homeDir string
 	keyPath string
 	logf    func(string, ...any)
@@ -42,6 +44,7 @@ type sshTransport struct {
 	tofuMu        sync.Mutex
 	tofuKeys      map[string]string
 	loggedBadKH   bool
+	loggedEncKeys map[string]bool
 
 	// Optional test overrides.
 	knownHostsPath string
@@ -54,21 +57,33 @@ func newSSHTransport(homeDir, keyPath string, logf func(string, ...any)) *sshTra
 		logf = func(string, ...any) {}
 	}
 	return &sshTransport{
-		homeDir:   homeDir,
-		keyPath:   keyPath,
-		logf:      logf,
-		tofuKeys:  map[string]string{},
-		dialAgent: dialSSHAgent,
+		homeDir:       homeDir,
+		keyPath:       keyPath,
+		logf:          logf,
+		tofuKeys:      map[string]string{},
+		loggedEncKeys: map[string]bool{},
+		dialAgent:     dialSSHAgent,
 	}
 }
 
 func (tr *sshTransport) Close() {
 	tr.mu.Lock()
 	c := tr.client
+	jumps := tr.jumps
 	tr.client = nil
+	tr.jumps = nil
 	tr.mu.Unlock()
+	closeSSHChain(c, jumps)
+}
+
+func closeSSHChain(c *ssh.Client, jumps []*ssh.Client) {
 	if c != nil {
 		_ = c.Close()
+	}
+	for i := len(jumps) - 1; i >= 0; i-- {
+		if jumps[i] != nil {
+			_ = jumps[i].Close()
+		}
 	}
 }
 
@@ -91,16 +106,18 @@ func (tr *sshTransport) Run(ctx context.Context, target Target, cmd string) (str
 		}
 	}
 
-	newClient, err := tr.dial(ctx, target)
+	newClient, newJumps, err := tr.dial(ctx, target)
 	if err != nil {
 		return "", -1, err
 	}
 	tr.mu.Lock()
 	old := tr.client
+	oldJumps := tr.jumps
 	tr.client = newClient
+	tr.jumps = newJumps
 	tr.mu.Unlock()
 	if old != nil && old != newClient {
-		_ = old.Close()
+		closeSSHChain(old, oldJumps)
 	}
 
 	start := time.Now()
@@ -114,19 +131,42 @@ func (tr *sshTransport) Run(ctx context.Context, target Target, cmd string) (str
 
 func (tr *sshTransport) dropClient(c *ssh.Client) {
 	tr.mu.Lock()
+	var jumps []*ssh.Client
 	if tr.client == c {
 		tr.client = nil
+		jumps = tr.jumps
+		tr.jumps = nil
 	}
 	tr.mu.Unlock()
-	if c != nil {
-		_ = c.Close()
-	}
+	closeSSHChain(c, jumps)
 }
 
-func (tr *sshTransport) dial(ctx context.Context, target Target) (*ssh.Client, error) {
+func (tr *sshTransport) dial(ctx context.Context, target Target) (*ssh.Client, []*ssh.Client, error) {
 	dialCtx, cancel := context.WithTimeout(ctx, sshDialTimeout)
 	defer cancel()
 
+	var jumps []*ssh.Client
+	var prev *ssh.Client
+
+	for _, hop := range target.ProxyJumps {
+		jc, err := tr.dialHop(dialCtx, prev, hop)
+		if err != nil {
+			closeSSHChain(nil, jumps)
+			return nil, nil, err
+		}
+		jumps = append(jumps, jc)
+		prev = jc
+	}
+
+	client, err := tr.dialHop(dialCtx, prev, target)
+	if err != nil {
+		closeSSHChain(nil, jumps)
+		return nil, nil, err
+	}
+	return client, jumps, nil
+}
+
+func (tr *sshTransport) dialHop(dialCtx context.Context, via *ssh.Client, target Target) (*ssh.Client, error) {
 	authMethod, cleanupAuth := tr.buildAuthMethod(dialCtx, target)
 	defer cleanupAuth()
 
@@ -147,8 +187,14 @@ func (tr *sshTransport) dial(ctx context.Context, target Target) (*ssh.Client, e
 	}
 
 	addr := target.Addr()
-	var d net.Dialer
-	rawConn, err := d.DialContext(dialCtx, "tcp", addr)
+	var rawConn net.Conn
+	var err error
+	if via != nil {
+		rawConn, err = via.DialContext(dialCtx, "tcp", addr)
+	} else {
+		var d net.Dialer
+		rawConn, err = d.DialContext(dialCtx, "tcp", addr)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -252,6 +298,7 @@ func (tr *sshTransport) buildAuthMethod(dialCtx context.Context, target Target) 
 		var signers []ssh.Signer
 		seenPath := map[string]bool{}
 		seenPub := map[string]bool{}
+		var encryptedPaths []string
 
 		addSigner := func(s ssh.Signer) {
 			if s == nil {
@@ -281,6 +328,10 @@ func (tr *sshTransport) buildAuthMethod(dialCtx context.Context, target Target) 
 			}
 			signer, err := ssh.ParsePrivateKey(data)
 			if err != nil {
+				var passErr *ssh.PassphraseMissingError
+				if errors.As(err, &passErr) {
+					encryptedPaths = append(encryptedPaths, clean)
+				}
 				// Passphrase-protected keys are served by the OpenSSH Agent below.
 				return
 			}
@@ -328,6 +379,17 @@ func (tr *sshTransport) buildAuthMethod(dialCtx context.Context, target Target) 
 		}
 
 		if len(signers) == 0 {
+			if len(encryptedPaths) > 0 {
+				tr.tofuMu.Lock()
+				for _, ep := range encryptedPaths {
+					if !tr.loggedEncKeys[ep] {
+						tr.loggedEncKeys[ep] = true
+						tr.logf("servers: 私钥 %s 已设密码保护且未在 OpenSSH Agent 中加载，请先运行 ssh-add", ep)
+					}
+				}
+				tr.tofuMu.Unlock()
+				return nil, errEncryptedKey
+			}
 			return nil, errNoAuthMethod
 		}
 		return signers, nil
@@ -408,6 +470,9 @@ func formatSSHError(err error) string {
 	}
 	if errors.Is(err, errKnownHostsBad) {
 		return "known_hosts 异常"
+	}
+	if errors.Is(err, errEncryptedKey) {
+		return "私钥已加密(需ssh-add)"
 	}
 	if errors.Is(err, errNoAuthMethod) {
 		return "未找到密钥"

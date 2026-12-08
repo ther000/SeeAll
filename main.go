@@ -94,8 +94,10 @@ func main() {
 	mygo.App.SetName("SeeAll")
 
 	// Everything the app writes lives beside the executable, so the folder
-	// can be copied or removed as one thing.
+	// can be copied or removed as one thing. Rotate oversized logs on startup
+	// so long-lived installs never accumulate unbounded log files.
 	if path, err := paths.Log(); err == nil {
+		rotateLogIfNeeded(path, maxLogBytes)
 		if f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
 			log.SetOutput(f)
 			defer f.Close()
@@ -122,8 +124,13 @@ func main() {
 	}
 	s.keepAwake = awake.New()
 	s.keepAwake.OnExpire = func() {
-		s.panel.KeepAwake = false
-		s.refresh()
+		mygo.RunOnMain(func() {
+			if s.quitting {
+				return
+			}
+			s.panel.KeepAwake = false
+			s.refresh()
+		})
 	}
 	// The hold is not remembered between runs: a machine that stayed awake
 	// through last night's session should not stay awake tonight because of it.
@@ -159,6 +166,12 @@ func main() {
 	}
 	s.panel.OnPowerPlan = system.ActivePowerPlan
 	s.panel.OnSetPowerPlan = system.SetPowerPlan
+	s.panel.OnOpenSSH = openSSHTerminal
+	s.panel.OnHide = func() {
+		if s.win != nil {
+			s.win.Hide()
+		}
+	}
 
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		s.quitting = true

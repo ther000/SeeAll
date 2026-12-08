@@ -3,7 +3,6 @@ package panel
 import (
 	"fmt"
 	"math"
-	"sort"
 	"strings"
 	"time"
 
@@ -168,6 +167,11 @@ func (a *App) deviceDetailBody(c *ui.Context, d dash, in *app.Instance, snap cor
 
 		if len(snap.Peripherals) > 0 {
 			detailPeripheralsCard(c, d, snap.Peripherals)
+		}
+
+		if in.PluginID == "services" {
+			a.detailServicesCard(c, d, snap.Readings)
+			return
 		}
 
 		var facts []core.Fact
@@ -446,6 +450,9 @@ func (a *App) detailPowerPlanCard(c *ui.Context, d dash) {
 }
 
 func (a *App) detailProcsBody(c *ui.Context, d dash, procs []core.Process) {
+	if a.confirmKill != "" && !a.confirmKillAt.IsZero() && time.Since(a.confirmKillAt) > 4*time.Second {
+		a.confirmKill = ""
+	}
 	query := strings.ToLower(strings.TrimSpace(a.procFilter))
 	filtered := make([]core.Process, 0, len(procs))
 	for _, p := range procs {
@@ -454,24 +461,7 @@ func (a *App) detailProcsBody(c *ui.Context, d dash, procs []core.Process) {
 		}
 		filtered = append(filtered, p)
 	}
-	sort.SliceStable(filtered, func(i, j int) bool {
-		if a.procSortByCPU {
-			if filtered[i].CPU != filtered[j].CPU {
-				return filtered[i].CPU > filtered[j].CPU
-			}
-			if filtered[i].Mem != filtered[j].Mem {
-				return filtered[i].Mem > filtered[j].Mem
-			}
-		} else {
-			if filtered[i].Mem != filtered[j].Mem {
-				return filtered[i].Mem > filtered[j].Mem
-			}
-			if filtered[i].CPU != filtered[j].CPU {
-				return filtered[i].CPU > filtered[j].CPU
-			}
-		}
-		return filtered[i].Name < filtered[j].Name
-	})
+	filtered = a.stabilizedProcesses(filtered, 0)
 
 	maxMetric := 0.0
 	for _, p := range filtered {
@@ -482,10 +472,6 @@ func (a *App) detailProcsBody(c *ui.Context, d dash, procs []core.Process) {
 		if v > maxMetric {
 			maxMetric = v
 		}
-	}
-
-	if a.confirmKill != "" && !a.confirmKillAt.IsZero() && time.Since(a.confirmKillAt) > 4*time.Second {
-		a.confirmKill = ""
 	}
 
 	ui.Scroll(c).Fill().Padding(12, dashGutter, dashBottom, dashGutter).Gap(12).Children(func() {
@@ -508,7 +494,9 @@ func (a *App) detailProcsBody(c *ui.Context, d dash, procs []core.Process) {
 			}
 		})
 
-		dashSurface(c, d).Padding(12, 14).Gap(4).Children(func() {
+		procCard := dashSurface(c, d).Padding(12, 14).Gap(4)
+		a.procListHovered = procCard.Hovered()
+		procCard.Children(func() {
 			const (
 				colMem = 74
 				colCPU = 46
@@ -536,9 +524,11 @@ func (a *App) detailProcsBody(c *ui.Context, d dash, procs []core.Process) {
 					TextColor(d.secondary).Grow(1).Shrink(1).Basis(0).MaxLines(1)
 				if sortBtn("内存", "按内存排序", colMem, !a.procSortByCPU) {
 					a.procSortByCPU = false
+					a.frozenProcOrder = nil
 				}
 				if sortBtn("% CPU", "按 CPU 排序", colCPU, a.procSortByCPU) {
 					a.procSortByCPU = true
+					a.frozenProcOrder = nil
 				}
 			})
 			ui.Box(c).Shrink(0).Height(1).Background(d.hairline)
@@ -763,20 +753,46 @@ func (a *App) detailNetPortsCard(c *ui.Context, d dash) {
 	if a.confirmKillPort.port != 0 && !a.confirmKillPortAt.IsZero() && time.Since(a.confirmKillPortAt) > 4*time.Second {
 		a.confirmKillPort = portConfirmKey{}
 	}
+	query := strings.ToLower(strings.TrimSpace(a.portFilter))
+	queryPort := strings.TrimPrefix(query, ":")
+	filtered := make([]core.ListeningPort, 0, len(diag.Ports))
+	for _, lp := range diag.Ports {
+		if query != "" {
+			portStr := fmt.Sprintf("%d", lp.Port)
+			if !strings.Contains(portStr, queryPort) &&
+				!strings.Contains(strings.ToLower(lp.Process), query) &&
+				!strings.Contains(strings.ToLower(lp.Address), query) {
+				continue
+			}
+		}
+		filtered = append(filtered, lp)
+	}
 	ui.Column(c).Shrink(0).Gap(6).Children(func() {
 		ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(0, 4).Children(func() {
 			ui.Text(c, "本地监听端口").FontSize(12).FontWeight(600).TextColor(d.muted).Shrink(0).NoWrap()
 			if len(diag.Ports) > 0 {
-				ui.Text(c, fmt.Sprintf("%d 个", len(diag.Ports))).FontSize(11).
+				countText := fmt.Sprintf("%d 个", len(diag.Ports))
+				if query != "" {
+					countText = fmt.Sprintf("%d / %d 个", len(filtered), len(diag.Ports))
+				}
+				ui.Text(c, countText).FontSize(11).
 					FontFeatures("tnum").TextColor(d.muted).Shrink(0).NoWrap()
 			}
 		})
+		if len(diag.Ports) > 0 {
+			ui.TextInput(c, &a.portFilter).Placeholder("按端口或进程名筛选（如 8080、node）…").
+				Label("筛选端口").FillWidth()
+		}
 		dashSurface(c, d).Padding(4, 12).Children(func() {
 			if len(diag.Ports) == 0 {
 				ui.Text(c, "正在扫描监听端口…").FontSize(12).TextColor(d.muted).Padding(10, 4)
 				return
 			}
-			for i, lp := range diag.Ports {
+			if len(filtered) == 0 {
+				ui.Text(c, "没有匹配的监听端口").FontSize(12).TextColor(d.muted).Padding(10, 4)
+				return
+			}
+			for i, lp := range filtered {
 				if i > 0 {
 					ui.Box(c).Shrink(0).Height(1).MarginX(4).Background(d.hairline)
 				}
@@ -840,6 +856,68 @@ func (a *App) detailNetPortsCard(c *ui.Context, d dash) {
 							TextColor(d.muted).Shrink(0).NoWrap()
 					}
 				})
+			}
+		})
+	})
+}
+
+func (a *App) detailServicesCard(c *ui.Context, d dash, readings []core.Reading) {
+	var svcs []core.Reading
+	for _, r := range readings {
+		if strings.HasPrefix(r.ID, "svc_") {
+			svcs = append(svcs, r)
+		}
+	}
+	if len(svcs) == 0 {
+		return
+	}
+	ui.Column(c).Shrink(0).Gap(6).Children(func() {
+		detailSectionLabel(c, d, fmt.Sprintf("服务列表（%d）", len(svcs)))
+		dashSurface(c, d).Padding(4, 12).Children(func() {
+			for i, r := range svcs {
+				if i > 0 {
+					ui.Box(c).Shrink(0).Height(1).MarginX(4).Background(d.hairline)
+				}
+				urlTarget := strings.TrimSpace(r.Detail)
+				openable := (strings.HasPrefix(urlTarget, "http://") || strings.HasPrefix(urlTarget, "https://")) && a.OnOpen != nil
+				dotCol := d.mint
+				valCol := d.Text
+				if r.Severity == core.SeverityCritical {
+					dotCol = d.Danger
+					valCol = d.Danger
+				} else if r.Severity == core.SeverityWarn {
+					dotCol = d.Warning
+					valCol = d.Warning
+				}
+				row := ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(8).Padding(9, 4).Radius(7)
+				if openable {
+					row.Label("打开服务 " + r.Label).Tooltip("点击在浏览器打开 " + urlTarget)
+				} else if urlTarget != "" {
+					row.Tooltip(urlTarget)
+				}
+				hovered := openable && row.Hovered()
+				if hovered {
+					row.Background(d.rowHover)
+				}
+				row.Children(func() {
+					ui.Box(c).Shrink(0).Size(7, 7).Radius(4).Background(dotCol)
+					ui.Text(c, r.Label).FontSize(12.5).FontWeight(500).TextColor(d.Text).
+						Grow(1).Shrink(1).Basis(0).MaxLines(1)
+					ui.Text(c, r.Format()).FontSize(12).FontFeatures("tnum").TextColor(valCol).
+						Shrink(0).NoWrap()
+					if openable {
+						chevCol := d.muted
+						if hovered {
+							chevCol = d.Accent
+						}
+						ui.Icon(c, iconChevron).FontSize(12).TextColor(chevCol)
+					}
+				})
+				if openable && row.Clicked() {
+					if err := a.OnOpen(urlTarget); err != nil {
+						c.Toast("打不开 " + r.Label + "：" + err.Error())
+					}
+				}
 			}
 		})
 	})

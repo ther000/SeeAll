@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -176,4 +177,58 @@ func TestAFailedFetchKeepsTheLastSky(t *testing.T) {
 	if !strings.Contains(lines[0], "天气拿不到") {
 		t.Errorf("the log line does not say what went wrong: %q", lines[0])
 	}
+}
+
+// TestWatchSkySkipsNetworkWhileHiddenAndFetchesOnReveal verifies that hiding
+// the panel suppresses background external weather requests and opening the
+// panel immediately fetches the sky.
+func TestWatchSkySkipsNetworkWhileHiddenAndFetchesOnReveal(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		switch r.URL.Path {
+		case "/geo":
+			fmt.Fprintf(w, `{"results":[{"name":"重庆","latitude":29.5,"longitude":106.5}]}`)
+		case "/sky":
+			w.Write([]byte(`{"current":{"temperature_2m":21.0,"weather_code":0}}`))
+		default:
+			http.Error(w, "unexpected", http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+
+	in := newTestInstance(t)
+	in.env.Settings().Set("city", "重庆")
+	in.sky.client = &weather.Client{
+		IP: srv.URL + "/ip", Who: srv.URL + "/who",
+		Geo: srv.URL + "/geo", Sky: srv.URL + "/sky",
+	}
+	in.mode.Store(panelHidden)
+	in.sky.wake = make(chan struct{}, 1)
+	quit := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		in.watchSky(quit)
+	}()
+	defer func() {
+		close(quit)
+		<-done
+	}()
+
+	time.Sleep(40 * time.Millisecond)
+	if got := hits.Load(); got != 0 {
+		t.Fatalf("hidden watchSky made %d HTTP calls, want 0", got)
+	}
+
+	// Revealing the panel must immediately fetch the weather.
+	in.SetPanelState(true, false)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if sky := in.weather(); sky != nil && sky.Place == "重庆" {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("watchSky did not fetch after panel became visible (hits=%d)", hits.Load())
 }

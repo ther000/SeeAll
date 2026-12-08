@@ -1120,10 +1120,10 @@ func fitBadge(c *ui.Context, text string, max float32) string {
 	return text
 }
 
-func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process) {
+func sortProcesses(procs []core.Process, byCPU bool) []core.Process {
 	sorted := append([]core.Process(nil), procs...)
 	sort.SliceStable(sorted, func(i, j int) bool {
-		if a.procSortByCPU {
+		if byCPU {
 			if sorted[i].CPU != sorted[j].CPU {
 				return sorted[i].CPU > sorted[j].CPU
 			}
@@ -1140,9 +1140,61 @@ func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process) {
 		}
 		return sorted[i].Name < sorted[j].Name
 	})
-	if len(sorted) > 5 {
-		sorted = sorted[:5]
+	return sorted
+}
+
+// orderProcesses stabilizes process ordering when frozenNames is non-empty:
+// still-running entries keep their exact frozen slots with live Mem/CPU values,
+// and any newly appearing processes follow in normal sorted order.
+func orderProcesses(procs []core.Process, byCPU bool, frozenNames []string) []core.Process {
+	sorted := sortProcesses(procs, byCPU)
+	if len(frozenNames) == 0 {
+		return sorted
 	}
+	byName := make(map[string]core.Process, len(sorted))
+	for _, p := range sorted {
+		byName[p.Name] = p
+	}
+	used := make(map[string]bool, len(frozenNames))
+	out := make([]core.Process, 0, len(sorted))
+	for _, name := range frozenNames {
+		if p, ok := byName[name]; ok {
+			out = append(out, p)
+			used[name] = true
+		}
+	}
+	for _, p := range sorted {
+		if !used[p.Name] {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func (a *App) stabilizedProcesses(procs []core.Process, limit int) []core.Process {
+	freeze := a.procListHovered || a.confirmKill != ""
+	if !freeze {
+		a.frozenProcOrder = nil
+	}
+	ordered := orderProcesses(procs, a.procSortByCPU, a.frozenProcOrder)
+	if limit > 0 && len(ordered) > limit {
+		ordered = ordered[:limit]
+	}
+	if freeze && len(a.frozenProcOrder) == 0 && len(ordered) > 0 {
+		names := make([]string, len(ordered))
+		for i, p := range ordered {
+			names[i] = p.Name
+		}
+		a.frozenProcOrder = names
+	}
+	return ordered
+}
+
+func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process) {
+	if a.confirmKill != "" && !a.confirmKillAt.IsZero() && time.Since(a.confirmKillAt) > 4*time.Second {
+		a.confirmKill = ""
+	}
+	sorted := a.stabilizedProcesses(procs, 5)
 
 	maxMetric := 0.0
 	for _, p := range sorted {
@@ -1187,7 +1239,9 @@ func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process) {
 		})
 		return btn.Clicked()
 	}
-	dashSurface(c, d).Padding(dashProcPad, dashCardPad).Gap(3).Children(func() {
+	card := dashSurface(c, d).Padding(dashProcPad, dashCardPad).Gap(3)
+	a.procListHovered = card.Hovered()
+	card.Children(func() {
 		ui.Row(c).Shrink(0).Gap(colGap).AlignItems(ui.Center).Padding(0, 4, 3, 4).Children(func() {
 			ui.Row(c).Grow(1).Shrink(1).Basis(0).Gap(6).AlignItems(ui.Center).Children(func() {
 				titleBtn := ui.ButtonBase(c).Label("打开任务管理器").Tooltip("点击打开任务管理器").Shrink(0)
@@ -1224,16 +1278,15 @@ func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process) {
 			})
 			if sortCol("内存", "按内存排序", memW, !a.procSortByCPU) {
 				a.procSortByCPU = false
+				a.frozenProcOrder = nil
 			}
 			if sortCol("% CPU", "按 CPU 排序", cpuW, a.procSortByCPU) {
 				a.procSortByCPU = true
+				a.frozenProcOrder = nil
 			}
 		})
 		ui.Box(c).Shrink(0).Height(1).Background(d.hairline)
 
-		if a.confirmKill != "" && !a.confirmKillAt.IsZero() && time.Since(a.confirmKillAt) > 4*time.Second {
-			a.confirmKill = ""
-		}
 		actionsW := memW + cpuW + colGap
 		for _, p := range sorted {
 			canReveal := p.Path != "" && a.OnReveal != nil

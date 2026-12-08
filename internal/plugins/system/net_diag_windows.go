@@ -121,10 +121,19 @@ func CollectNetDiag() core.NetDiag {
 				ms, ok, target = ms2, true, "1.1.1.1"
 			}
 		}
+		if !ok {
+			// Corporate firewalls and some TUN VPNs drop ICMP echo; fall back
+			// to a quick TCP 443 handshake so reachability is still measured.
+			if ms2, ok2 := tcpPing("223.5.5.5:443", 1200*time.Millisecond); ok2 {
+				ms, ok, target = ms2, true, "223.5.5.5:443 (TCP)"
+			} else if ms3, ok3 := tcpPing("1.1.1.1:443", 1000*time.Millisecond); ok3 {
+				ms, ok, target = ms3, true, "1.1.1.1:443 (TCP)"
+			}
+		}
 		pubProbe = core.NetProbe{Label: "公网延迟", Target: target, RTTMs: ms, OK: ok}
 	}()
 
-	ports := listeningTCPPorts(12)
+	ports := listeningTCPPorts(48)
 	wg.Wait()
 
 	if gw != "" {
@@ -198,6 +207,16 @@ func defaultGatewayIPv4() string {
 		return ""
 	}
 	return ipv4FromUint32(bestHop)
+}
+
+func tcpPing(addr string, timeout time.Duration) (int, bool) {
+	start := time.Now()
+	conn, err := net.DialTimeout("tcp", addr, timeout)
+	if err != nil {
+		return -1, false
+	}
+	_ = conn.Close()
+	return int(time.Since(start).Milliseconds()), true
 }
 
 func ipv4FromUint32(v uint32) string {

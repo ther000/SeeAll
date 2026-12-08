@@ -314,9 +314,13 @@ func (a *App) settingField(c *ui.Context, p palette, in *app.Instance, def plugi
 	default:
 		value := drafts[def.Key]
 		fieldKey := in.ID + "/" + def.Key
-		controlRow(c, p, def.Label, def.Description, func() {
-			field := ui.TextInput(c, &value).Placeholder(def.Placeholder).Label(def.Label).
-				Width(controlW)
+		renderInput := func(wide bool) {
+			field := ui.TextInput(c, &value).Placeholder(def.Placeholder).Label("输入 " + def.Label)
+			if wide {
+				field.FillWidth()
+			} else {
+				field.Width(controlW)
+			}
 			if value != drafts[def.Key] {
 				a.drafts[fieldKey] = value
 				if def.Type == plugin.SettingNumber && (value == "" || parsesNumber(value)) {
@@ -334,7 +338,22 @@ func (a *App) settingField(c *ui.Context, p palette, in *app.Instance, def plugi
 			if field.Submitted() {
 				a.commit(in, def.Key, value)
 			}
-		})
+		}
+		if def.Wide {
+			ui.Column(c).Gap(6).Children(func() {
+				ui.Column(c).Gap(2).Children(func() {
+					ui.Text(c, def.Label).FontSize(13).FontWeight(500).TextColor(p.Text)
+					if def.Description != "" {
+						ui.Text(c, def.Description).FontSize(11).TextColor(p.TextMuted).Wrap()
+					}
+				})
+				renderInput(true)
+			})
+		} else {
+			controlRow(c, p, def.Label, def.Description, func() {
+				renderInput(false)
+			})
+		}
 	}
 }
 

@@ -119,3 +119,24 @@ func TestEmptyTargetsPublishesOnceAndReportsIdle(t *testing.T) {
 		t.Fatalf("empty targets published %d times, want 1", publishes)
 	}
 }
+
+func TestSelfSignedHTTPSProbeAndServiceDetailURL(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	tgt := Target{Name: "NAS", Raw: srv.URL, Addr: srv.URL}
+	if res := probeTargetWithTLS(context.Background(), tgt, false); res.OK {
+		t.Fatalf("strict TLS probe unexpectedly accepted self-signed cert: %+v", res)
+	}
+	res := probeTargetWithTLS(context.Background(), tgt, true)
+	if !res.OK {
+		t.Fatalf("insecure TLS probe failed against self-signed cert: %+v", res)
+	}
+	snap := snapshotFor([]Result{res}, time.Now())
+	r, ok := snap.Reading("svc_0")
+	if !ok || r.Detail != srv.URL {
+		t.Fatalf("svc_0 reading detail = %q, want %q", r.Detail, srv.URL)
+	}
+}

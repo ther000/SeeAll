@@ -410,10 +410,12 @@ func (in *instance) publish() {
 			Severity: batterySeverity(frame.Battery), Detail: core.FormatDuration(age),
 		},
 		{ID: "link", Label: "连接", Text: link, Severity: linkSeverity},
-		{
+	}
+	if frame.DPI > 0 {
+		snap.Readings = append(snap.Readings, core.Reading{
 			ID: "dpi", Label: "DPI", Value: float64(frame.DPI), Unit: core.UnitNone,
 			Severity: core.SeverityNone, Detail: "来自状态帧",
-		},
+		})
 	}
 	if frame.Wired() {
 		snap.Readings = append(snap.Readings, core.Reading{
@@ -431,14 +433,20 @@ func (in *instance) publish() {
 	// how much charge it has left.
 	snap.Facts = []core.Fact{
 		{Label: "连接", Value: link},
-		{Label: "DPI", Value: core.FormatNumber(float64(frame.DPI))},
+	}
+	if frame.DPI > 0 {
+		snap.Facts = append(snap.Facts, core.Fact{Label: "DPI", Value: core.FormatNumber(float64(frame.DPI))})
+	}
+	detail := core.FormatDuration(age)
+	if frame.DPI > 0 {
+		detail = fmt.Sprintf("DPI %s · %s", core.FormatNumber(float64(frame.DPI)), detail)
 	}
 	snap.Peripherals = []core.Peripheral{
 		{
 			Name:    device,
 			Battery: int(frame.Battery),
 			Link:    link,
-			Detail:  fmt.Sprintf("DPI %s · %s", core.FormatNumber(float64(frame.DPI)), core.FormatDuration(age)),
+			Detail:  detail,
 		},
 	}
 	in.env.Publish(snap)

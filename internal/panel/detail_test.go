@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"seeall/internal/app"
 	"seeall/internal/core"
 )
 
@@ -433,5 +434,226 @@ func TestServerDetailViewAndHostSwitch(t *testing.T) {
 	}
 	if p.selectedServer != "" {
 		t.Fatalf("selectedServer = %q, want empty after CloseDetail", p.selectedServer)
+	}
+}
+
+func TestEscapeReturnsFromSubpagesBeforeHidingWindow(t *testing.T) {
+	h := app.NewHost(t.TempDir())
+	if err := h.Load(); err != nil {
+		t.Fatal(err)
+	}
+	h.Stop()
+	h.Inject("system", core.Snapshot{
+		Status: core.StatusOK,
+		Readings: []core.Reading{
+			{ID: "cpu", Label: "CPU", Value: 20, Unit: core.UnitPercent, Severity: core.SeverityOK},
+		},
+	})
+	p := New(h)
+	size := Fit(1920, 1040, 1.5)
+	p.SetSize(size)
+	hidden := 0
+	p.OnHide = func() { hidden++ }
+
+	tt := ui.NewTester(p.View, size.Width, size.Height)
+
+	// 1. From Settings page, Escape returns to dashboard without hiding.
+	p.SetSelected(SettingsPage)
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	if p.Selected() == SettingsPage {
+		t.Fatal("Escape on SettingsPage did not return to dashboard")
+	}
+	if hidden != 0 {
+		t.Fatalf("Escape on SettingsPage hid window (%d times)", hidden)
+	}
+
+	// 2. From a Detail page, Escape returns to dashboard without hiding.
+	p.OpenDetail("reading:cpu")
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	if p.detailTarget != "" {
+		t.Fatalf("Escape on detail page left detailTarget = %q", p.detailTarget)
+	}
+	if hidden != 0 {
+		t.Fatalf("Escape on detail page hid window (%d times)", hidden)
+	}
+
+	// 3. On the main dashboard, Escape triggers OnHide.
+	tt.Key(0, ui.KeyEscape)
+	if hidden != 1 {
+		t.Fatalf("Escape on main dashboard called OnHide %d times, want 1", hidden)
+	}
+}
+
+func TestProcessOrderFreezesDuringConfirmAndUpdatesValues(t *testing.T) {
+	initial := []core.Process{
+		{Name: "Alpha", Mem: 500 << 20, CPU: 1, PID: 1, PIDs: []uint32{1}},
+		{Name: "Beta", Mem: 300 << 20, CPU: 1, PID: 2, PIDs: []uint32{2}},
+		{Name: "Gamma", Mem: 100 << 20, CPU: 1, PID: 3, PIDs: []uint32{3}},
+	}
+	p := New(app.NewHost(t.TempDir()))
+	p.confirmKill = "Beta"
+	p.confirmKillAt = time.Now()
+
+	first := p.stabilizedProcesses(initial, 5)
+	if first[0].Name != "Alpha" || first[1].Name != "Beta" {
+		t.Fatalf("initial order = %v", first)
+	}
+
+	// Gamma spikes above Alpha & Beta while confirming kill on Beta:
+	// existing row order must stay frozen while live Mem updates.
+	spiked := []core.Process{
+		{Name: "Alpha", Mem: 500 << 20, CPU: 1, PID: 1, PIDs: []uint32{1}},
+		{Name: "Beta", Mem: 310 << 20, CPU: 1, PID: 2, PIDs: []uint32{2}},
+		{Name: "Gamma", Mem: 900 << 20, CPU: 50, PID: 3, PIDs: []uint32{3}},
+	}
+	frozen := p.stabilizedProcesses(spiked, 5)
+	if frozen[0].Name != "Alpha" || frozen[1].Name != "Beta" || frozen[2].Name != "Gamma" {
+		t.Fatalf("order shifted while frozen: %v", frozen)
+	}
+	if frozen[1].Mem != 310<<20 {
+		t.Errorf("frozen row did not keep live memory: got %v, want %v", frozen[1].Mem, 310<<20)
+	}
+
+	// Clearing confirmKill unfreezes and lets Gamma move to the top.
+	p.confirmKill = ""
+	unfrozen := p.stabilizedProcesses(spiked, 5)
+	if unfrozen[0].Name != "Gamma" {
+		t.Fatalf("unfrozen top process = %q, want Gamma", unfrozen[0].Name)
+	}
+}
+
+func TestWideSettingsInputsSpanFullCardWidth(t *testing.T) {
+	h := app.NewHost(t.TempDir())
+	if err := h.Load(); err != nil {
+		t.Fatal(err)
+	}
+	h.Stop()
+
+	p := New(h)
+	size := Fit(1920, 1040, 1.5)
+	p.SetSize(size)
+	p.SetSelected(SettingsPage)
+
+	// Render tall enough so both narrow (本机/城市) and wide (服务器/服务器列表)
+	// cards are visible without clipping.
+	tt := ui.NewTester(p.View, size.Width, 1600)
+	cityBox, ok := tt.Find("输入 城市")
+	if !ok {
+		t.Fatal("settings missing 输入 城市 field")
+	}
+	srvBox, ok := tt.Find("输入 服务器列表")
+	if !ok {
+		t.Fatal("settings missing 输入 服务器列表 field")
+	}
+	if cityBox.W > controlW+4 || cityBox.W < controlW-4 {
+		t.Errorf("narrow field 城市 width = %.1f, expected ~%d", cityBox.W, controlW)
+	}
+	if srvBox.W <= float32(controlW)*2 {
+		t.Errorf("wide field 服务器列表 width = %.1f, expected much wider than %d", srvBox.W, controlW)
+	}
+}
+
+func TestMiniNetworkUsesStructuredUploadAndServiceDetailOpensBrowser(t *testing.T) {
+	h := app.NewHost(t.TempDir())
+	if err := h.Load(); err != nil {
+		t.Fatal(err)
+	}
+	h.Stop()
+	h.SetMiniPreset(app.MiniNetwork)
+
+	h.Inject("system", core.Snapshot{
+		Status: core.StatusOK,
+		Readings: []core.Reading{
+			{ID: "cpu", Label: "CPU", Value: 15, Unit: core.UnitPercent, Severity: core.SeverityOK},
+			{ID: "mem", Label: "内存", Value: 40, Unit: core.UnitPercent, Severity: core.SeverityOK},
+			// Intentionally omit "上传 ..." from Detail to prove SecondaryValue is used.
+			{ID: "net", Label: "网络", Value: 2 * 1024 * 1024, SecondaryValue: 512 * 1024, HasSecondary: true, Text: "2 MB/s", Detail: "custom-detail"},
+		},
+	})
+	h.Inject("services", core.Snapshot{
+		Status:  core.StatusOK,
+		Primary: "online",
+		Readings: []core.Reading{
+			{ID: "online", Label: "在线", Value: 100, Unit: core.UnitPercent, Text: "1/1", Severity: core.SeverityOK},
+			{ID: "link", Label: "状态", Text: "12 ms", Severity: core.SeverityOK},
+			{ID: "svc_0", Label: "家庭NAS", Text: "HTTP 200 · 12 ms", Detail: "https://nas.local", Severity: core.SeverityOK},
+		},
+	})
+
+	p := New(h)
+	p.SetMini(true)
+	miniSize := FitMini(1920, 1040)
+	p.SetSize(miniSize)
+	ttMini := ui.NewTester(p.View, miniSize.Width, miniSize.Height)
+	if !ttMini.HasText("↑512K") {
+		t.Errorf("MiniNetwork did not render structured upload rate ↑512K; texts=%v", ttMini.Texts())
+	}
+
+	// Open services detail and click HTTP service row -> invokes OnOpen with URL.
+	p.SetMini(false)
+	size := Fit(1920, 1040, 1.5)
+	p.SetSize(size)
+	openedURL := ""
+	p.OnOpen = func(u string) error { openedURL = u; return nil }
+	p.OpenDetail("device:services")
+	tt := ui.NewTester(p.View, size.Width, size.Height)
+	if err := tt.Click("打开服务 家庭NAS"); err != nil {
+		t.Fatalf("failed to click service row: %v", err)
+	}
+	if openedURL != "https://nas.local" {
+		t.Fatalf("opened URL = %q, want https://nas.local", openedURL)
+	}
+}
+
+func TestNetworkPortFilterAndServerSSHLauncher(t *testing.T) {
+	h := app.NewHost(t.TempDir())
+	if err := h.Load(); err != nil {
+		t.Fatal(err)
+	}
+	h.Stop()
+	h.Inject("system", core.Snapshot{
+		Status: core.StatusOK,
+		Readings: []core.Reading{
+			{ID: "net", Label: "网络", Value: 1024, Text: "1 KB/s", Badge: "Wi-Fi"},
+		},
+	})
+	h.Inject("servers", core.Snapshot{
+		Status:  core.StatusOK,
+		Primary: "load",
+		Readings: []core.Reading{
+			{ID: "load", Label: "CPU", Value: 12, Unit: core.UnitPercent, Severity: core.SeverityOK},
+		},
+		Servers: []core.Server{
+			{Name: "prod", Target: "prod-alias", Addr: "10.0.0.5:22", Online: true, HasCPU: true, CPU: 12, RTTMs: 8},
+		},
+	})
+
+	p := New(h)
+	size := Fit(1920, 1040, 1.5)
+	p.SetSize(size)
+	p.SetNetDiag(core.NetDiag{
+		Ports: []core.ListeningPort{
+			{Port: 3000, Address: "127.0.0.1", PID: 101, Process: "node"},
+			{Port: 5432, Address: "127.0.0.1", PID: 202, Process: "postgres"},
+		},
+	})
+	p.OpenDetail("reading:net")
+	p.portFilter = "5432"
+	tt := ui.NewTester(p.View, size.Width, size.Height)
+	if !tt.HasText(":5432") || tt.HasText(":3000") {
+		t.Errorf("port filter '5432' failed; texts=%v", tt.Texts())
+	}
+
+	launchedSSH := ""
+	p.OnOpenSSH = func(target string) error { launchedSSH = target; return nil }
+	p.OpenDetail("device:servers")
+	ttSrv := ui.NewTester(p.View, size.Width, size.Height)
+	if err := ttSrv.Click("打开终端 prod"); err != nil {
+		t.Fatalf("failed to click SSH terminal button: %v", err)
+	}
+	if launchedSSH != "prod-alias" {
+		t.Fatalf("OnOpenSSH called with %q, want prod-alias", launchedSSH)
 	}
 }

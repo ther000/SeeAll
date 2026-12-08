@@ -29,6 +29,7 @@ const (
 	featUnifiedBattery uint16 = 0x1004
 	featBatteryStatus  uint16 = 0x1000
 	featBatteryVoltage uint16 = 0x1001
+	featAdjustableDPI  uint16 = 0x2201
 )
 
 // IsLogitechHIDPP reports whether a HID collection is a Logitech HID++ vendor
@@ -83,6 +84,42 @@ func hidppBatteryReq(devIdx, featIdx byte, featureID uint16, swID byte, long boo
 	buf[2] = featIdx
 	buf[3] = (funcID << 4) | (swID & 0x0F)
 	return buf
+}
+
+// hidppDPIReq builds an AdjustableDPI.getSensorDpi(sensorIdx=0) query frame.
+func hidppDPIReq(devIdx, featIdx, swID byte, long bool) []byte {
+	n := 7
+	id := hidppShortID
+	if long {
+		n = 20
+		id = hidppLongID
+	}
+	buf := make([]byte, n)
+	buf[0] = id
+	buf[1] = devIdx
+	buf[2] = featIdx
+	buf[3] = (0x01 << 4) | (swID & 0x0F) // function 1: getSensorDpi
+	buf[4] = 0x00                        // sensorIdx 0
+	return buf
+}
+
+// parseHIDPPDPI parses an AdjustableDPI.getSensorDpi response:
+// p0 = sensorIdx, p1..p2 = current DPI (big-endian u16).
+func parseHIDPPDPI(report []byte, expectDev, expectFeatIdx byte) (int, bool) {
+	if len(report) < 7 {
+		return 0, false
+	}
+	if report[0] != hidppShortID && report[0] != hidppLongID {
+		return 0, false
+	}
+	if report[1] != expectDev || report[2] != expectFeatIdx || report[2] == 0 || report[2] == hidppErrorID {
+		return 0, false
+	}
+	dpi := int(report[5])<<8 | int(report[6])
+	if dpi < 100 || dpi > 50000 {
+		return 0, false
+	}
+	return dpi, true
 }
 
 // parseHIDPPFeatureReply parses an IRoot.GetFeature response and returns the
@@ -246,10 +283,12 @@ func selectMouseCollections(intfs []hid.Interface) []hid.Interface {
 }
 
 type logitechSlot struct {
-	devIdx    byte
-	featureID uint16
-	featIdx   byte
-	valid     bool
+	devIdx     byte
+	featureID  uint16
+	featIdx    byte
+	dpiFeatIdx byte
+	dpiChecked bool
+	valid      bool
 }
 
 // readLogitech polls a Logitech HID++ 2.0 collection for battery readings.
@@ -260,17 +299,48 @@ func (in *instance) readLogitech(reader *hid.Reader, intf hid.Interface, name st
 	long := hidppUsesLong(intf)
 	var cached logitechSlot
 
-	querySlot := func(slot logitechSlot) (Frame, bool, error) {
+	queryDPI := func(slot *logitechSlot) int {
+		if !slot.dpiChecked {
+			slot.dpiChecked = true
+			req := hidppGetFeatureReq(slot.devIdx, hidppSWID, featAdjustableDPI, long)
+			if err := hid.SendOutputReport(intf, req); err == nil {
+				if idx, ok, err := readHIDPPFeature(reader, slot.devIdx, hidppSWID, 120*time.Millisecond); err == nil && ok {
+					slot.dpiFeatIdx = idx
+				}
+			}
+		}
+		if slot.dpiFeatIdx == 0 {
+			return 0
+		}
+		dreq := hidppDPIReq(slot.devIdx, slot.dpiFeatIdx, hidppSWID, long)
+		if err := hid.SendOutputReport(intf, dreq); err != nil {
+			return 0
+		}
+		dpi, ok, err := readHIDPPDPI(reader, slot.devIdx, slot.dpiFeatIdx, 150*time.Millisecond)
+		if err != nil || !ok {
+			return 0
+		}
+		return dpi
+	}
+
+	querySlot := func(slot *logitechSlot) (Frame, bool, error) {
 		breq := hidppBatteryReq(slot.devIdx, slot.featIdx, slot.featureID, hidppSWID, long)
 		if err := hid.SendOutputReport(intf, breq); err != nil {
 			return Frame{}, false, err
 		}
-		return readHIDPPBattery(reader, slot.featureID, slot.devIdx, slot.featIdx, 200*time.Millisecond)
+		f, ok, err := readHIDPPBattery(reader, slot.featureID, slot.devIdx, slot.featIdx, 200*time.Millisecond)
+		if err != nil || !ok {
+			return f, ok, err
+		}
+		if dpi := queryDPI(slot); dpi > 0 {
+			f.DPI = dpi
+		}
+		return f, true, nil
 	}
 
 	probe := func(quit <-chan struct{}) (Frame, bool, error) {
 		if cached.valid {
-			f, ok, err := querySlot(cached)
+			f, ok, err := querySlot(&cached)
 			if err != nil {
 				return Frame{}, false, err
 			}
@@ -299,7 +369,7 @@ func (in *instance) readLogitech(reader *hid.Reader, intf hid.Interface, name st
 					continue
 				}
 				slot := logitechSlot{devIdx: devIdx, featureID: fid, featIdx: featIdx, valid: true}
-				f, ok, err := querySlot(slot)
+				f, ok, err := querySlot(&slot)
 				if err != nil {
 					return Frame{}, false, err
 				}
@@ -356,7 +426,39 @@ func (in *instance) readLogitech(reader *hid.Reader, intf hid.Interface, name st
 			}
 			if ok {
 				publishFrame(f)
+			} else {
+				// Republish so stale detection marks the mouse offline after
+				// consecutive missed polls while asleep or out of range.
+				in.mu.Lock()
+				had := in.hasFrame
+				in.mu.Unlock()
+				if had {
+					in.publish()
+				}
 			}
+		}
+	}
+}
+
+func readHIDPPDPI(reader *hid.Reader, devIdx, featIdx byte, timeout time.Duration) (int, bool, error) {
+	deadline := time.Now().Add(timeout)
+	for {
+		rem := time.Until(deadline)
+		if rem <= 0 {
+			return 0, false, nil
+		}
+		rep, err := reader.Read(rem)
+		if err != nil {
+			return 0, false, err
+		}
+		if rep == nil {
+			return 0, false, nil
+		}
+		if dpi, ok := parseHIDPPDPI(rep, devIdx, featIdx); ok {
+			return dpi, true, nil
+		}
+		if len(rep) >= 4 && (rep[0] == hidppShortID || rep[0] == hidppLongID) && rep[1] == devIdx && rep[2] == hidppErrorID {
+			return 0, false, nil
 		}
 	}
 }

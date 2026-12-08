@@ -5,8 +5,17 @@
 
 ## [未发布]
 
+## [1.1.0] - 2026-12-08
+
 ### 新增
 
+- **AMD GPU 用户态遥测与多项深度打磨**：
+  - **AMD 显卡温度/功耗/风扇**（`internal/plugins/system/amd_adl_windows.go`）：延迟加载系统目录 `atiadlxx.dll` / `atiadlxy.dll`（免驱动免管理员），支持 ADL2 `PMLog` 及 OverdriveN / Overdrive5 温度回退，补齐非 NVIDIA 显卡硬件遥测；
+  - **服务器监控增强**：`~/.ssh/config` 新增 `ProxyJump` 多跳跳板机解析（带循环保护与链路级连接回收）；加密私钥未加载到 OpenSSH Agent 时给出明确提示（`私钥已加密(需ssh-add)`）；服务器详情页新增「终端」按钮一键通过 Windows Terminal / `ssh` 打开交互终端；
+  - **服务探活与网络排障增强**：服务插件新增「跳过证书校验」开关以支持自签名 HTTPS（NAS / 内网服务），详情页升级为独立服务列表卡片并支持点击 HTTP(S) 服务在浏览器打开；网络详情页监听端口上限提升至 48 个并新增端口/进程实时搜索框，公网延迟在 ICMP 被禁网络下自动回退至 TCP 443 握手测速；
+  - **现代待机（Modern Standby / S0ix）电源模式兼容**：`power_windows.go` 同时接入 `PowerGetEffectiveOverlayScheme` 与 `PowerSetActiveOverlayScheme`，修复新款 Win11 笔记本仅存在平衡计划时切省电/高性能失败的问题；
+  - **罗技 HID++ 2.0 DPI 读取**：新增 `0x2201`（Adjustable DPI）查询并在无 DPI 读数时省略 `DPI 0` 显示，同时在连续轮询无响应时及时刷新离线态；
+  - **交互与工程细节**：设置页长文本项（服务器列表、默认私钥、探活目标）支持 `Wide` 整行宽输入框；进程列表悬停或确认结束时自动冻结行序防止 2 秒刷新误点；`Esc` 键在设置页/详情页优先逐级返回主面板再收起窗口；窗口隐藏态暂停天气定时外网请求（重新打开时按需补拉）；迷你条网络双速改读结构化 `Reading.SecondaryValue`；启动时自动对超过 2 MiB 的 `logs/seeall.log` 轮转为 `.old`；修复定时屏幕常亮到期回调的跨线程 UI 状态写入；同步更新 `README.md`、`docs/design.md` 与版本号 `1.1.0`。
 - **SSH 免装 Agent 远端 Linux 服务器性能监控**（`internal/plugins/servers`）：
   - **零部署接入**：直接复用本机 `~/.ssh/config`（支持 `Host` 通配符、`!` 排除、`HostName`/`User`/`Port`/`IdentityFile`/`Include`）、本地私钥与 Windows OpenSSH Agent（Overlapped I/O 命名管道，规避并发读写死锁），校验 `~/.ssh/known_hosts` 防主机指纹篡改；
   - **极轻采集与低耗调度**：单条 POSIX `/proc` + `df -P -k` 命令一次往返采集 CPU%、Load 1/5/15、内存/Swap、网卡上下行吞吐（自动过滤 Docker `veth`/`br-*` 防重复计流）与真实磁盘挂载点；保持 SSH 长连接并在断连后自动重连与指数退避，面板隐藏/迷你态下自动降频（5 秒 → 30 秒）；

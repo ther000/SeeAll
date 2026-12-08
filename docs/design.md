@@ -13,7 +13,7 @@ SeeAll 是「鼠标电量显示」的完全重写：同一个托盘小工具，�
 ```
 core    ← 与插件无关的读数模型（Reading / Snapshot / Status / Severity / Ring / 单位格式化）
 plugin  ← 插件契约（Plugin / Instance / Manifest / Env / Settings），只依赖 core
-plugins/* ← 具体插件（mouse、bluetooth、system），依赖 core + plugin + hid（需要时）
+plugins/* ← 具体插件（mouse、bluetooth、system、servers、services），依赖 core + plugin + hid（需要时）
 app     ← 宿主：加载/保存设置、创建与停止实例、快照与历史，只依赖 core + plugin + plugins
 panel   ← 视图，依赖 app + core + plugin + mygo/ui
 tray    ← 图标绘制与面板定位，只依赖 mygo（无 UI 依赖）
@@ -159,8 +159,9 @@ Height = round(1110 / scale)
 
 详情页与设置页复用同一套轻盈顶部导航栏与无框分组卡片体系：连续指标将大读数、平滑趋势图与当前/峰值/均值合并进单卡，设置页按「应用」「托盘与悬浮条」「各插件」用卡外静默小标题分组。
 
-面板每帧把 `ui.Theme` 改成深色（`dashFor`），控件、滚动条、开关都跟着深——它是设计成深色的
-面板，不跟随系统外观。
+面板每帧根据系统深浅色与用户「外观」偏好调用 `dashForMode`，控件、滚动条、开关、迷你悬浮条统一跟随浅色或深色主题。
+
+键盘 `Esc` 采用逐级返回：在设置页或详情下钻页先返回主面板，在主面板再收起窗口（不抢占已聚焦输入框或下拉菜单的 `Esc`）。进程列表在鼠标悬停或处于「确认结束」态时冻结行序但保留实时数值，避免 2 秒刷新重排导致误点。
 
 **卡片一律同尺寸**（`dashCardH`，两列）。电池和鼠标不是横条也不是环，而是和 CPU 一样的一张卡：
 数字是电量，图形是进度条。设备卡多一处别人没有的位置：**数字那行的另一端**是设备的另一个
@@ -209,8 +210,7 @@ Height = round(1110 / scale)
 - **天空**：`api.open-meteo.com/v1/forecast?current=temperature_2m,weather_code`。WMO 码到中文
   和图形的映射在 `weather.Report` 的 `Text()` / `Kind()` 里，面板只认 `Kind` 的七个名字
   （sun / partly / cloud / fog / rain / snow / thunder），不认码。
-- **节奏**：十五分钟一次，在插件自己的 goroutine 上跑；机器本身还是两秒一次，两者不该互相拖。
-  点刷新会顺手叫醒天气。
+- **节奏**：面板可见时十五分钟一次，在插件自己的 goroutine 上跑；面板隐藏在托盘期间暂停定时外网请求，重新打开时若无新鲜缓存再立即补拉；点刷新会强制唤醒。机器本身两秒/五秒一次，两者互不阻塞。
 - **失败**：保留上一次成功的结果，同一句错误只写一行日志；**超过 45 分钟**（三次刷新）的结果按没有
   处理——合盖睡一夜醒来，不该显示昨晚的温度。
 - **城市可以手动指定**：`city` 设置非空就跳过定位服务，直接 `FetchCity` 走 geocoding；空（默认）就是
@@ -223,15 +223,12 @@ Height = round(1110 / scale)
 
 ### 设置页
 
-只有三样：开机自启、不透明度、各插件自己声明的设置项（现在只剩本机的显卡选择）。
-**没有「添加/移除监控项」，也没有「通知」「主题」**——监控项就是内置的那些，`Host.Load`
+按三类分组卡片排布：「应用」（外观、开机自启、全局快捷键、不透明度）、「托盘与悬浮条」（托盘图标、异常优先提醒、悬浮条指标、全屏自动隐身）、以及各插件自己声明的设置项（本机城市/GPU、服务器列表/默认私钥、服务探活目标/跳过证书校验）。
+**没有「添加/移除监控项」，也没有「通知」**——监控项就是内置的五个插件，`Host.Load`
 每次都为每个插件建实例，配置文件只存它们的设置值，不存「跑哪几个」。文件里没有的插件也会
 被建起来：一个旧文件不该让新插件永远不出现。
 
-**每一行都是一行。** 名字和说明在左，控件在右，右边缘一律落在卡片的内边缘上。需要打字的
-设置（「城市」）和下拉框一样宽（`controlW`），不是横贯整卡片的输入框——输入框占满一行会把
-一行拆成三行，页面就成了两种排版。说明因此要短：150% 缩放下左半边只有 230 像素宽，长一句
-会把城市名拆到两行里。
+**短项排一行，长列表占整行。** 短字段（「城市」、下拉框、开关）名字和说明在左、控件在右，右边缘落在卡片内边缘（宽 `controlW`）；需要输入多条目标或路径的字段声明 `Setting.Wide = true`（如服务器列表、默认私钥、探活目标），标题与说明在上、输入框在下方铺满整张卡片宽度，方便检视与编辑。
 
 **接收器不靠用户报身份。** 鼠标插件没有设置项，因为它按 collection 找设备：usage page
 `0xFF00` / usage `0x0002` 是谁的都读（`mouse.IsBatteryChannel`），VID 从前是一个要用户
@@ -349,14 +346,16 @@ Windows 上 `SetOpacity` 走 `WS_EX_LAYERED` + `SetLayeredWindowAttributes`：�
   （`DXGI_ADAPTER_FLAG_SOFTWARE`）不列出来。
 - 磁盘只读**系统盘**（`%SystemDrive%`）：`GetDiskFreeSpaceExW` 取余量、`GetVolumeInformationW`
   取卷标与总量。仪表盘那张「可用空间」卡说的就是这个盘，不做所有卷求和。
-- 温度走 PDH 的 `\Thermal Zone Information(*)\Temperature`（开尔文），取最热的 zone，
-  只接受 0–125°C。那是主板/机箱级读数，所以文案写「系统 59°」，不冒充 CPU 封装温度。
-  GPU 温度没有任何通用 API，拿不到就不画那个徽标，也不编一个数字。
+- **温度来源**：系统温度走 PDH 的 `\Thermal Zone Information(*)\Temperature`（开尔文），取最热的 zone，
+  只接受 0–125°C，文案写「系统 59°」不冒充 CPU 封装温度；GPU 核心温度、实时功耗与风扇转速走用户态
+  `nvml.dll`（NVIDIA）与 `atiadlxx.dll`（AMD ADL2），均免内核驱动与管理员权限，读不到则不编造数字。
+- **电源模式**：同时支持传统 S3 电源计划（`PowerSetActiveScheme`）与现代待机 S0ix 电源模式滑块（`PowerSetActiveOverlayScheme` / `PowerGetEffectiveOverlayScheme`），在现代 Win11 笔记本上也能顺畅切换省电/平衡/高性能。
+- **日志轮转**：启动时若 `logs/seeall.log` 达到 2 MiB，自动轮转为 `logs/seeall.log.old`，避免长期运行无限增长。
 - 进程榜：单次 `NtQuerySystemInformation(SystemProcessInformation)` 复用缓冲一次取回全部进程的工作集与累计 CPU 时间（两次采样之间的增量 ÷ 墙钟 ÷ 核数），按程序名合并后取内存前 5（详情页前 24），仅对最终保留行的主 PID 按 PID 缓存调用 `QueryFullProcessImageNameW`；间隔不到 100ms 的两次采样不算 CPU%（否则连点刷新会得到天文数字）。
-- 渲染与后台低耗：主程序默认设置 `MYGO_GPU=0`（可由环境变量覆盖）走软件光栅化，避免把 GPU 用户态驱动与几十条驱动线程常驻在托盘进程内，并启用 MyGo 的 2 秒空闲帧缓冲释放；窗口隐藏时跳过 `Invalidate()`、将本机采样降频至 5 秒（跳过进程、磁盘温度 IOCTL、电池功率与非必要 NVML，开机静默启动不预载 `nvml.dll`），并在隐藏 3 秒后触发一次 `GC + FreeOSMemory + SetProcessWorkingSetSize(-1, -1)` 回收物理页。外设与网络插件均按需退避或零目标停表。
+- 渲染与后台低耗：主程序默认设置 `MYGO_GPU=0`（可由环境变量覆盖）走软件光栅化，避免把 GPU 用户态驱动与几十条驱动线程常驻在托盘进程内，并启用 MyGo 的 2 秒空闲帧缓冲释放；窗口隐藏时跳过 `Invalidate()`、将本机采样降频至 5 秒（跳过进程、磁盘温度 IOCTL、电池功率与非必要 NVML/ADL，开机静默启动不预载 `nvml.dll` / `atiadlxx.dll`，暂停天气定时外网请求），并在隐藏 3 秒后触发一次 `GC + FreeOSMemory + SetProcessWorkingSetSize(-1, -1)` 回收物理页。外设与网络插件均按需退避或零目标停表。
 - 电池健康度：`CM_Get_Device_Interface_List` 找到电池设备，`IOCTL_BATTERY_QUERY_INFORMATION`
   读 `DesignedCapacity` 与 `FullChargedCapacity`；拿不到就不写「健康 78%」那个徽标。
-- 自带鼠标、蓝牙和本机三个插件：插件化是给后续监控对象留的口子，不是一次塞满托盘。
+- 自带鼠标、蓝牙、本机、服务器、服务五个内置插件：可选/未配置插件通过 `HideWhenOffline` 自动隐身，不占仪表盘空间。
 - 天气靠 IP 定位：认的是**出口 IP**，挂着全局代理时会定到代理落地那座城市。这是免 key 方案的
   固有限制；服务不通时左上角回到健康分，不显示一个编出来的温度。
 

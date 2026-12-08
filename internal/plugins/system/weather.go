@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"seeall/internal/core"
@@ -43,25 +44,87 @@ type skyState struct {
 	// why is the last failure, so that a machine that is offline writes one
 	// line to the log rather than one every quarter of an hour.
 	why string
-	// wake asks the watcher to look again now, which is what a refresh does.
+	// wake asks the watcher to reconsider fetching (manual refresh or visibility change).
 	wake chan struct{}
+	// forceFetch marks an explicit refresh request (e.g. Poll / city changed)
+	// that should fetch immediately even if the cached report is still fresh.
+	forceFetch atomic.Bool
 	// client is where reports come from. Nil takes the real services; a test
 	// points it somewhere of its own.
 	client *weather.Client
 }
 
-// watchSky asks about the sky once and then every weatherRefresh, on its own
-// goroutine: sampling the machine must never wait on somebody else's server.
+// watchSky fetches the sky while the panel is visible (every weatherRefresh)
+// and pauses periodic external HTTP calls while the window is hidden in the
+// tray. Reopening the panel wakes the watcher and immediately catches up if
+// no fresh report is cached.
 func (in *instance) watchSky(quit <-chan struct{}) {
+	timer := time.NewTimer(weatherRefresh)
+	defer timer.Stop()
+	stopSkyTimer := func() {
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+	}
+
+	armed := false
+	syncSky := func(force bool) {
+		visible := in.mode.Load() != panelHidden
+		if force {
+			in.fetchSky()
+		} else if visible && in.skyNeedsRefresh(time.Now()) {
+			in.fetchSky()
+		}
+		if visible {
+			resetTimer(timer, in.nextSkyWait(time.Now()))
+			armed = true
+		} else {
+			stopSkyTimer()
+			armed = false
+		}
+	}
+
+	syncSky(false)
 	for {
-		in.fetchSky()
+		var tick <-chan time.Time
+		if armed {
+			tick = timer.C
+		}
 		select {
 		case <-quit:
 			return
-		case <-time.After(weatherRefresh):
 		case <-in.sky.wake:
+			force := in.sky.forceFetch.Swap(false)
+			syncSky(force)
+		case <-tick:
+			syncSky(false)
 		}
 	}
+}
+
+func (in *instance) skyNeedsRefresh(now time.Time) bool {
+	in.sky.mu.Lock()
+	defer in.sky.mu.Unlock()
+	if !in.sky.has {
+		return true
+	}
+	return now.Sub(in.sky.say.At) >= weatherRefresh
+}
+
+func (in *instance) nextSkyWait(now time.Time) time.Duration {
+	in.sky.mu.Lock()
+	defer in.sky.mu.Unlock()
+	if !in.sky.has {
+		return weatherRefresh
+	}
+	rem := weatherRefresh - now.Sub(in.sky.say.At)
+	if rem < time.Second {
+		return weatherRefresh
+	}
+	return rem
 }
 
 // fetchSky asks the service and keeps what it said. A failure keeps the last
@@ -112,6 +175,11 @@ func (in *instance) fetchSky() {
 // quarter of an hour to be over. It never blocks: a refresh while a fetch is
 // already in flight needs no second one.
 func (in *instance) refreshSky() {
+	in.sky.forceFetch.Store(true)
+	in.wakeSky()
+}
+
+func (in *instance) wakeSky() {
 	wake := in.sky.wake
 	if wake == nil {
 		return

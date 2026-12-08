@@ -27,6 +27,7 @@ type Target struct {
 	Port          int      // Resolved SSH port (default 22)
 	User          string   // Resolved SSH username
 	IdentityFiles []string // Resolved key paths from ~/.ssh/config (in priority order)
+	ProxyJumps    []Target // Resolved ProxyJump bastion hops, in dial order
 }
 
 // Addr returns host:port suitable for net.Dial / ssh.Dial.
@@ -158,6 +159,7 @@ type sshConfigBlock struct {
 	user          string
 	port          int
 	identityFiles []string
+	proxyJump     string
 }
 
 // SSHConfig holds parsed Host blocks from ~/.ssh/config.
@@ -270,6 +272,10 @@ func ParseSSHConfig(sc *bufio.Scanner, homeDir, baseDir string, depth int) *SSHC
 				if p != "" {
 					b.identityFiles = append(b.identityFiles, p)
 				}
+			case "proxyjump":
+				if b.proxyJump == "" {
+					b.proxyJump = unquoteSSH(val)
+				}
 			}
 		}
 	}
@@ -279,7 +285,12 @@ func ParseSSHConfig(sc *bufio.Scanner, homeDir, baseDir string, depth int) *SSHC
 // Resolve applies matching ~/.ssh/config directives to a Target without
 // overriding explicit user or port provided in the target string itself.
 func (cfg *SSHConfig) Resolve(t Target, defaultUser string) Target {
+	return cfg.resolve(t, defaultUser, map[string]bool{}, 0)
+}
+
+func (cfg *SSHConfig) resolve(t Target, defaultUser string, visited map[string]bool, depth int) Target {
 	out := t
+	proxyJump := ""
 	if cfg != nil {
 		hostName := ""
 		cfgUser := ""
@@ -299,6 +310,9 @@ func (cfg *SSHConfig) Resolve(t Target, defaultUser string) Target {
 			}
 			if cfgPort == 0 && b.port > 0 {
 				cfgPort = b.port
+			}
+			if proxyJump == "" && b.proxyJump != "" {
+				proxyJump = b.proxyJump
 			}
 			for _, id := range b.identityFiles {
 				if !seenKey[id] {
@@ -326,6 +340,40 @@ func (cfg *SSHConfig) Resolve(t Target, defaultUser string) Target {
 	}
 	if out.User == "" {
 		out.User = "root"
+	}
+	if proxyJump != "" && !strings.EqualFold(strings.TrimSpace(proxyJump), "none") && depth < 4 {
+		selfKey := strings.ToLower(t.Alias)
+		visited[selfKey] = true
+		defer delete(visited, selfKey)
+
+		hops := strings.Split(proxyJump, ",")
+		var resolvedHops []Target
+		for _, rawHop := range hops {
+			rawHop = strings.TrimSpace(rawHop)
+			if rawHop == "" || strings.EqualFold(rawHop, "none") {
+				continue
+			}
+			hop, ok := parseSpec("", rawHop)
+			if !ok {
+				continue
+			}
+			hopKey := strings.ToLower(hop.Alias)
+			if visited[hopKey] {
+				continue
+			}
+			resolved := cfg.resolve(hop, defaultUser, visited, depth+1)
+			// Flatten nested ProxyJump chains in dial order before this hop.
+			if len(resolved.ProxyJumps) > 0 {
+				resolvedHops = append(resolvedHops, resolved.ProxyJumps...)
+				resolved.ProxyJumps = nil
+			}
+			resolvedHops = append(resolvedHops, resolved)
+			if len(resolvedHops) >= 4 {
+				resolvedHops = resolvedHops[:4]
+				break
+			}
+		}
+		out.ProxyJumps = resolvedHops
 	}
 	return out
 }

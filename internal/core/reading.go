@@ -120,6 +120,10 @@ type Reading struct {
 	// Details holds structured key-value lines shown when the user clicks a
 	// card to open its drill-down detail page.
 	Details []Fact
+	// SecondaryValue holds an optional paired numeric metric (such as upload
+	// bytes/sec on the "net" reading) so callers do not need to parse text.
+	SecondaryValue float64
+	HasSecondary   bool
 	// At is when the reading was taken; zero means the snapshot's time.
 	At time.Time
 }

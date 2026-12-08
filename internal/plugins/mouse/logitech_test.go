@@ -2,8 +2,10 @@ package mouse
 
 import (
 	"testing"
+	"time"
 
 	"seeall/internal/hid"
+	"seeall/internal/plugin"
 )
 
 func TestIsLogitechHIDPP(t *testing.T) {
@@ -85,5 +87,50 @@ func TestSelectMouseCollectionsDeduplicatesLogitech(t *testing.T) {
 	}
 	if got[0].Path != "rapoo1" || got[1].Path != "logi-long" {
 		t.Errorf("selectMouseCollections = [%s, %s], want [rapoo1, logi-long]", got[0].Path, got[1].Path)
+	}
+}
+
+func TestParseHIDPPDPIAndZeroDPIOmitted(t *testing.T) {
+	// Valid AdjustableDPI.getSensorDpi reply: sensor 0, current DPI = 1600 (0x0640).
+	rep := []byte{0x11, 0x01, 0x09, 0x1A, 0x00, 0x06, 0x40, 0x03, 0x20}
+	dpi, ok := parseHIDPPDPI(rep, 0x01, 0x09)
+	if !ok || dpi != 1600 {
+		t.Fatalf("parseHIDPPDPI = (%d, %v), want (1600, true)", dpi, ok)
+	}
+	// Out-of-range DPI or error frame must be rejected.
+	if _, ok := parseHIDPPDPI([]byte{0x11, 0x01, 0x09, 0x1A, 0x00, 0x00, 0x00}, 0x01, 0x09); ok {
+		t.Error("zero DPI frame should be rejected")
+	}
+	if _, ok := parseHIDPPDPI([]byte{0x11, 0x01, 0x8F, 0x09, 0x00, 0x06, 0x40}, 0x01, 0x09); ok {
+		t.Error("error frame should be rejected")
+	}
+
+	// Publishing a frame with DPI == 0 (e.g. Logitech mouse without 0x2201)
+	// must NOT emit a bogus "DPI 0" reading or fact.
+	m := Manifest()
+	env := plugin.NewEnv("mouse", m, plugin.NewSettings(m.Settings))
+	in := &instance{
+		env:        env,
+		device:     "MX Master 3S",
+		frame:      Frame{Battery: 82, DPI: 0, Link: 0x01},
+		hasFrame:   true,
+		lastAt:     time.Now(),
+		staleAfter: time.Minute,
+	}
+	in.publish()
+	snap := env.Snapshot()
+	if _, hasDPI := snap.Reading("dpi"); hasDPI {
+		t.Errorf("DPI == 0 should omit dpi reading, got %+v", snap.Readings)
+	}
+	for _, f := range snap.Facts {
+		if f.Label == "DPI" {
+			t.Errorf("DPI == 0 should omit DPI fact, got %+v", snap.Facts)
+		}
+	}
+	if len(snap.Peripherals) == 0 || snap.Peripherals[0].Detail == "" {
+		t.Fatalf("expected peripheral detail, got %+v", snap.Peripherals)
+	}
+	if snap.Peripherals[0].Detail == "DPI 0 · 刚刚" {
+		t.Errorf("peripheral detail still shows DPI 0: %q", snap.Peripherals[0].Detail)
 	}
 }

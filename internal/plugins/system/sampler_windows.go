@@ -100,6 +100,7 @@ type sampler struct {
 	gpuFound bool
 	resolved bool
 	nvml     nvmlClient
+	adl      adlClient
 
 	// logf records what the page cannot say: a counter the machine does not
 	// have is a reading missing from a page that otherwise looks fine, and
@@ -127,6 +128,8 @@ func (s *sampler) init() {
 func (s *sampler) close() {
 	s.nvml.close()
 	s.nvml.tried = false
+	s.adl.close()
+	s.adl.tried = false
 	if s.perf != nil {
 		s.perf.close()
 		s.perf = nil
@@ -416,6 +419,10 @@ func (s *sampler) sampleGPU(m *metrics, card gpuAdapter, found bool, gpuKey stri
 			m.HasGPUTemp, m.GPUTempC = nv.HasTemp, nv.TempC
 			m.HasGPUPower, m.GPUPowerW = nv.HasPower, nv.PowerW
 			m.HasGPUFan, m.GPUFanPct = nv.HasFan, nv.FanPct
+		} else if amd, ok := s.adl.sample(card); ok {
+			m.HasGPUTemp, m.GPUTempC = amd.HasTemp, amd.TempC
+			m.HasGPUPower, m.GPUPowerW = amd.HasPower, amd.PowerW
+			m.HasGPUFan, m.GPUFanPct = amd.HasFan, amd.FanPct
 		}
 	}
 }
