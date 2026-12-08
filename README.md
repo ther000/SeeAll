@@ -24,7 +24,7 @@
 | 服务器 | 通过 SSH 免装 Agent 监控远端 Linux 服务器（VPS / NAS / Docker 宿主机）的 CPU、Load 1/5/15、内存/Swap、磁盘挂载点与网卡实时吞吐；复用 `~/.ssh/config`（含 `ProxyJump` 跳板机）、本地私钥与 Windows OpenSSH Agent，详情页支持一键打开终端连 SSH，默认留空不占卡片位，失联或爆负载自动触发托盘标红接管 | 可用（在设置页填写服务器别名或 `user@IP` 即可启用） |
 | 服务 | 常用 HTTP(S) 网址与本地 TCP 端口（如 NAS、本地 Ollama）的在线率与延迟，支持可选跳过自签名证书校验与详情页一键浏览器打开；默认留空不占卡片位，任一服务不可达时触发托盘圆环标红接管 | 可用（在设置页填写探活目标即可启用） |
 | Docker | 直连本机 Docker Engine 命名管道（`\\.\pipe\docker_engine`，无子进程开销）或 `tcp://host:port`（兼容 WSL2/远端引擎），监视运行中与异常退出容器，详情页支持一键启停/重启与内联查看最近 30 行容器日志；未启动 Docker 时自动隐藏 | 可用（Docker 运行时自动出现） |
-| 本地 AI | 自动探测本机 Ollama（`11434`）、LM Studio（`1234`）以及用户配置的 OpenAI 兼容端点（`llama-server` / `vLLM` `/v1/models`），展示已加载模型的显存占用与量化规格，详情页支持一键卸载 Ollama / LM Studio 模型释放显存；未启动推理服务时自动隐藏 | 可用（服务启动时自动出现） |
+| 本地 AI | 自动探测本机 Ollama（`11434`）、LM Studio（`1234`）、ComfyUI（`8188` / `8000`）以及用户配置的 OpenAI 兼容端点（`llama-server` / `vLLM` `/v1/models`），展示已加载模型显存占用、量化规格与 ComfyUI 队列状态，详情页支持一键卸载 Ollama / LM Studio 模型、释放 ComfyUI 显存与中断运行中任务；未启动推理服务时自动隐藏 | 可用（服务启动时自动出现） |
 | 自定义 | 接入任意 HTTP(S) JSON（`{value,unit,badge,detail,severity}`）或本机命令（`cmd:...`）指标，自动融入波形轨道、详情页与托盘异常告警；默认留空自动隐藏 | 可用（在设置页填写数据源即可启用） |
 
 ## 用法

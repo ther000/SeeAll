@@ -7,6 +7,7 @@
 
 ### 新增
 
+- **本地 AI 插件支持 ComfyUI 队列与显存控制**（`internal/plugins/ai`、`internal/panel/detail_dev.go`）：自动探测本机 `8188` / `8000`（严格校验 `/system_stats` 的 `comfyui_version` 防止误判其他本地服务），展示显存占用与运行/排队任务数，详情页支持一键「释放显存」（`POST /free`）与「中断」当前任务（`POST /interrupt`）。
 - **进程榜 GPU 占用排序与过滤**（`internal/plugins/system`、`internal/panel`）：在 PDH 遍历 `\GPU Engine(*)\Utilization Percentage` 时原地解析 `pid_xxxx` 并按所选显卡 LUID 汇总到同名进程，主面板与「全部进程」页新增 `GPU%` 排序列，展开页新增「仅 GPU」一键筛选。
 - **网络详情页出口 IP 探测与刷新 DNS**（`internal/weather`、`internal/plugins/system/net_diag_windows.go`、`internal/panel/detail.go`）：打开网络详情页按需并发探测当前公网出口 IP 与落地地区（支持点击复制），新增「刷新 DNS」按钮调用 `dnsapi.dll` 的 `DnsFlushResolverCache`。
 - **Docker & 本地 AI 详情页排障闭环**（`internal/plugins/docker`、`internal/plugins/ai`、`internal/panel/detail_dev.go`）：Docker 引擎通道兼容 `tcp://host:port`（支持 WSL2/远端引擎），容器行新增「日志」按钮直连引擎拉取最近 30 行日志并自动剥离 8 字节多路复用头在面板内联展示与复制；本地 AI 补齐 LM Studio 模型卸载并支持 OpenAI 兼容 `/v1/models` 端点（`llama-server` / `vLLM` 等）。

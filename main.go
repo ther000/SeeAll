@@ -258,6 +258,17 @@ func main() {
 		}()
 		return nil
 	}
+	s.panel.OnInterruptAI = func(engine, endpoint string) error {
+		go func() {
+			if strings.EqualFold(engine, "ComfyUI") {
+				if err := ai.InterruptComfyUI(endpoint); err != nil {
+					log.Printf("ai 中断 ComfyUI 任务失败：%v", err)
+				}
+				s.host.RefreshOne("ai")
+			}
+		}()
+		return nil
+	}
 	s.panel.OnResetTraffic = func() {
 		s.host.ResetDailyTraffic()
 	}

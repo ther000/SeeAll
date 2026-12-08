@@ -320,25 +320,54 @@ func (a *App) aiModelRow(c *ui.Context, d dash, instID string, m core.AIModel) {
 				ui.Text(c, strings.Join(meta, " · ")).FontSize(11.5).FontFeatures("tnum").
 					TextColor(d.muted).MaxLines(1)
 			})
-			if m.CanUnload && a.OnUnloadAI != nil {
-				btn := ui.ButtonBase(c).Label("卸载模型 "+m.Name).
-					Tooltip("从显存卸载 "+m.Name).
-					Padding(4, 9).Radius(7).Background(d.Danger.Alpha(0.12)).Shrink(0)
-				if btn.Hovered() {
-					btn.Background(d.Danger.Alpha(0.20))
-				}
-				btn.Children(func() {
-					ui.Text(c, "卸载").FontSize(11.5).FontWeight(600).TextColor(d.Danger).NoWrap()
-				})
-				if btn.Clicked() {
-					if err := a.OnUnloadAI(m.Engine, m.Endpoint, m.Name); err != nil {
-						c.Toast("卸载失败：" + err.Error())
-					} else {
-						c.Toast("已卸载 " + m.Name)
-						a.Host.RefreshOne(instID)
+			ui.Row(c).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
+				if m.CanInterrupt && a.OnInterruptAI != nil {
+					ibtn := ui.ButtonBase(c).Label("中断任务 "+m.Name).
+						Tooltip("中断正在执行的 "+m.Engine+" 任务").
+						Padding(4, 9).Radius(7).Background(d.Warning.Alpha(0.14)).Shrink(0)
+					if ibtn.Hovered() {
+						ibtn.Background(d.Warning.Alpha(0.22))
+					}
+					ibtn.Children(func() {
+						ui.Text(c, "中断").FontSize(11.5).FontWeight(600).TextColor(d.Warning).NoWrap()
+					})
+					if ibtn.Clicked() {
+						if err := a.OnInterruptAI(m.Engine, m.Endpoint); err != nil {
+							c.Toast("中断失败：" + err.Error())
+						} else {
+							c.Toast("已发送中断请求")
+							a.Host.RefreshOne(instID)
+						}
 					}
 				}
-			}
+				if m.CanUnload && a.OnUnloadAI != nil {
+					btnText := "卸载"
+					tipText := "从显存卸载 " + m.Name
+					okToast := "已卸载 " + m.Name
+					if strings.EqualFold(m.Engine, "ComfyUI") {
+						btnText = "释放显存"
+						tipText = "释放 ComfyUI 驻留模型与显存缓存"
+						okToast = "已释放 ComfyUI 显存"
+					}
+					btn := ui.ButtonBase(c).Label("卸载模型 "+m.Name).
+						Tooltip(tipText).
+						Padding(4, 9).Radius(7).Background(d.Danger.Alpha(0.12)).Shrink(0)
+					if btn.Hovered() {
+						btn.Background(d.Danger.Alpha(0.20))
+					}
+					btn.Children(func() {
+						ui.Text(c, btnText).FontSize(11.5).FontWeight(600).TextColor(d.Danger).NoWrap()
+					})
+					if btn.Clicked() {
+						if err := a.OnUnloadAI(m.Engine, m.Endpoint, m.Name); err != nil {
+							c.Toast("卸载失败：" + err.Error())
+						} else {
+							c.Toast(okToast)
+							a.Host.RefreshOne(instID)
+						}
+					}
+				}
+			})
 		})
 		if m.SizeBytes > 0 && m.VRAMBytes > 0 {
 			gpuPct := clamp01(m.VRAMBytes / m.SizeBytes)

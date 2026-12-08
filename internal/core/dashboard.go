@@ -154,16 +154,19 @@ type Container struct {
 	Ports    string
 }
 
-// AIModel describes one locally loaded LLM/inference model (Ollama / LM Studio).
+// AIModel describes one locally loaded LLM/inference model or runtime (Ollama / LM Studio / ComfyUI).
 type AIModel struct {
-	Engine    string
-	Endpoint  string
-	Name      string
-	SizeBytes float64
-	VRAMBytes float64
-	ParamSize string
-	Quant     string
-	CanUnload bool
+	Engine       string
+	Endpoint     string
+	Name         string
+	SizeBytes    float64
+	VRAMBytes    float64
+	ParamSize    string
+	Quant        string
+	CanUnload    bool
+	QueueRunning int
+	QueuePending int
+	CanInterrupt bool
 }
 
 var protectedProcesses = map[string]bool{

@@ -22,8 +22,10 @@ import (
 )
 
 const (
-	defaultOllamaURL   = "http://127.0.0.1:11434"
-	defaultLMStudioURL = "http://127.0.0.1:1234"
+	defaultOllamaURL         = "http://127.0.0.1:11434"
+	defaultLMStudioURL       = "http://127.0.0.1:1234"
+	defaultComfyUIURL        = "http://127.0.0.1:8188"
+	defaultComfyUIDesktopURL = "http://127.0.0.1:8000"
 
 	visibleActiveInterval = 6 * time.Second
 	hiddenActiveInterval  = 30 * time.Second
@@ -39,7 +41,7 @@ func Manifest() plugin.Manifest {
 	return plugin.Manifest{
 		ID:              "ai",
 		Name:            "本地 AI",
-		Summary:         "Ollama / LM Studio 驻留显存模型与一键卸载",
+		Summary:         "Ollama / LM Studio / ComfyUI 显存与队列监控、一键释放",
 		Kind:            plugin.KindNetwork,
 		Icon:            "ai",
 		DefaultInstance: "本地 AI",
@@ -51,8 +53,8 @@ func Manifest() plugin.Manifest {
 				Label:       "推理地址",
 				Type:        plugin.SettingText,
 				Default:     "",
-				Placeholder: "默认 Ollama / LM Studio，或填 llama-server / vLLM 地址",
-				Description: "留空自动探测本机 11434 与 1234，支持 OpenAI 兼容 /v1/models，未启动自动隐藏",
+				Placeholder: "默认 Ollama / LM Studio / ComfyUI，或填自定义地址",
+				Description: "留空自动探测本机 11434 / 1234 / 8188 / 8000，支持 OpenAI 兼容 /v1/models，未启动自动隐藏",
 				Wide:        true,
 			},
 		},
@@ -212,6 +214,8 @@ func parseEndpoints(raw string) []endpointSpec {
 		return []endpointSpec{
 			{engine: "Ollama", base: defaultOllamaURL},
 			{engine: "LM Studio", base: defaultLMStudioURL},
+			{engine: "ComfyUI", base: defaultComfyUIURL},
+			{engine: "ComfyUI", base: defaultComfyUIDesktopURL},
 		}
 	}
 	raw = strings.NewReplacer("，", ",", "；", ",", ";", ",", "\r", " ", "\n", " ", "\t", " ").Replace(raw)
@@ -242,6 +246,8 @@ func parseEndpoints(raw string) []endpointSpec {
 			engine = "Ollama"
 		case u.Port() == "1234" || strings.Contains(lower, "lmstudio"):
 			engine = "LM Studio"
+		case u.Port() == "8188" || strings.Contains(lower, "comfy"):
+			engine = "ComfyUI"
 		case strings.Contains(lower, "vllm"):
 			engine = "vLLM"
 		case strings.Contains(lower, "llama"):
@@ -279,6 +285,8 @@ func (in *instance) runOnce(parent context.Context) {
 				models, ok = queryLMStudio(ctx, in.client, spec.base)
 			case "Ollama":
 				models, ok = queryOllama(ctx, in.client, spec.base)
+			case "ComfyUI":
+				models, ok = queryComfyUI(ctx, in.client, spec.base)
 			case "vLLM", "llama.cpp":
 				models, ok = queryOpenAICompat(ctx, in.client, spec.base, spec.engine)
 			default:
@@ -286,6 +294,8 @@ func (in *instance) runOnce(parent context.Context) {
 					engine, models, ok = "Ollama", m, true
 				} else if m, hit := queryLMStudio(ctx, in.client, spec.base); hit {
 					engine, models, ok = "LM Studio", m, true
+				} else if m, hit := queryComfyUI(ctx, in.client, spec.base); hit {
+					engine, models, ok = "ComfyUI", m, true
 				} else if m, hit := queryOpenAICompat(ctx, in.client, spec.base, "OpenAI API"); hit {
 					engine, models, ok = "OpenAI API", m, true
 				}
@@ -468,6 +478,140 @@ func queryOpenAICompat(ctx context.Context, client *http.Client, base, engine st
 	return out, true
 }
 
+func queryComfyUI(ctx context.Context, client *http.Client, base string) ([]core.AIModel, bool) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/system_stats", nil)
+	if err != nil {
+		return nil, false
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, false
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	if err != nil {
+		return nil, false
+	}
+	var stats struct {
+		System struct {
+			ComfyUIVersion string `json:"comfyui_version"`
+		} `json:"system"`
+		Devices []struct {
+			Name           string  `json:"name"`
+			Type           string  `json:"type"`
+			VRAMTotal      float64 `json:"vram_total"`
+			VRAMFree       float64 `json:"vram_free"`
+			TorchVRAMTotal float64 `json:"torch_vram_total"`
+		} `json:"devices"`
+	}
+	if err := json.Unmarshal(body, &stats); err != nil {
+		return nil, false
+	}
+	// Strict fingerprint check so unrelated local HTTP servers on :8000/:8188
+	// are never misidentified as ComfyUI.
+	if strings.TrimSpace(stats.System.ComfyUIVersion) == "" {
+		return nil, false
+	}
+
+	running, pending := queryComfyUIQueue(ctx, client, base)
+
+	var vramTotal, vramUsed float64
+	devName := "ComfyUI"
+	for i, dev := range stats.Devices {
+		isGPU := !strings.EqualFold(strings.TrimSpace(dev.Type), "cpu")
+		if i == 0 || isGPU {
+			if cleaned := cleanComfyDeviceName(dev.Name); cleaned != "" {
+				devName = cleaned
+			}
+			vramTotal = dev.VRAMTotal
+			if dev.TorchVRAMTotal > 0 {
+				vramUsed = dev.TorchVRAMTotal
+			} else if dev.VRAMTotal > dev.VRAMFree && dev.VRAMFree >= 0 {
+				vramUsed = dev.VRAMTotal - dev.VRAMFree
+			}
+			if isGPU {
+				break
+			}
+		}
+	}
+
+	queueLabel := "空闲"
+	switch {
+	case running > 0 && pending > 0:
+		queueLabel = fmt.Sprintf("运行 %d · 排队 %d", running, pending)
+	case running > 0:
+		queueLabel = fmt.Sprintf("运行 %d", running)
+	case pending > 0:
+		queueLabel = fmt.Sprintf("排队 %d", pending)
+	}
+
+	ver := strings.TrimSpace(stats.System.ComfyUIVersion)
+	if ver != "" && !strings.HasPrefix(strings.ToLower(ver), "v") {
+		ver = "v" + ver
+	}
+
+	return []core.AIModel{{
+		Engine:       "ComfyUI",
+		Endpoint:     base,
+		Name:         devName,
+		SizeBytes:    vramTotal,
+		VRAMBytes:    vramUsed,
+		ParamSize:    queueLabel,
+		Quant:        ver,
+		CanUnload:    true,
+		QueueRunning: running,
+		QueuePending: pending,
+		CanInterrupt: running > 0,
+	}}, true
+}
+
+func queryComfyUIQueue(ctx context.Context, client *http.Client, base string) (running, pending int) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/queue", nil)
+	if err != nil {
+		return 0, 0
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, 0
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 0, 0
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	if err != nil {
+		return 0, 0
+	}
+	var payload struct {
+		QueueRunning []json.RawMessage `json:"queue_running"`
+		QueuePending []json.RawMessage `json:"queue_pending"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return 0, 0
+	}
+	return len(payload.QueueRunning), len(payload.QueuePending)
+}
+
+func cleanComfyDeviceName(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	// Typical ComfyUI device string: "cuda:0 NVIDIA GeForce RTX 3060 Laptop GPU : cudaMallocAsync"
+	if idx := strings.Index(s, " : "); idx > 0 {
+		s = strings.TrimSpace(s[:idx])
+	}
+	if strings.HasPrefix(strings.ToLower(s), "cuda:") {
+		if sp := strings.IndexByte(s, ' '); sp > 0 {
+			s = strings.TrimSpace(s[sp+1:])
+		}
+	}
+	return s
+}
+
 func snapshotFor(engines []string, models []core.AIModel, at time.Time) core.Snapshot {
 	badge := engines[0]
 	if len(engines) > 1 {
@@ -475,10 +619,16 @@ func snapshotFor(engines []string, models []core.AIModel, at time.Time) core.Sna
 	}
 
 	var totalVRAM float64
+	var totalRunning, totalPending int
 	var tipLines []string
 	for _, m := range models {
 		totalVRAM += m.VRAMBytes
+		totalRunning += m.QueueRunning
+		totalPending += m.QueuePending
 		line := m.Name
+		if m.ParamSize != "" && m.Engine == "ComfyUI" {
+			line += " · " + m.ParamSize
+		}
 		if m.VRAMBytes > 0 {
 			line += " · 显存 " + core.FormatBytes(m.VRAMBytes)
 		}
@@ -503,15 +653,36 @@ func snapshotFor(engines []string, models []core.AIModel, at time.Time) core.Sna
 	case totalVRAM > 0:
 		lead.Value = totalVRAM
 		lead.Unit = core.UnitBytes
-		asideText = fmt.Sprintf("%d 模型", len(models))
+		if len(models) == 1 && models[0].Engine == "ComfyUI" {
+			asideText = models[0].ParamSize
+		} else if totalRunning > 0 {
+			asideText = fmt.Sprintf("运行 %d", totalRunning)
+		} else {
+			asideText = fmt.Sprintf("%d 模型", len(models))
+		}
 		title = models[0].Name
 		if len(models) > 1 {
 			title = fmt.Sprintf("%s 等 %d 个", models[0].Name, len(models))
 		}
 	default:
-		lead.Value = float64(len(models))
-		lead.Text = fmt.Sprintf("%d 模型", len(models))
+		if len(models) == 1 && models[0].Engine == "ComfyUI" {
+			lead.Text = models[0].ParamSize
+			if totalRunning == 0 && totalPending == 0 {
+				lead.Severity = core.SeverityInfo
+			}
+		} else {
+			lead.Value = float64(len(models))
+			lead.Text = fmt.Sprintf("%d 模型", len(models))
+		}
 		title = models[0].Name
+	}
+
+	subtitle := fmt.Sprintf("%s · %d 个已加载模型", strings.Join(engines, " / "), len(models))
+	if len(models) == 1 && models[0].Engine == "ComfyUI" {
+		subtitle = fmt.Sprintf("ComfyUI · %s", models[0].ParamSize)
+		if models[0].Quant != "" {
+			subtitle = fmt.Sprintf("ComfyUI %s · %s", models[0].Quant, models[0].ParamSize)
+		}
 	}
 
 	readings := []core.Reading{
@@ -528,19 +699,80 @@ func snapshotFor(engines []string, models []core.AIModel, at time.Time) core.Sna
 		At:       at,
 		Status:   core.StatusOK,
 		Title:    title,
-		Subtitle: fmt.Sprintf("%s · %d 个已加载模型", strings.Join(engines, " / "), len(models)),
+		Subtitle: subtitle,
 		Primary:  "models",
 		Readings: readings,
 		AIModels: models,
 	}
 }
 
-// UnloadModel evicts a loaded model from Ollama or LM Studio VRAM.
+// UnloadModel evicts a loaded model from Ollama / LM Studio VRAM, or frees
+// loaded models & caches in ComfyUI.
 func UnloadModel(engine, endpoint, model string) error {
-	if strings.EqualFold(strings.TrimSpace(engine), "LM Studio") {
+	switch strings.ToLower(strings.TrimSpace(engine)) {
+	case "lm studio":
 		return UnloadLMStudioModel(endpoint, model)
+	case "comfyui":
+		return FreeComfyUI(endpoint)
+	default:
+		return UnloadOllamaModel(endpoint, model)
 	}
-	return UnloadOllamaModel(endpoint, model)
+}
+
+// FreeComfyUI asks a local ComfyUI server to unload cached models and release VRAM.
+func FreeComfyUI(endpoint string) error {
+	endpoint = strings.TrimRight(strings.TrimSpace(endpoint), "/")
+	if endpoint == "" {
+		endpoint = defaultComfyUIURL
+	}
+	payload, err := json.Marshal(map[string]any{
+		"unload_models": true,
+		"free_memory":   true,
+	})
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), unloadTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+"/free", bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	client := &http.Client{Timeout: unloadTimeout}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("ComfyUI 释放显存返回状态 %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// InterruptComfyUI cancels the currently executing ComfyUI workflow prompt.
+func InterruptComfyUI(endpoint string) error {
+	endpoint = strings.TrimRight(strings.TrimSpace(endpoint), "/")
+	if endpoint == "" {
+		endpoint = defaultComfyUIURL
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), unloadTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+"/interrupt", nil)
+	if err != nil {
+		return err
+	}
+	client := &http.Client{Timeout: unloadTimeout}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("ComfyUI 中断任务返回状态 %d", resp.StatusCode)
+	}
+	return nil
 }
 
 // UnloadLMStudioModel attempts to unload a model from LM Studio via its REST

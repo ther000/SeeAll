@@ -762,6 +762,49 @@ func TestDockerAIDetailAndDailyTrafficCard(t *testing.T) {
 	if unloadedEngine != "Ollama" || unloadedEndpoint != "http://127.0.0.1:11434" || unloadedModel != "qwen2.5:14b" {
 		t.Fatalf("OnUnloadAI = (%q, %q, %q)", unloadedEngine, unloadedEndpoint, unloadedModel)
 	}
+
+	// 4. ComfyUI in AI detail renders queue metadata, free-VRAM and interrupt actions.
+	interruptedEngine, interruptedEndpoint := "", ""
+	p.OnInterruptAI = func(engine, ep string) error {
+		interruptedEngine, interruptedEndpoint = engine, ep
+		return nil
+	}
+	h.Inject("ai", core.Snapshot{
+		Status:   core.StatusOK,
+		Title:    "RTX 3060 Laptop GPU",
+		Subtitle: "ComfyUI v0.3.26 · 运行 1 · 排队 2",
+		Primary:  "models",
+		Readings: []core.Reading{{ID: "models", Label: "模型", Value: 3 << 30, Unit: core.UnitBytes, Severity: core.SeverityOK}},
+		AIModels: []core.AIModel{{
+			Engine:       "ComfyUI",
+			Endpoint:     "http://127.0.0.1:8188",
+			Name:         "RTX 3060 Laptop GPU",
+			SizeBytes:    6 << 30,
+			VRAMBytes:    3 << 30,
+			ParamSize:    "运行 1 · 排队 2",
+			Quant:        "v0.3.26",
+			CanUnload:    true,
+			QueueRunning: 1,
+			QueuePending: 2,
+			CanInterrupt: true,
+		}},
+	})
+	ttComfy := ui.NewTester(p.View, size.Width, size.Height)
+	if !ttComfy.HasText("释放显存") || !ttComfy.HasText("中断") {
+		t.Fatalf("ComfyUI detail missing action buttons; texts=%v", ttComfy.Texts())
+	}
+	if err := ttComfy.Click("中断任务 RTX 3060 Laptop GPU"); err != nil {
+		t.Fatalf("click interrupt: %v", err)
+	}
+	if interruptedEngine != "ComfyUI" || interruptedEndpoint != "http://127.0.0.1:8188" {
+		t.Fatalf("OnInterruptAI = (%q, %q)", interruptedEngine, interruptedEndpoint)
+	}
+	if err := ttComfy.Click("卸载模型 RTX 3060 Laptop GPU"); err != nil {
+		t.Fatalf("click free comfy vram: %v", err)
+	}
+	if unloadedEngine != "ComfyUI" || unloadedEndpoint != "http://127.0.0.1:8188" {
+		t.Fatalf("OnUnloadAI for ComfyUI = (%q, %q)", unloadedEngine, unloadedEndpoint)
+	}
 }
 
 func TestProcessGPUSortFilterAndNetDiagPublicIPFlushDNS(t *testing.T) {

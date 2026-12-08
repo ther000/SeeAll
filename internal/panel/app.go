@@ -89,6 +89,7 @@ type App struct {
 	OnDockerAction func(pipePath, containerID, action string) error
 	OnDockerLogs   func(pipePath, containerID string, deliver func(logs string, err error))
 	OnUnloadAI     func(engine, endpoint, model string) error
+	OnInterruptAI  func(engine, endpoint string) error
 	OnResetTraffic func()
 	OnHide         func()
 
