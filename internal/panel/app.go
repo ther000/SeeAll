@@ -259,6 +259,9 @@ func (a *App) SetMini(on bool) {
 	}
 }
 
+// DetailTarget reports the currently open detail page target, or "" on the main dashboard.
+func (a *App) DetailTarget() string { return a.detailTarget }
+
 // OpenDetail switches the dashboard into a drill-down detail page for one card.
 func (a *App) OpenDetail(target string) {
 	a.detailTarget = target

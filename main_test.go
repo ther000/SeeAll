@@ -5,12 +5,16 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
+
 	"seeall/internal/app"
 	"seeall/internal/core"
+	"seeall/internal/panel"
 	"seeall/internal/tray"
 )
 
@@ -300,5 +304,90 @@ func TestRefreshCoalescerNonBlockingAndCoalesces(t *testing.T) {
 	}
 	if got := runs.Load(); got != 2 {
 		t.Fatalf("coalesced runs = %d, want 2 (1 in-flight + 1 coalesced)", got)
+	}
+}
+
+func TestBuildMenuItemsStructureAndActions(t *testing.T) {
+	h := app.NewHost(t.TempDir())
+	if err := h.Load(); err != nil {
+		t.Fatal(err)
+	}
+	h.Inject("system", core.Snapshot{
+		Status:     core.StatusOK,
+		Health:     88,
+		HealthNote: "良好",
+		Readings: []core.Reading{
+			{ID: "cpu", Label: "CPU", Value: 19, Unit: core.UnitPercent, Severity: core.SeverityOK},
+			{ID: "mem", Label: "内存", Value: 50, Unit: core.UnitPercent, Severity: core.SeverityOK},
+		},
+	})
+	h.Inject("mouse", core.Snapshot{
+		Status:  core.StatusOK,
+		Primary: "battery",
+		Readings: []core.Reading{
+			{ID: "battery", Label: "电量", Value: 89, Unit: core.UnitPercent, Severity: core.SeverityOK},
+		},
+	})
+
+	p := panel.New(h)
+	s := &state{host: h, panel: p}
+
+	findItem := func(items []*mygo.MenuItem, match func(*mygo.MenuItem) bool) *mygo.MenuItem {
+		for _, it := range items {
+			if match(it) {
+				return it
+			}
+		}
+		return nil
+	}
+
+	items := s.buildMenuItems()
+	sysItem := findItem(items, func(it *mygo.MenuItem) bool { return strings.HasPrefix(it.Label, "本机") })
+	if sysItem == nil || !strings.Contains(sysItem.Label, "88 良好") || !strings.Contains(sysItem.Label, "CPU 19%") || !strings.Contains(sysItem.Label, "内存 50%") {
+		t.Fatalf("unexpected machine menu item: %+v", sysItem)
+	}
+	mouseItem := findItem(items, func(it *mygo.MenuItem) bool { return strings.HasPrefix(it.Label, "鼠标") })
+	if mouseItem == nil || !strings.Contains(mouseItem.Label, "89%") {
+		t.Fatalf("unexpected mouse menu item: %+v", mouseItem)
+	}
+	// Clicking a combined device item opens its detail page directly.
+	mouseItem.Click(mouseItem, nil)
+	if got := p.DetailTarget(); got != "device:mouse" {
+		t.Errorf("clicking mouse menu item set detail target = %q, want device:mouse", got)
+	}
+	// Clicking machine item returns from detail to main dashboard.
+	sysItem.Click(sysItem, nil)
+	if got := p.DetailTarget(); got != "" {
+		t.Errorf("clicking machine menu item left detail target = %q, want empty", got)
+	}
+
+	// Visibility toggle reflects live window visibility.
+	if findItem(items, func(it *mygo.MenuItem) bool { return it.Label == "显示面板" }) == nil {
+		t.Errorf("hidden panel should label toggle as 显示面板")
+	}
+	s.winVisible.Store(true)
+	items = s.buildMenuItems()
+	if findItem(items, func(it *mygo.MenuItem) bool { return it.Label == "隐藏面板" }) == nil {
+		t.Errorf("visible panel should label toggle as 隐藏面板")
+	}
+
+	// Tray display mode submenu switches mode and reflects radio check.
+	trayMenu := findItem(items, func(it *mygo.MenuItem) bool { return it.Label == "托盘显示" })
+	if trayMenu == nil || len(trayMenu.Submenu) == 0 {
+		t.Fatalf("missing 托盘显示 submenu")
+	}
+	cpuOpt := findItem(trayMenu.Submenu, func(it *mygo.MenuItem) bool { return it.Label == "CPU 占用" })
+	if cpuOpt == nil {
+		t.Fatalf("missing CPU 占用 option in 托盘显示 submenu")
+	}
+	cpuOpt.Click(cpuOpt, nil)
+	if got := h.TrayMode(); got != app.TrayCPU {
+		t.Errorf("host.TrayMode() = %q, want %q", got, app.TrayCPU)
+	}
+
+	// Quit item carries Chinese label and RoleQuit.
+	quitItem := findItem(items, func(it *mygo.MenuItem) bool { return it.Role == mygo.RoleQuit })
+	if quitItem == nil || quitItem.Label != "退出 SeeAll" {
+		t.Errorf("quit item = %+v, want Label=退出 SeeAll with RoleQuit", quitItem)
 	}
 }

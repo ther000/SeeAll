@@ -701,7 +701,7 @@ func (s *state) createTray() {
 		if s.quitting.Load() || s.tray == nil {
 			return
 		}
-		if s.win != nil {
+		if s.win != nil && !s.panel.Pinned && !s.panel.Mini {
 			s.win.Hide()
 		}
 		s.tray.SetMenu(s.buildMenu())
@@ -1106,52 +1106,152 @@ func (s *state) setAwakeFor(d time.Duration) {
 	s.refresh()
 }
 
-// buildMenu is the tray's right-click menu: every monitor, then the app's
-// own items.
+// traySummaryLabel formats a compact, scannable status line for a monitor in
+// the tray right-click menu.
+func traySummaryLabel(in *app.Instance, snap core.Snapshot) string {
+	if !in.Manifest().Combined {
+		var parts []string
+		if snap.Health > 0 {
+			h := fmt.Sprintf("%d", snap.Health)
+			if snap.HealthNote != "" {
+				h += " " + snap.HealthNote
+			}
+			parts = append(parts, h)
+		}
+		if r, ok := snap.Reading("cpu"); ok {
+			if v := r.Format(); v != "" {
+				parts = append(parts, "CPU "+v)
+			}
+		}
+		if r, ok := snap.Reading("mem"); ok {
+			if v := r.Format(); v != "" {
+				parts = append(parts, "内存 "+v)
+			}
+		}
+		if len(parts) > 0 {
+			return in.Name + "  " + strings.Join(parts, " · ")
+		}
+	}
+	if value := panel.Headline(snap); value != "" {
+		return in.Name + "  " + value
+	}
+	return in.Name + " · " + snap.Status.String()
+}
+
+// buildMenu is the tray's right-click menu: live status shortcuts, panel
+// controls, quick tray/appearance switches, and app actions.
 func (s *state) buildMenu() *mygo.Menu {
+	return mygo.NewMenu(s.buildMenuItems())
+}
+
+func (s *state) buildMenuItems() []*mygo.MenuItem {
 	instances := s.host.Instances()
-	items := make([]*mygo.MenuItem, 0, len(instances)+12)
+	items := make([]*mygo.MenuItem, 0, len(instances)+16)
+	shown := 0
 	for _, in := range instances {
 		snap := in.Snapshot()
 		if in.Manifest().HideWhenOffline && len(snap.Readings) == 0 {
 			continue
 		}
-		label := in.Name + " · " + snap.Status.String()
-		if value := panel.Headline(snap); value != "" {
-			label = in.Name + " — " + value
-		}
+		shown++
 		id := in.ID
+		combined := in.Manifest().Combined
 		items = append(items, &mygo.MenuItem{
-			Label: label,
+			Label: traySummaryLabel(in, snap),
 			Click: func(*mygo.MenuItem, *mygo.Window) {
 				s.panel.SetMini(false)
-				s.panel.SetSelected(id)
+				if combined {
+					s.panel.OpenDetail("device:" + id)
+				} else {
+					s.panel.CloseDetail()
+					s.panel.SetSelected(id)
+				}
 				s.show()
 			},
 		})
 	}
-	if len(instances) == 0 {
+	if shown == 0 {
 		items = append(items, &mygo.MenuItem{Label: "还没有监控项", Disabled: true})
 	}
+
 	awakeOn, _, awakeUntil := false, time.Time{}, time.Time{}
 	if s.keepAwake != nil {
 		awakeOn, _, awakeUntil = s.keepAwake.Status()
 	}
 	awakeLabel := "屏幕常亮"
+	awakeForever := awakeOn && awakeUntil.IsZero()
 	if awakeOn {
 		if !awakeUntil.IsZero() {
-			awakeLabel = "屏幕常亮（定时中）"
+			if rem := time.Until(awakeUntil); rem >= time.Minute {
+				awakeLabel = fmt.Sprintf("屏幕常亮（剩余 %s）", core.FormatSpan(rem))
+			} else {
+				awakeLabel = "屏幕常亮（不足 1 分钟）"
+			}
 		} else {
 			awakeLabel = "屏幕常亮（已开启）"
 		}
 	}
+
 	hkAccel := s.host.Hotkey()
 	if hkAccel == app.HotkeyNone {
 		hkAccel = ""
 	}
+	toggleLabel := "显示面板"
+	if s.winVisible.Load() {
+		toggleLabel = "隐藏面板"
+	}
+
+	curTrayMode := s.host.TrayMode()
+	trayModeSpecs := []struct {
+		mode, label string
+	}{
+		{app.TrayAuto, "自动切换"},
+		{app.TrayMouse, "鼠标电量"},
+		{app.TrayHealth, "健康评分"},
+		{app.TrayCPU, "CPU 占用"},
+		{app.TrayMem, "内存占用"},
+		{app.TrayTemp, "系统温度"},
+	}
+	trayModeItems := make([]*mygo.MenuItem, 0, len(trayModeSpecs))
+	for _, spec := range trayModeSpecs {
+		m := spec.mode
+		trayModeItems = append(trayModeItems, &mygo.MenuItem{
+			Label:   spec.label,
+			Type:    mygo.MenuItemRadio,
+			Checked: curTrayMode == m,
+			Click: func(*mygo.MenuItem, *mygo.Window) {
+				s.host.SetTrayMode(m)
+				s.refreshTrayIcon()
+			},
+		})
+	}
+
+	curAppearance := s.host.Appearance()
+	appearanceSpecs := []struct {
+		mode, label string
+	}{
+		{app.AppearanceAuto, "跟随系统"},
+		{app.AppearanceLight, "浅色"},
+		{app.AppearanceDark, "深色"},
+	}
+	appearanceItems := make([]*mygo.MenuItem, 0, len(appearanceSpecs))
+	for _, spec := range appearanceSpecs {
+		m := spec.mode
+		appearanceItems = append(appearanceItems, &mygo.MenuItem{
+			Label:   spec.label,
+			Type:    mygo.MenuItemRadio,
+			Checked: curAppearance == m,
+			Click: func(*mygo.MenuItem, *mygo.Window) {
+				s.host.SetAppearance(m)
+				s.applyAppearance(m)
+				s.refresh()
+			},
+		})
+	}
+
 	items = append(items,
 		mygo.Separator(),
-		&mygo.MenuItem{Label: "显示 / 隐藏面板", Accelerator: hkAccel,
+		&mygo.MenuItem{Label: toggleLabel, Accelerator: hkAccel,
 			Click: func(*mygo.MenuItem, *mygo.Window) { s.toggle() }},
 		&mygo.MenuItem{
 			Label:   "固定面板",
@@ -1178,29 +1278,35 @@ func (s *state) buildMenu() *mygo.Menu {
 		&mygo.MenuItem{
 			Label: awakeLabel,
 			Submenu: []*mygo.MenuItem{
-				{Label: "关闭", Disabled: !awakeOn, Click: func(*mygo.MenuItem, *mygo.Window) { s.setAwakeFor(-1) }},
+				{Label: "关闭", Type: mygo.MenuItemRadio, Checked: !awakeOn, Disabled: !awakeOn,
+					Click: func(*mygo.MenuItem, *mygo.Window) { s.setAwakeFor(-1) }},
 				mygo.Separator(),
 				{Label: "30 分钟", Click: func(*mygo.MenuItem, *mygo.Window) { s.setAwakeFor(30 * time.Minute) }},
 				{Label: "1 小时", Click: func(*mygo.MenuItem, *mygo.Window) { s.setAwakeFor(time.Hour) }},
 				{Label: "2 小时", Click: func(*mygo.MenuItem, *mygo.Window) { s.setAwakeFor(2 * time.Hour) }},
-				{Label: "一直常亮", Click: func(*mygo.MenuItem, *mygo.Window) { s.setAwakeFor(0) }},
+				{Label: "一直常亮", Type: mygo.MenuItemRadio, Checked: awakeForever,
+					Click: func(*mygo.MenuItem, *mygo.Window) { s.setAwakeFor(0) }},
 			},
 		},
+		mygo.Separator(),
+		&mygo.MenuItem{Label: "托盘显示", Submenu: trayModeItems},
+		&mygo.MenuItem{Label: "外观", Submenu: appearanceItems},
 		mygo.Separator(),
 		&mygo.MenuItem{Label: "刷新全部", Accelerator: "CmdOrCtrl+R",
 			Click: func(*mygo.MenuItem, *mygo.Window) { s.host.Refresh() }},
 		&mygo.MenuItem{Label: "设置…", Click: func(*mygo.MenuItem, *mygo.Window) {
 			s.panel.SetMini(false)
+			s.panel.CloseDetail()
 			s.panel.SetSelected(panel.SettingsPage)
 			s.show()
 		}},
-		&mygo.MenuItem{Label: "打开日志", Click: func(*mygo.MenuItem, *mygo.Window) {
+		&mygo.MenuItem{Label: "打开日志目录", Click: func(*mygo.MenuItem, *mygo.Window) {
 			if path, err := paths.Log(); err == nil {
 				mygo.Shell.ShowItemInFolder(path)
 			}
 		}},
 		mygo.Separator(),
-		&mygo.MenuItem{Role: mygo.RoleQuit},
+		&mygo.MenuItem{Label: "退出 SeeAll", Role: mygo.RoleQuit},
 	)
-	return mygo.NewMenu(items)
+	return items
 }
