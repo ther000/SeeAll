@@ -24,6 +24,14 @@ func dashColor(d dash, r core.Reading) ui.Color {
 	switch r.ID {
 	case "battery":
 		return d.mint
+	case "state":
+		if r.Severity == core.SeverityOK {
+			return d.mint
+		}
+		if r.Severity == core.SeverityInfo {
+			return d.Accent
+		}
+		return d.muted
 	case "disk":
 		return d.meterFill
 	case "cpu", "gpu", "mem", "net", "temp":
@@ -193,9 +201,16 @@ func drawDashChart(pt *ui.Painter, r ui.Rect, d dash, reading core.Reading, hist
 	case "battery":
 		drawTickedMeter(pt, r, d, clamp01(reading.Value/100), color)
 		return
+	case "state":
+		drawStatusTrack(pt, r, d, clamp01(reading.Value/100), color)
+		return
 	}
 	if reading.Unit == core.UnitPercent {
 		drawTickedMeter(pt, r, d, clamp01(reading.Value/100), color)
+		return
+	}
+	if reading.Text != "" && !isNumericText(reading.Text) {
+		drawStatusTrack(pt, r, d, clamp01(reading.Value/100), color)
 		return
 	}
 	if len(history) >= 2 {
@@ -338,6 +353,37 @@ func drawTickedMeter(pt *ui.Painter, r ui.Rect, d dash, frac float64, color ui.C
 		tx := r.X + r.W*at
 		pt.Fill(ui.Rect{X: tx, Y: y, W: 1, H: h}, d.tickCut, 0)
 	}
+}
+
+// drawStatusTrack renders a calm 6px smooth pill bar aligned vertically with
+// drawTickedMeter for discrete status cards (such as phone audio playback).
+func drawStatusTrack(pt *ui.Painter, r ui.Rect, d dash, frac float64, color ui.Color) {
+	const h = float32(6)
+	if r.W <= 4 {
+		return
+	}
+	y := r.Y + (r.H-h)/2
+	pt.Fill(ui.Rect{X: r.X, Y: y, W: r.W, H: h}, d.track, h/2)
+	clamped := clamp01(frac)
+	if clamped <= 0 {
+		return
+	}
+	fw := max32(r.W*float32(clamped), h)
+	if fw > r.W {
+		fw = r.W
+	}
+	pt.Fill(ui.Rect{X: r.X, Y: y, W: fw, H: h}, color, h/2)
+}
+
+// isNumericText reports whether s starts with a numeric measurement (such as
+// "42%", "1.2 GB", or "3/4"), as opposed to a localized status word like "播放中".
+func isNumericText(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return false
+	}
+	c := s[0]
+	return (c >= '0' && c <= '9') || c == '-' || c == '<' || c == '>'
 }
 
 // drawBar renders a clean pill bar (used by detail volume strips and mini steady items).

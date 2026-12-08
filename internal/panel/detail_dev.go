@@ -389,19 +389,31 @@ func (a *App) detailPhoneAudioBody(c *ui.Context, d dash, in *app.Instance, snap
 	}
 
 	heroVal := "待连接"
-	heroUnit := ""
+	heroDot := d.muted
+	heroCol := d.Text
 	if active != nil {
 		heroVal = "播放中"
+		heroDot = d.mint
+		heroCol = d.mintText
 	} else if len(devs) == 0 {
 		heroVal = "未配对"
-	} else {
-		heroUnit = fmt.Sprintf("%d 台可用", len(devs))
 	}
 
 	ui.Scroll(c).Fill().Padding(12, dashGutter, dashBottom, dashGutter).Gap(14).Children(func() {
 		dashSurface(c, d).Padding(16).Gap(10).Children(func() {
 			ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
-				detailHeroValue(c, d, heroVal, heroUnit, snap.Subtitle)
+				ui.Column(c).Grow(1).Shrink(1).Basis(0).Gap(4).Children(func() {
+					ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(7).Children(func() {
+						ui.Box(c).Shrink(0).Size(8, 8).Radius(4).Background(heroDot)
+						ui.Text(c, heroVal).FontSize(22).FontWeight(600).TextColor(heroCol).NoWrap()
+						if active == nil && len(devs) > 0 {
+							ui.Text(c, fmt.Sprintf("%d 台可用", len(devs))).FontSize(12.5).TextColor(d.muted).NoWrap()
+						}
+					})
+					if snap.Subtitle != "" {
+						ui.Text(c, snap.Subtitle).FontSize(12).TextColor(d.secondary).Wrap()
+					}
+				})
 				ui.Row(c).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
 					if active != nil && a.OnPhoneAudioDisconnect != nil {
 						discBtn := ui.ButtonBase(c).Label("断开手机音频").Shrink(0).

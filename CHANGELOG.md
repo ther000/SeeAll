@@ -7,7 +7,7 @@
 
 ### 新增
 
-- **手机蓝牙音频接收插件（Windows A2DP Sink）**（`internal/plugins/phoneaudio`、`internal/panel/detail_dev.go`）：纯 Go 无 cgo 调用 WinRT `Windows.Media.Audio.AudioPlaybackConnection` 与 `DeviceInformation`，将电脑变为蓝牙音箱，直接播放已配对 Android / iPhone 手机的系统声音（手机端免装 App）；默认关闭并自动隐藏，开启后可在详情页选择已配对设备一键连接/断开、无设备时一键打开 Windows 蓝牙设置，并支持按设备名关键字自动连接。
+- **手机蓝牙音频接收插件（Windows A2DP Sink）**（`internal/plugins/phoneaudio`、`internal/panel/dashboard.go`、`internal/panel/dashboard_cards.go`、`internal/panel/detail_dev.go`）：纯 Go 无 cgo 调用 WinRT `Windows.Media.Audio.AudioPlaybackConnection` 与 `DeviceInformation`，将电脑变为蓝牙音箱，直接播放已配对 Android / iPhone 手机的系统声音（手机端免装 App）；默认关闭并自动隐藏，主面板采用圆点状态词与 6px 平滑状态细条呈现（与电量条对齐、避免中文大字与常数波形碰撞），详情页支持选择已配对设备一键连接/断开、无设备时一键打开 Windows 蓝牙设置及按设备名关键字自动连接。
 - **网络详情页入站远程会话监控（SSH / RDP / usbipd）**（`internal/plugins/system/net_diag_windows.go`、`internal/panel/detail.go`）：打开网络详情页按需通过 `GetExtendedTcpTable`（`ESTABLISHED`）、`wtsapi32.dll` 活跃 RDP 会话与 `usbipd list` 检测本机入站 SSH/RDP/usbipd 接入及共享穿透中的 USB 设备，面板关闭时零后台开销，有活跃接入时高亮展示并支持点击复制来源 IP。
 - **NVMe 硬盘健康寿命（SMART）**（`internal/plugins/system`、`internal/panel/detail.go`）：复用 `IOCTL_STORAGE_QUERY_PROPERTY` 免驱动读取 NVMe Health Info Log（Log Page `0x02`），按物理盘去重缓存并在磁盘详情页展示每块盘的剩余健康度、累计写入量（TBW）、通电小时数与硬件告警态（拿不到或非 NVMe 静默省略）。
 - **本地 AI 插件支持 ComfyUI 队列与显存控制**（`internal/plugins/ai`、`internal/panel/detail_dev.go`）：自动探测本机 `8188` / `8000`（严格校验 `/system_stats` 的 `comfyui_version` 防止误判其他本地服务），展示显存占用与运行/排队任务数，详情页支持一键「释放显存」（`POST /free`）与「中断」当前任务（`POST /interrupt`）。

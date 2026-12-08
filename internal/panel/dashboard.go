@@ -936,14 +936,23 @@ func (a *App) dashDeviceCell(c *ui.Context, d dash, in *app.Instance, width floa
 	cell.Tooltip(tip)
 	innerW := max32(width-12, 16)
 	cell.Children(func() {
-		ui.Row(c).Shrink(0).Height(21).AlignItems(ui.Baseline).Justify(ui.SpaceBetween).Gap(4).Children(func() {
+		isWordValue := reported && primary.Text != "" && unit == "" && !isNumericText(value)
+		row := ui.Row(c).Shrink(0).Height(21).AlignItems(ui.Baseline).Justify(ui.SpaceBetween).Gap(4)
+		if isWordValue {
+			row.AlignItems(ui.End).Padding(0, 0, 1, 0)
+		}
+		row.Children(func() {
 			ui.Row(c).Shrink(1).AlignItems(ui.Center).Gap(3).Children(func() {
 				ui.Text(c, in.Name).FontSize(dashLabelSize).FontWeight(600).TextColor(labelCol).MaxLines(1)
 				if hovered {
 					ui.Icon(c, iconChevron).FontSize(10).TextColor(d.muted)
 				}
 			})
-			dashBigPairColor(c, d, dashValueSize, value, unit, valCol)
+			if isWordValue {
+				dashStatusWord(c, d, value, primary.Severity)
+			} else {
+				dashBigPairColor(c, d, dashValueSize, value, unit, valCol)
+			}
 		})
 		dashChart(c, d, in, primary, color, dashChartH)
 		dashDeviceSubRow(c, d, badge, aside, detail, innerW)
@@ -1061,6 +1070,30 @@ func dashDeviceLines(snap core.Snapshot, primary core.Reading, reported bool) (a
 		parts = append(parts, text)
 	}
 	return aside, strings.Join(parts, " · ")
+}
+
+func dashStatusWord(c *ui.Context, d dash, text string, sev core.Severity) {
+	var dot ui.Color
+	fg := d.secondary
+	showDot := false
+	switch sev {
+	case core.SeverityOK:
+		dot, fg, showDot = d.mint, d.mintText, true
+	case core.SeverityInfo:
+		dot, fg, showDot = d.Accent, d.Accent, true
+	case core.SeverityWarn:
+		dot, fg, showDot = d.Warning, d.Warning, true
+	case core.SeverityCritical:
+		dot, fg, showDot = d.Danger, d.Danger, true
+	case core.SeverityOffline:
+		fg = d.muted
+	}
+	ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(5).Children(func() {
+		if showDot {
+			ui.Box(c).Shrink(0).Size(5.5, 5.5).Radius(3).Background(dot)
+		}
+		ui.Text(c, text).FontSize(12.5).FontWeight(500).TextColor(fg).NoWrap().MaxLines(1)
+	})
 }
 
 func dashBigPairColor(c *ui.Context, d dash, size float32, value, unit string, valCol ui.Color) {

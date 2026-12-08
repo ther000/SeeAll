@@ -396,7 +396,8 @@ func (in *instance) publishState(devs []Device, activeID string, opened bool, co
 
 	var (
 		text     string
-		badge    string
+		linkText string
+		title    string
 		detail   string
 		subtitle string
 		sev      core.Severity
@@ -410,7 +411,8 @@ func (in *instance) publishState(devs []Device, activeID string, opened bool, co
 			activeName = "已连接设备"
 		}
 		text = "播放中"
-		badge = "蓝牙音频"
+		linkText = "蓝牙音频"
+		title = activeName
 		detail = activeName
 		subtitle = activeName + " · 正在通过电脑播放声音"
 		sev = core.SeverityOK
@@ -420,27 +422,36 @@ func (in *instance) publishState(devs []Device, activeID string, opened bool, co
 			connectingName = "手机"
 		}
 		text = "连接中"
-		badge = "蓝牙音频"
+		linkText = "蓝牙音频"
+		title = connectingName
 		detail = connectingName
 		subtitle = "正在连接 " + connectingName
 		sev = core.SeverityInfo
 		val = 50
 	case errMsg != "" && len(audioDevs) == 0:
 		text = "不可用"
-		badge = "蓝牙音频"
+		linkText = "蓝牙"
+		title = errMsg
 		detail = errMsg
 		subtitle = errMsg
 		sev = core.SeverityWarn
 		status = core.StatusError
+		val = 25
 	case len(audioDevs) == 0:
 		text = "未配对"
-		badge = "蓝牙音频"
+		linkText = "蓝牙"
+		title = "点此配对手机"
 		detail = "点此配对手机"
 		subtitle = "未发现支持蓝牙音频的已配对手机"
 		sev = core.SeverityNone
 	default:
 		text = "就绪"
-		badge = fmt.Sprintf("%d 台设备", len(audioDevs))
+		if len(audioDevs) > 1 {
+			linkText = fmt.Sprintf("蓝牙 · %d 台", len(audioDevs))
+		} else {
+			linkText = "蓝牙音频"
+		}
+		title = audioDevs[0].Name
 		detail = audioDevs[0].Name
 		subtitle = "点击设备即可把手机声音接到电脑播放"
 		sev = core.SeverityNone
@@ -469,19 +480,25 @@ func (in *instance) publishState(devs []Device, activeID string, opened bool, co
 		Unit:     core.UnitNone,
 		Text:     text,
 		Severity: sev,
-		Badge:    badge,
+		Badge:    linkText,
 		Detail:   detail,
 		Tooltip:  strings.Join(tipLines, "\n"),
 		At:       now,
+	}
+	link := core.Reading{
+		ID:    "link",
+		Label: "连接",
+		Text:  linkText,
+		At:    now,
 	}
 
 	in.env.Publish(core.Snapshot{
 		At:           now,
 		Status:       status,
-		Title:        activeName,
+		Title:        title,
 		Subtitle:     subtitle,
 		Primary:      "state",
-		Readings:     []core.Reading{reading},
+		Readings:     []core.Reading{reading, link},
 		AudioDevices: audioDevs,
 		Err:          errMsg,
 	})

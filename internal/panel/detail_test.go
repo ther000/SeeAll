@@ -1041,3 +1041,53 @@ func TestPhoneAudioDetailConnectDisconnectAndEmptyState(t *testing.T) {
 		t.Fatalf("openedPath = %q, want ms-settings:bluetooth", openedPath)
 	}
 }
+
+func TestPhoneAudioDashboardCardLayout(t *testing.T) {
+	h, p := dashFixture(t)
+	h.SetAppearance("dark")
+	h.Inject("phoneaudio", core.Snapshot{
+		Status:   core.StatusOK,
+		Primary:  "state",
+		Title:    "vivo X80",
+		Subtitle: "vivo X80 · 正在通过电脑播放声音",
+		Readings: []core.Reading{
+			{ID: "state", Label: "手机音频", Value: 100, Text: "播放中", Severity: core.SeverityOK, Badge: "蓝牙音频", Detail: "vivo X80"},
+			{ID: "link", Label: "连接", Text: "蓝牙音频"},
+		},
+		AudioDevices: []core.AudioDevice{
+			{ID: "bt-vivo-x80", Name: "vivo X80", Connected: true},
+		},
+	})
+	// Push repeated constant values to prove state cards do not fall back to a
+	// solid blue bar wall colliding with the title row.
+	h.InjectHistory("phoneaudio", "state", []float64{100, 100, 100, 100, 100})
+
+	size := Fit(1706, 912, 1.5)
+	p.SetSize(size)
+	tt := ui.NewTester(p.View, size.Width, size.Height)
+
+	cellRect, ok := tt.Find("查看手机音频详情")
+	if !ok {
+		t.Fatalf("phoneaudio dashboard cell missing; texts=%v", tt.Texts())
+	}
+	statusRect, ok := tt.Find("播放中")
+	if !ok {
+		t.Fatalf("status word missing on phoneaudio card; texts=%v", tt.Texts())
+	}
+	if statusRect.H > 22 {
+		t.Errorf("status word height %.1f exceeds top row budget (22 DIP)", statusRect.H)
+	}
+	if statusRect.Y < cellRect.Y || statusRect.Y+statusRect.H > cellRect.Y+30 {
+		t.Errorf("status word rect %+v overflows top row of cell %+v", statusRect, cellRect)
+	}
+	for _, want := range []string{"蓝牙音频", "vivo X80"} {
+		r, found := tt.Find(want)
+		if !found {
+			t.Errorf("phoneaudio card missing sub-row text %q", want)
+			continue
+		}
+		if r.Y+r.H > cellRect.Y+cellRect.H+1 {
+			t.Errorf("sub-row %q rect %+v clipped outside cell %+v", want, r, cellRect)
+		}
+	}
+}
