@@ -3,10 +3,12 @@
 package system
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"strings"
 	"sync"
 	"syscall"
@@ -14,13 +16,16 @@ import (
 	"unsafe"
 
 	"seeall/internal/core"
+	"seeall/internal/weather"
 )
 
 var (
 	wininet = syscall.NewLazyDLL("wininet.dll")
+	dnsapi  = syscall.NewLazyDLL("dnsapi.dll")
 
-	procInternetSetOptionW  = wininet.NewProc("InternetSetOptionW")
-	procRegSetValueExW      = advapi32.NewProc("RegSetValueExW")
+	procInternetSetOptionW    = wininet.NewProc("InternetSetOptionW")
+	procDnsFlushResolverCache = dnsapi.NewProc("DnsFlushResolverCache")
+	procRegSetValueExW        = advapi32.NewProc("RegSetValueExW")
 	procGetIpForwardTable   = iphlpapi.NewProc("GetIpForwardTable")
 	procGetExtendedTcpTable = iphlpapi.NewProc("GetExtendedTcpTable")
 	procIcmpCreateFile      = iphlpapi.NewProc("IcmpCreateFile")
@@ -89,9 +94,24 @@ func SetSystemProxy(enable bool) error {
 	return nil
 }
 
+// FlushDNS clears the Windows DNS client resolver cache via dnsapi.dll.
+func FlushDNS() error {
+	if err := procDnsFlushResolverCache.Find(); err != nil {
+		return fmt.Errorf("当前系统不支持刷新 DNS：%w", err)
+	}
+	r, _, callErr := procDnsFlushResolverCache.Call()
+	if r == 0 {
+		if callErr != nil && callErr != syscall.Errno(0) {
+			return fmt.Errorf("刷新 DNS 缓存失败：%w", callErr)
+		}
+		return errors.New("刷新 DNS 缓存失败")
+	}
+	return nil
+}
+
 // CollectNetDiag gathers proxy settings, gateway & public ICMP latency probes,
-// and active local TCP listening ports. Intended to run on demand from a
-// background goroutine when the network detail view opens or refreshes.
+// egress IP/location, and active local TCP listening ports. Intended to run on
+// demand from a background goroutine when the network detail view opens or refreshes.
 func CollectNetDiag() core.NetDiag {
 	diag := core.NetDiag{
 		ProxyEnabled: regCurrentUserDword(internetSettingsKey, "ProxyEnable") != 0,
@@ -102,6 +122,7 @@ func CollectNetDiag() core.NetDiag {
 	gw := defaultGatewayIPv4()
 	probes := make([]core.NetProbe, 0, 2)
 	var gwProbe, pubProbe core.NetProbe
+	var pubIP, pubLoc string
 	var wg sync.WaitGroup
 	if gw != "" {
 		wg.Add(1)
@@ -132,6 +153,16 @@ func CollectNetDiag() core.NetDiag {
 		}
 		pubProbe = core.NetProbe{Label: "公网延迟", Target: target, RTTMs: ms, OK: ok}
 	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		c := &weather.Client{HTTP: &http.Client{Timeout: 3 * time.Second}}
+		if ip, loc, err := c.PublicIP(ctx); err == nil {
+			pubIP, pubLoc = ip, loc
+		}
+	}()
 
 	ports := listeningTCPPorts(48)
 	wg.Wait()
@@ -140,6 +171,8 @@ func CollectNetDiag() core.NetDiag {
 		probes = append(probes, gwProbe)
 	}
 	probes = append(probes, pubProbe)
+	diag.PublicIP = pubIP
+	diag.PublicLocation = pubLoc
 	diag.Probes = probes
 	diag.Ports = ports
 	return diag

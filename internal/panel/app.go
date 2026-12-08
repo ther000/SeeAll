@@ -81,6 +81,7 @@ type App struct {
 	OnReveal       func(string)
 	OnKillProcess  func(core.Process) error
 	OnSetProxy     func(bool) error
+	OnFlushDNS     func() error
 	OnFetchNetDiag func(deliver func(core.NetDiag))
 	OnPowerPlan    func() string
 	OnSetPowerPlan func(string) error
@@ -118,13 +119,23 @@ type App struct {
 	netDiagLoading bool
 	netDiagGen     uint64
 
-	// procSortByCPU switches the process card between memory order (default)
-	// and CPU order when the user clicks the column header.
-	procSortByCPU bool
+	// procSort switches the process list between memory (default), CPU, and GPU
+	// order when the user clicks the column header.
+	procSort procSortMode
+	// procGPUOnly filters the expanded process detail list to GPU-active rows.
+	procGPUOnly bool
 	// focusedField tracks which settings text field had focus on the previous
 	// frame so losing focus commits the draft without requiring Enter.
 	focusedField string
 }
+
+type procSortMode int
+
+const (
+	procSortMem procSortMode = iota
+	procSortCPU
+	procSortGPU
+)
 
 // New makes the panel's state.
 func New(host *app.Host) *App {

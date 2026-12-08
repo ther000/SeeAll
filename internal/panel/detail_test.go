@@ -743,3 +743,71 @@ func TestDockerAIDetailAndDailyTrafficCard(t *testing.T) {
 		t.Fatalf("OnUnloadAI = (%q, %q)", unloadedEndpoint, unloadedModel)
 	}
 }
+
+func TestProcessGPUSortFilterAndNetDiagPublicIPFlushDNS(t *testing.T) {
+	h, p := fixture(t)
+	h.Inject("system", core.Snapshot{
+		Status: core.StatusOK,
+		Health: 90,
+		Readings: []core.Reading{
+			{ID: "net", Label: "网络", Value: 1200, Unit: core.UnitBitmap, Text: "1.2 KB/s", Badge: "Wi-Fi"},
+		},
+		Processes: []core.Process{
+			{Name: "chrome", Mem: 1200 << 20, CPU: 4.0, GPU: 0.0, PID: 100, PIDs: []uint32{100}},
+			{Name: "blender", Mem: 200 << 20, CPU: 12.0, GPU: 68.5, PID: 200, PIDs: []uint32{200}},
+			{Name: "code", Mem: 800 << 20, CPU: 2.0, GPU: 0.0, PID: 300, PIDs: []uint32{300}},
+		},
+	})
+	size := Fit(1920, 1040, 1.5)
+	p.SetSize(size)
+
+	// 1. Full process view: GPU filter keeps only GPU-active processes and switches to GPU sort.
+	p.OpenDetail("procs")
+	tt := ui.NewTester(p.View, size.Width, size.Height)
+	if !tt.HasText("chrome") || !tt.HasText("blender") {
+		t.Fatalf("process detail missing expected rows: %v", tt.Texts())
+	}
+	if err := tt.Click("仅看 GPU 占用"); err != nil {
+		t.Fatalf("click GPU filter failed: %v", err)
+	}
+	if !tt.HasText("blender") || tt.HasText("chrome") {
+		t.Fatalf("GPU filter did not isolate blender: %v", tt.Texts())
+	}
+	if !tt.HasText("68.5") {
+		t.Fatalf("GPU percentage not shown for blender: %v", tt.Texts())
+	}
+	p.CloseDetail()
+
+	// 2. Network detail: public IP copy and FlushDNS button.
+	var copied string
+	var flushed bool
+	p.OnCopy = func(s string) { copied = s }
+	p.OnFlushDNS = func() error {
+		flushed = true
+		return nil
+	}
+	p.OnFetchNetDiag = func(deliver func(core.NetDiag)) {
+		deliver(core.NetDiag{
+			ProxyServer:    "127.0.0.1:7890",
+			PublicIP:       "123.147.244.125",
+			PublicLocation: "中国 重庆 联通",
+		})
+	}
+	p.OpenDetail("reading:net")
+	tt = ui.NewTester(p.View, size.Width, size.Height)
+	if !tt.HasText("123.147.244.125") || !tt.HasText("中国 重庆 联通") {
+		t.Fatalf("network detail missing public IP/location: %v", tt.Texts())
+	}
+	if err := tt.Click("出口 IP"); err != nil {
+		t.Fatalf("click public IP row failed: %v", err)
+	}
+	if copied != "123.147.244.125" {
+		t.Errorf("copied = %q, want 123.147.244.125", copied)
+	}
+	if err := tt.Click("刷新 DNS 缓存"); err != nil {
+		t.Fatalf("click flush DNS failed: %v", err)
+	}
+	if !flushed {
+		t.Errorf("OnFlushDNS was not called")
+	}
+}

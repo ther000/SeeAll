@@ -305,3 +305,38 @@ func TestFetchParsesExtendedWeatherFields(t *testing.T) {
 		t.Errorf("range = (%v, %v..%v), want (true, 13.5..22.1)", r.HasRange, r.LowC, r.HighC)
 	}
 }
+
+func TestPublicIPFromIPIPAndFallback(t *testing.T) {
+	s := newSky(t)
+	ip, loc, err := s.client().PublicIP(context.Background())
+	if err != nil {
+		t.Fatalf("PublicIP failed: %v", err)
+	}
+	if ip != "123.147.244.125" {
+		t.Errorf("ip = %q, want 123.147.244.125", ip)
+	}
+	if loc != "中国 重庆 联通" {
+		t.Errorf("loc = %q, want 中国 重庆 联通", loc)
+	}
+
+	// Primary fails -> falls back to /who JSON with IP + location.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ip":
+			http.Error(w, "down", http.StatusBadGateway)
+		case "/who":
+			w.Write([]byte(`{"success":true,"ip":"203.0.113.8","country":"Japan","city":"Tokyo","connection":{"isp":"IIJ"}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c := &Client{IP: srv.URL + "/ip", Who: srv.URL + "/who"}
+	ip, loc, err = c.PublicIP(context.Background())
+	if err != nil {
+		t.Fatalf("fallback PublicIP failed: %v", err)
+	}
+	if ip != "203.0.113.8" || loc != "Japan Tokyo · IIJ" {
+		t.Errorf("fallback got (%q, %q), want (203.0.113.8, Japan Tokyo · IIJ)", ip, loc)
+	}
+}

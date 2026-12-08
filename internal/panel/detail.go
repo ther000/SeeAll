@@ -510,6 +510,9 @@ func (a *App) detailProcsBody(c *ui.Context, d dash, procs []core.Process) {
 	query := strings.ToLower(strings.TrimSpace(a.procFilter))
 	filtered := make([]core.Process, 0, len(procs))
 	for _, p := range procs {
+		if a.procGPUOnly && p.GPU < 0.1 {
+			continue
+		}
 		if query != "" && !strings.Contains(strings.ToLower(p.Name), query) {
 			continue
 		}
@@ -519,11 +522,7 @@ func (a *App) detailProcsBody(c *ui.Context, d dash, procs []core.Process) {
 
 	maxMetric := 0.0
 	for _, p := range filtered {
-		v := p.Mem
-		if a.procSortByCPU {
-			v = p.CPU
-		}
-		if v > maxMetric {
+		if v := procSortValue(p, a.procSort); v > maxMetric {
 			maxMetric = v
 		}
 	}
@@ -532,6 +531,29 @@ func (a *App) detailProcsBody(c *ui.Context, d dash, procs []core.Process) {
 		ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.TextInput(c, &a.procFilter).Placeholder("按名称筛选进程…").Label("筛选进程").
 				Grow(1).Shrink(1).Basis(0)
+			gpuBtn := ui.ButtonBase(c).Label("仅看 GPU 占用").Tooltip("只显示当前占用显卡的进程").
+				Padding(7, 10).Radius(controlRadius).Shrink(0)
+			gpuCol := d.secondary
+			if a.procGPUOnly {
+				gpuBtn.Background(d.Accent.Alpha(0.16))
+				gpuCol = d.Accent
+			} else {
+				gpuBtn.Background(d.card).Shadow(0, 1, 4, 0, d.shadow)
+				if gpuBtn.Hovered() {
+					gpuBtn.Background(d.cardHover)
+					gpuCol = d.Text
+				}
+			}
+			gpuBtn.Children(func() {
+				ui.Text(c, "仅 GPU").FontSize(12).FontWeight(500).TextColor(gpuCol).NoWrap()
+			})
+			if gpuBtn.Clicked() {
+				a.procGPUOnly = !a.procGPUOnly
+				if a.procGPUOnly {
+					a.procSort = procSortGPU
+				}
+				a.frozenProcOrder = nil
+			}
 			tmBtn := ui.ButtonBase(c).Label("打开任务管理器").Tooltip("打开 Windows 任务管理器").
 				Padding(7, 12).Radius(controlRadius).
 				Background(d.card).Shadow(0, 1, 4, 0, d.shadow).Shrink(0)
@@ -552,11 +574,12 @@ func (a *App) detailProcsBody(c *ui.Context, d dash, procs []core.Process) {
 		a.procListHovered = procCard.Hovered()
 		procCard.Children(func() {
 			const (
-				colMem = 74
-				colCPU = 46
-				colGap = 8
+				colMem = 64
+				colCPU = 42
+				colGPU = 42
+				colGap = 6
 			)
-			actionsW := float32(colMem + colCPU + colGap)
+			actionsW := float32(colMem + colCPU + colGPU + 2*colGap)
 			sortBtn := func(text, label string, w float32, active bool) bool {
 				btn := ui.ButtonBase(c).Label(label).Width(w).Justify(ui.End).Shrink(0)
 				col := d.muted
@@ -576,12 +599,16 @@ func (a *App) detailProcsBody(c *ui.Context, d dash, procs []core.Process) {
 			ui.Row(c).Shrink(0).Gap(colGap).AlignItems(ui.Center).Padding(0, 4, 3, 4).Children(func() {
 				ui.Text(c, fmt.Sprintf("匹配 %d 项", len(filtered))).FontSize(12).FontWeight(600).
 					TextColor(d.secondary).Grow(1).Shrink(1).Basis(0).MaxLines(1)
-				if sortBtn("内存", "按内存排序", colMem, !a.procSortByCPU) {
-					a.procSortByCPU = false
+				if sortBtn("内存", "按内存排序", colMem, a.procSort == procSortMem) {
+					a.procSort = procSortMem
 					a.frozenProcOrder = nil
 				}
-				if sortBtn("% CPU", "按 CPU 排序", colCPU, a.procSortByCPU) {
-					a.procSortByCPU = true
+				if sortBtn("CPU%", "按 CPU 排序", colCPU, a.procSort == procSortCPU) {
+					a.procSort = procSortCPU
+					a.frozenProcOrder = nil
+				}
+				if sortBtn("GPU%", "按 GPU 排序", colGPU, a.procSort == procSortGPU) {
+					a.procSort = procSortGPU
 					a.frozenProcOrder = nil
 				}
 			})
@@ -598,11 +625,7 @@ func (a *App) detailProcsBody(c *ui.Context, d dash, procs []core.Process) {
 
 				frac := 0.0
 				if maxMetric > 0 {
-					v := p.Mem
-					if a.procSortByCPU {
-						v = p.CPU
-					}
-					frac = clamp01(v / maxMetric)
+					frac = clamp01(procSortValue(p, a.procSort) / maxMetric)
 				}
 
 				row := ui.Row(c).Shrink(0).Height(22).Gap(colGap).AlignItems(ui.Center).
@@ -691,14 +714,21 @@ func (a *App) detailProcsBody(c *ui.Context, d dash, procs []core.Process) {
 							}
 						})
 					default:
-						memCol, cpuCol := d.Text, d.muted
-						if a.procSortByCPU {
-							memCol, cpuCol = d.muted, d.Text
+						memCol, cpuCol, gpuCol := d.muted, d.muted, d.muted
+						switch a.procSort {
+						case procSortCPU:
+							cpuCol = d.Text
+						case procSortGPU:
+							gpuCol = d.Text
+						default:
+							memCol = d.Text
 						}
 						ui.Text(c, core.FormatBytes(p.Mem)).FontSize(12).FontFeatures("tnum").TextColor(memCol).
 							Width(colMem).Shrink(0).TextAlign(ui.End).NoWrap()
 						ui.Text(c, fmt.Sprintf("%.1f", p.CPU)).FontSize(12).FontFeatures("tnum").TextColor(cpuCol).
 							Width(colCPU).Shrink(0).TextAlign(ui.End).NoWrap()
+						ui.Text(c, fmt.Sprintf("%.1f", p.GPU)).FontSize(12).FontFeatures("tnum").TextColor(gpuCol).
+							Width(colGPU).Shrink(0).TextAlign(ui.End).NoWrap()
 					}
 				})
 			}
@@ -747,20 +777,39 @@ func (a *App) detailNetDiagCard(c *ui.Context, d dash) {
 	ui.Column(c).Shrink(0).Gap(6).Children(func() {
 		ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(0, 4).Children(func() {
 			ui.Text(c, "网络排障").FontSize(12).FontWeight(600).TextColor(d.muted).Shrink(0).NoWrap()
-			btnLabel := "重新检测"
-			if loading {
-				btnLabel = "检测中…"
-			}
-			btn := ui.ButtonBase(c).Label("重新检测网络").Padding(2, 6).Radius(6)
-			if btn.Hovered() {
-				btn.Background(d.pill)
-			}
-			btn.Children(func() {
-				ui.Text(c, btnLabel).FontSize(11.5).FontWeight(500).TextColor(d.Accent).NoWrap()
+			ui.Row(c).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
+				if a.OnFlushDNS != nil {
+					dnsBtn := ui.ButtonBase(c).Label("刷新 DNS 缓存").Tooltip("清空本机 Windows DNS 解析缓存").
+						Padding(2, 6).Radius(6)
+					if dnsBtn.Hovered() {
+						dnsBtn.Background(d.pill)
+					}
+					dnsBtn.Children(func() {
+						ui.Text(c, "刷新 DNS").FontSize(11.5).FontWeight(500).TextColor(d.secondary).NoWrap()
+					})
+					if dnsBtn.Clicked() {
+						if err := a.OnFlushDNS(); err != nil {
+							c.Toast("刷新 DNS 失败：" + err.Error())
+						} else {
+							c.Toast("已刷新本机 DNS 缓存")
+						}
+					}
+				}
+				btnLabel := "重新检测"
+				if loading {
+					btnLabel = "检测中…"
+				}
+				btn := ui.ButtonBase(c).Label("重新检测网络").Padding(2, 6).Radius(6)
+				if btn.Hovered() {
+					btn.Background(d.pill)
+				}
+				btn.Children(func() {
+					ui.Text(c, btnLabel).FontSize(11.5).FontWeight(500).TextColor(d.Accent).NoWrap()
+				})
+				if btn.Clicked() && !loading {
+					a.refreshNetDiag()
+				}
 			})
-			if btn.Clicked() && !loading {
-				a.refreshNetDiag()
-			}
 		})
 
 		dashSurface(c, d).Children(func() {
@@ -791,6 +840,45 @@ func (a *App) detailNetDiagCard(c *ui.Context, d dash) {
 					}
 				}
 			})
+
+			ui.Box(c).Shrink(0).Height(1).MarginX(16).Background(d.hairline)
+			ipRow := ui.ButtonBase(c).Label("出口 IP").Shrink(0).Padding(11, 16)
+			if diag.PublicIP != "" {
+				ipRow.Tooltip("点击复制出口 IP：" + diag.PublicIP)
+				if ipRow.Hovered() {
+					ipRow.Background(d.rowHover)
+				}
+			}
+			ipRow.Children(func() {
+				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+					ui.Column(c).Grow(1).Shrink(1).Basis(0).Gap(2).Children(func() {
+						ui.Text(c, "出口 IP").FontSize(12.5).FontWeight(600).TextColor(d.Text).NoWrap()
+						loc := diag.PublicLocation
+						if loc == "" {
+							if loading && diag.PublicIP == "" {
+								loc = "正在探测公网出口…"
+							} else if diag.PublicIP == "" {
+								loc = "未获取（离线或服务不可达）"
+							} else {
+								loc = "归属地未知"
+							}
+						}
+						ui.Text(c, loc).FontSize(11.5).TextColor(d.muted).MaxLines(1)
+					})
+					ipText := diag.PublicIP
+					ipCol := d.Text
+					if ipText == "" {
+						ipText = "—"
+						ipCol = d.muted
+					}
+					ui.Text(c, ipText).FontSize(12.5).FontWeight(600).FontFeatures("tnum").
+						TextColor(ipCol).Shrink(0).NoWrap()
+				})
+			})
+			if ipRow.Clicked() && diag.PublicIP != "" && a.OnCopy != nil {
+				a.OnCopy(diag.PublicIP)
+				c.Toast("已复制出口 IP：" + diag.PublicIP)
+			}
 
 			if len(diag.Probes) > 0 {
 				ui.Box(c).Shrink(0).Height(1).MarginX(16).Background(d.hairline)

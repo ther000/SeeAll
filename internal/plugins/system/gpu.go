@@ -82,6 +82,59 @@ func parseHex8UTF16(s []uint16) (uint64, bool) {
 	return v, true
 }
 
+// parsePID extracts the process ID out of a PDH GPU Engine instance name such
+// as "pid_12772_luid_0x00000000_0x0000E3CD_phys_0_eng_0_engtype_3D".
+func parsePID(name string) (uint32, bool) {
+	const marker = "pid_"
+	i := strings.Index(name, marker)
+	if i < 0 {
+		return 0, false
+	}
+	rest := name[i+len(marker):]
+	end := 0
+	for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
+		end++
+	}
+	if end == 0 {
+		return 0, false
+	}
+	v, err := strconv.ParseUint(rest[:end], 10, 32)
+	if err != nil || v == 0 {
+		return 0, false
+	}
+	return uint32(v), true
+}
+
+// parsePIDUTF16 extracts the process ID directly from a UTF-16 PDH instance
+// name without allocating a Go string.
+func parsePIDUTF16(name []uint16) (uint32, bool) {
+	// Need at least "pid_" (4) + 1 digit.
+	if len(name) < 5 {
+		return 0, false
+	}
+	for i := 0; i <= len(name)-5; i++ {
+		if name[i] != 'p' || name[i+1] != 'i' || name[i+2] != 'd' || name[i+3] != '_' {
+			continue
+		}
+		j := i + 4
+		var v uint64
+		digits := 0
+		for j < len(name) && name[j] >= '0' && name[j] <= '9' {
+			v = v*10 + uint64(name[j]-'0')
+			if v > 0xFFFFFFFF {
+				return 0, false
+			}
+			j++
+			digits++
+		}
+		if digits == 0 || v == 0 {
+			return 0, false
+		}
+		return uint32(v), true
+	}
+	return 0, false
+}
+
 // shortGPUName drops what a narrow row does not need: the trademark marks and
 // the vendor word in front of the model.
 func shortGPUName(name string) string {

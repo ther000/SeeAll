@@ -18,3 +18,8 @@ func CollectNetDiag() core.NetDiag {
 func SetSystemProxy(bool) error {
 	return errors.New("当前系统不支持切换系统代理")
 }
+
+// FlushDNS is only supported on Windows.
+func FlushDNS() error {
+	return errors.New("当前系统不支持刷新 DNS 缓存")
+}

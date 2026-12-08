@@ -338,6 +338,7 @@ func (s *sampler) sampleWith(gpuKey string, includeProcs bool) metrics {
 	// The card is resolved whether or not the counters opened: a choice the
 	// machine cannot honour is worth saying even when nothing can be counted.
 	card, found := s.adapter(gpuKey)
+	var pidGPU map[uint32]float64
 	if s.perf != nil && s.perf.refresh() {
 		net := s.sampleNet()
 		m.NetRxRate, m.NetTxRate = net[0], net[1]
@@ -346,7 +347,7 @@ func (s *sampler) sampleWith(gpuKey string, includeProcs bool) metrics {
 		s.sampleTemp(&m)
 		// Sample GPU after thermal zones so we know whether NVML is needed as a
 		// fallback temperature source when the full dashboard is closed.
-		s.sampleGPU(&m, card, found, gpuKey, includeProcs || !m.HasTemp)
+		pidGPU = s.sampleGPU(&m, card, found, gpuKey, includeProcs || !m.HasTemp, includeProcs)
 	} else if !found && gpuKey != "" && gpuKey != gpuAuto {
 		m.GPUProblem = missingCard
 	}
@@ -354,7 +355,15 @@ func (s *sampler) sampleWith(gpuKey string, includeProcs bool) metrics {
 	// The program list is only needed while the panel is shown; skipping
 	// NtQuerySystemInformation while hidden keeps idle overhead tiny.
 	if includeProcs {
-		m.Processes = s.procs.sample(now)
+		procs := s.procs.sample(now)
+		if len(pidGPU) > 0 {
+			for i := range procs {
+				if g := pidGPU[procs[i].PID]; g > 0 {
+					procs[i].GPU = clampPercent(g)
+				}
+			}
+		}
+		m.Processes = procs
 	}
 	return m
 }
@@ -391,13 +400,14 @@ func (s *sampler) sampleDiskIO(m *metrics) {
 	m.DiskReadRate, m.DiskWriteRate = rd, wr
 }
 
-// sampleGPU fills the graphics numbers for the card the settings name.
-func (s *sampler) sampleGPU(m *metrics, card gpuAdapter, found bool, gpuKey string, sampleNVML bool) {
+// sampleGPU fills the graphics numbers for the card the settings name. When
+// collectPerPID is true, it also aggregates per-PID utilization for that card.
+func (s *sampler) sampleGPU(m *metrics, card gpuAdapter, found bool, gpuKey string, sampleNVML, collectPerPID bool) map[uint32]float64 {
 	if !found && gpuKey != "" && gpuKey != gpuAuto {
 		// The user picked a card this machine no longer has. Saying so is
 		// better than quietly counting another one.
 		m.GPUProblem = missingCard
-		return
+		return nil
 	}
 	// The name the settings row uses, so that the page and the row it comes
 	// from call the card the same thing: the driver's full string has the
@@ -413,9 +423,19 @@ func (s *sampler) sampleGPU(m *metrics, card gpuAdapter, found bool, gpuKey stri
 	// and Task Manager's number is their sum. Another adapter's engines are
 	// another card's work.
 	var busy float64
+	var pidGPU map[uint32]float64
 	s.perf.forEachInstance(s.gpuUtil, func(name []uint16, value float64) {
-		if card.isOursUTF16(name) {
-			busy += value
+		if !card.isOursUTF16(name) {
+			return
+		}
+		busy += value
+		if collectPerPID && value > 0 {
+			if pid, ok := parsePIDUTF16(name); ok {
+				if pidGPU == nil {
+					pidGPU = make(map[uint32]float64, 16)
+				}
+				pidGPU[pid] += value
+			}
 		}
 	})
 	m.GPUPercent = clampPercent(busy)
@@ -441,6 +461,7 @@ func (s *sampler) sampleGPU(m *metrics, card gpuAdapter, found bool, gpuKey stri
 			m.HasGPUFan, m.GPUFanPct = amd.HasFan, amd.FanPct
 		}
 	}
+	return pidGPU
 }
 
 // primaryDiskTemp prefers the system drive's temperature and falls back to the

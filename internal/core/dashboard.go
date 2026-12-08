@@ -40,6 +40,8 @@ type Process struct {
 	// CPU is its share of the whole machine, in percent, as Task Manager
 	// counts it: 100 means every core busy.
 	CPU float64
+	// GPU is its utilization share of the monitored graphics adapter, in percent.
+	GPU float64
 	// Count is how many OS processes were merged into this program row.
 	Count int
 	// PID is the process ID of the largest instance in the group.
@@ -89,11 +91,13 @@ type ListeningPort struct {
 // public latency probes, and active local TCP listeners) so the main 2-second
 // sampler pays zero overhead when the network detail page is closed.
 type NetDiag struct {
-	ProxyEnabled bool
-	ProxyServer  string
-	Probes       []NetProbe
-	Ports        []ListeningPort
-	At           time.Time
+	ProxyEnabled   bool
+	ProxyServer    string
+	PublicIP       string
+	PublicLocation string
+	Probes         []NetProbe
+	Ports          []ListeningPort
+	At             time.Time
 }
 
 // ServerDisk describes one mounted filesystem on a remote Linux host.

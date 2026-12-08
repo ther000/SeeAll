@@ -219,6 +219,89 @@ func (c *Client) city(ctx context.Context) (string, error) {
 	return cityOf(string(body))
 }
 
+// PublicIP queries the egress IP address and its approximate location using
+// the same keyless services as weather lookup (myip.ipip.net, falling back to
+// ipwho.is). Intended for on-demand network diagnostics.
+func (c *Client) PublicIP(ctx context.Context) (ip, location string, err error) {
+	if body, e := c.get(ctx, or(c.IP, DefaultIP)); e == nil {
+		if ip, loc, ok := parseIPIP(string(body)); ok {
+			return ip, loc, nil
+		}
+	} else {
+		err = e
+	}
+	body, e := c.get(ctx, or(c.Who, DefaultWho))
+	if e != nil {
+		if err != nil {
+			return "", "", err
+		}
+		return "", "", e
+	}
+	var answer struct {
+		Success    bool   `json:"success"`
+		IP         string `json:"ip"`
+		Country    string `json:"country"`
+		Region     string `json:"region"`
+		City       string `json:"city"`
+		Connection struct {
+			ISP string `json:"isp"`
+		} `json:"connection"`
+	}
+	if uerr := json.Unmarshal(body, &answer); uerr != nil {
+		return "", "", fmt.Errorf("出口 IP 服务答非所问：%v", uerr)
+	}
+	if !answer.Success || strings.TrimSpace(answer.IP) == "" {
+		return "", "", fmt.Errorf("出口 IP 服务未返回地址")
+	}
+	var locParts []string
+	for _, s := range []string{answer.Country, answer.City} {
+		s = strings.TrimSpace(s)
+		if s != "" && (len(locParts) == 0 || locParts[len(locParts)-1] != s) {
+			locParts = append(locParts, s)
+		}
+	}
+	loc := strings.Join(locParts, " ")
+	if isp := strings.TrimSpace(answer.Connection.ISP); isp != "" {
+		if loc != "" {
+			loc += " · " + isp
+		} else {
+			loc = isp
+		}
+	}
+	return strings.TrimSpace(answer.IP), loc, nil
+}
+
+// parseIPIP extracts the IP address and human-readable location from an answer
+// like "当前 IP：1.2.3.4  来自于：中国 重庆 重庆  联通".
+func parseIPIP(body string) (ip, location string, ok bool) {
+	const ipMark = "当前 IP："
+	const locMark = "来自于："
+	ipAt := strings.Index(body, ipMark)
+	if ipAt < 0 {
+		return "", "", false
+	}
+	rest := body[ipAt+len(ipMark):]
+	fields := strings.Fields(rest)
+	if len(fields) == 0 {
+		return "", "", false
+	}
+	ip = strings.TrimSpace(fields[0])
+	if ip == "" {
+		return "", "", false
+	}
+	if locAt := strings.Index(body, locMark); locAt >= 0 {
+		words := strings.Fields(body[locAt+len(locMark):])
+		var dedup []string
+		for _, w := range words {
+			if len(dedup) == 0 || dedup[len(dedup)-1] != w {
+				dedup = append(dedup, w)
+			}
+		}
+		location = strings.Join(dedup, " ")
+	}
+	return ip, location, true
+}
+
 // cityOf reads the city out of an answer like
 // "当前 IP：1.2.3.4  来自于：中国 重庆 重庆  联通".
 //

@@ -218,6 +218,7 @@ func main() {
 		return system.TerminatePIDs(p.Name, p.PIDs)
 	}
 	s.panel.OnSetProxy = system.SetSystemProxy
+	s.panel.OnFlushDNS = system.FlushDNS
 	s.panel.OnFetchNetDiag = func(deliver func(core.NetDiag)) {
 		go func() {
 			diag := system.CollectNetDiag()

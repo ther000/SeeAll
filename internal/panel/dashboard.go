@@ -1148,17 +1148,36 @@ func fitBadge(c *ui.Context, text string, max float32) string {
 	return text
 }
 
-func sortProcesses(procs []core.Process, byCPU bool) []core.Process {
+func procSortValue(p core.Process, mode procSortMode) float64 {
+	switch mode {
+	case procSortCPU:
+		return p.CPU
+	case procSortGPU:
+		return p.GPU
+	default:
+		return p.Mem
+	}
+}
+
+func sortProcesses(procs []core.Process, mode procSortMode) []core.Process {
 	sorted := append([]core.Process(nil), procs...)
 	sort.SliceStable(sorted, func(i, j int) bool {
-		if byCPU {
+		switch mode {
+		case procSortCPU:
 			if sorted[i].CPU != sorted[j].CPU {
 				return sorted[i].CPU > sorted[j].CPU
 			}
 			if sorted[i].Mem != sorted[j].Mem {
 				return sorted[i].Mem > sorted[j].Mem
 			}
-		} else {
+		case procSortGPU:
+			if sorted[i].GPU != sorted[j].GPU {
+				return sorted[i].GPU > sorted[j].GPU
+			}
+			if sorted[i].Mem != sorted[j].Mem {
+				return sorted[i].Mem > sorted[j].Mem
+			}
+		default:
 			if sorted[i].Mem != sorted[j].Mem {
 				return sorted[i].Mem > sorted[j].Mem
 			}
@@ -1172,10 +1191,10 @@ func sortProcesses(procs []core.Process, byCPU bool) []core.Process {
 }
 
 // orderProcesses stabilizes process ordering when frozenNames is non-empty:
-// still-running entries keep their exact frozen slots with live Mem/CPU values,
-// and any newly appearing processes follow in normal sorted order.
-func orderProcesses(procs []core.Process, byCPU bool, frozenNames []string) []core.Process {
-	sorted := sortProcesses(procs, byCPU)
+// still-running entries keep their exact frozen slots with live Mem/CPU/GPU
+// values, and any newly appearing processes follow in normal sorted order.
+func orderProcesses(procs []core.Process, mode procSortMode, frozenNames []string) []core.Process {
+	sorted := sortProcesses(procs, mode)
 	if len(frozenNames) == 0 {
 		return sorted
 	}
@@ -1204,7 +1223,7 @@ func (a *App) stabilizedProcesses(procs []core.Process, limit int) []core.Proces
 	if !freeze {
 		a.frozenProcOrder = nil
 	}
-	ordered := orderProcesses(procs, a.procSortByCPU, a.frozenProcOrder)
+	ordered := orderProcesses(procs, a.procSort, a.frozenProcOrder)
 	if limit > 0 && len(ordered) > limit {
 		ordered = ordered[:limit]
 	}
@@ -1226,28 +1245,26 @@ func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process, limit i
 
 	maxMetric := 0.0
 	for _, p := range sorted {
-		v := p.Mem
-		if a.procSortByCPU {
-			v = p.CPU
-		}
-		if v > maxMetric {
+		if v := procSortValue(p, a.procSort); v > maxMetric {
 			maxMetric = v
 		}
 	}
 
 	const (
-		colMem  = 74
-		colCPU  = 46
-		colGap  = 8
-		twoCols = 2 * colGap
+		colMem   = 64
+		colCPU   = 42
+		colGPU   = 42
+		colGap   = 6
+		colGaps3 = 3 * colGap
 	)
 	room := float32(a.Size.Width - 2*dashGutter - 12)
 	if room < 1 {
 		room = 1
 	}
-	memW := min32(colMem, room*0.3)
-	cpuW := min32(colCPU, room*0.18)
-	nameW := room - memW - cpuW - twoCols
+	memW := min32(colMem, room*0.24)
+	cpuW := min32(colCPU, room*0.16)
+	gpuW := min32(colGPU, room*0.16)
+	nameW := room - memW - cpuW - gpuW - colGaps3
 	if nameW < 0 {
 		nameW = 0
 	}
@@ -1304,17 +1321,21 @@ func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process, limit i
 					}
 				}
 			})
-			if sortCol("内存", "按内存排序", memW, !a.procSortByCPU) {
-				a.procSortByCPU = false
+			if sortCol("内存", "按内存排序", memW, a.procSort == procSortMem) {
+				a.procSort = procSortMem
 				a.frozenProcOrder = nil
 			}
-			if sortCol("% CPU", "按 CPU 排序", cpuW, a.procSortByCPU) {
-				a.procSortByCPU = true
+			if sortCol("CPU%", "按 CPU 排序", cpuW, a.procSort == procSortCPU) {
+				a.procSort = procSortCPU
+				a.frozenProcOrder = nil
+			}
+			if sortCol("GPU%", "按 GPU 排序", gpuW, a.procSort == procSortGPU) {
+				a.procSort = procSortGPU
 				a.frozenProcOrder = nil
 			}
 		})
 
-		actionsW := memW + cpuW + colGap
+		actionsW := memW + cpuW + gpuW + 2*colGap
 		for _, p := range sorted {
 			canReveal := p.Path != "" && a.OnReveal != nil
 			canKill := !core.IsProtectedProcess(p.Name) && len(p.PIDs) > 0 && a.OnKillProcess != nil
@@ -1322,11 +1343,7 @@ func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process, limit i
 
 			frac := 0.0
 			if maxMetric > 0 {
-				v := p.Mem
-				if a.procSortByCPU {
-					v = p.CPU
-				}
-				frac = clamp01(v / maxMetric)
+				frac = clamp01(procSortValue(p, a.procSort) / maxMetric)
 			}
 
 			row := ui.Row(c).Shrink(0).Height(dashProcRowH).Gap(colGap).AlignItems(ui.Center).
@@ -1428,14 +1445,21 @@ func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process, limit i
 						}
 					})
 				default:
-					memCol, cpuCol := d.Text, d.muted
-					if a.procSortByCPU {
-						memCol, cpuCol = d.muted, d.Text
+					memCol, cpuCol, gpuCol := d.muted, d.muted, d.muted
+					switch a.procSort {
+					case procSortCPU:
+						cpuCol = d.Text
+					case procSortGPU:
+						gpuCol = d.Text
+					default:
+						memCol = d.Text
 					}
 					ui.Text(c, core.FormatBytes(p.Mem)).FontSize(12).FontFeatures("tnum").TextColor(memCol).
 						Width(memW).TextAlign(ui.End).NoWrap()
 					ui.Text(c, fmt.Sprintf("%.1f", p.CPU)).FontSize(12).FontFeatures("tnum").TextColor(cpuCol).
 						Width(cpuW).TextAlign(ui.End).NoWrap()
+					ui.Text(c, fmt.Sprintf("%.1f", p.GPU)).FontSize(12).FontFeatures("tnum").TextColor(gpuCol).
+						Width(gpuW).TextAlign(ui.End).NoWrap()
 				}
 			})
 		}
@@ -1449,6 +1473,9 @@ func processTooltip(p core.Process) string {
 	}
 	if p.PID != 0 {
 		parts = append(parts, fmt.Sprintf("主 PID %d", p.PID))
+	}
+	if p.GPU >= 0.1 {
+		parts = append(parts, fmt.Sprintf("GPU %.1f%%", p.GPU))
 	}
 	if p.Path != "" {
 		parts = append(parts, p.Path)

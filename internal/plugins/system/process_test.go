@@ -163,3 +163,44 @@ func TestProtectedProcessesCannotBeKilled(t *testing.T) {
 		}
 	}
 }
+
+func TestParsePIDAndDashboardProcessesKeepTopGPU(t *testing.T) {
+	sample := "pid_12772_luid_0x00000000_0x0000E3CD_phys_0_eng_0_engtype_3D"
+	if pid, ok := parsePID(sample); !ok || pid != 12772 {
+		t.Fatalf("parsePID = (%d, %v), want (12772, true)", pid, ok)
+	}
+	u16 := make([]uint16, len(sample))
+	for i := 0; i < len(sample); i++ {
+		u16[i] = uint16(sample[i])
+	}
+	if pid, ok := parsePIDUTF16(u16); !ok || pid != 12772 {
+		t.Fatalf("parsePIDUTF16 = (%d, %v), want (12772, true)", pid, ok)
+	}
+	if _, ok := parsePID("pid_0_luid_0x00000000_0x00000001"); ok {
+		t.Errorf("parsePID accepted zero PID")
+	}
+
+	// Low-memory process with high GPU utilization must be retained by
+	// dashboardProcesses alongside memory-heavy apps, and merged rows sum GPU.
+	list := []core.Process{
+		{Name: "a.exe", Mem: 900 << 20},
+		{Name: "b.exe", Mem: 800 << 20},
+		{Name: "c.exe", Mem: 700 << 20},
+		{Name: "blender.exe", Mem: 100 << 20, GPU: 25.5},
+		{Name: "blender.exe", Mem: 50 << 20, GPU: 18.0},
+	}
+	got := dashboardProcesses(list, 2)
+	var found *core.Process
+	for i := range got {
+		if got[i].Name == "blender" {
+			found = &got[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("dashboardProcesses dropped GPU-active blender: %+v", got)
+	}
+	if found.GPU < 43.4 || found.GPU > 43.6 {
+		t.Errorf("blender merged GPU = %.1f, want 43.5", found.GPU)
+	}
+}
