@@ -194,7 +194,7 @@ func resetTimer(t *time.Timer, d time.Duration) {
 // send a state frame never becomes a reading.
 func (in *instance) ensureReaders() {
 	intfs, err := hid.Enumerate(func(i hid.Interface) bool {
-		return IsBatteryChannel(i) || IsLogitechHIDPP(i) || IsCompXBattery(i) || IsRazerBattery(i)
+		return IsBatteryChannel(i) || IsLogitechHIDPP(i) || IsCompXBattery(i) || IsRazerBattery(i) || IsSteelSeriesBattery(i)
 	})
 	if err != nil {
 		in.fail(fmt.Sprintf("枚举 HID 设备失败：%v", err))
@@ -260,6 +260,8 @@ func (in *instance) ensureReaders() {
 			go in.readLogitech(reader, intf, name)
 		case IsCompXBattery(intf):
 			go in.readCompX(reader, intf, name)
+		case IsSteelSeriesBattery(intf):
+			go in.readSteelSeries(reader, intf, name)
 		default:
 			go in.read(reader, name)
 		}
@@ -459,7 +461,11 @@ func (in *instance) publish() {
 			Severity: core.SeverityNone, Detail: "来自状态帧",
 		})
 	}
-	if frame.Wired() {
+	if frame.Charging {
+		snap.Readings = append(snap.Readings, core.Reading{
+			ID: "charging", Label: "供电", Text: "充电中", Severity: core.SeverityOK,
+		})
+	} else if frame.Wired() {
 		snap.Readings = append(snap.Readings, core.Reading{
 			ID: "charging", Label: "供电", Text: "有线", Severity: core.SeverityInfo,
 		})

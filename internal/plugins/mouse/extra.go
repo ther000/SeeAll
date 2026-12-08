@@ -15,8 +15,9 @@ import (
 //      additive checksum (sum of all 17 bytes == 0x55 mod 256).
 
 const (
-	razerVendorID uint16 = 0x1532
-	compxVendorID uint16 = 0x3554
+	razerVendorID       uint16 = 0x1532
+	compxVendorID       uint16 = 0x3554
+	steelSeriesVendorID uint16 = 0x1038
 
 	razerReportLen = 90
 	razerCmdClass  = 0x07
@@ -27,6 +28,9 @@ const (
 	compxCmdBat    = 0x04
 	compxReportLen = 17
 	compxCheckSum  = 0x55
+
+	steelSeriesCmdBat    = 0x92
+	steelSeriesReportLen = 65
 )
 
 // IsRazerBattery reports whether a HID collection exposes the 90-byte Razer
@@ -39,6 +43,14 @@ func IsRazerBattery(i hid.Interface) bool {
 // 2.4G vendor battery channel (VGN / VXE / ATK / Scyrox).
 func IsCompXBattery(i hid.Interface) bool {
 	return i.VendorID == compxVendorID && i.UsagePage == 0xFF02 && i.Usage == 0x0002
+}
+
+// IsSteelSeriesBattery reports whether a HID collection matches SteelSeries
+// 2.4G wireless mice (Aerox / Prime / Rival) vendor control channel.
+func IsSteelSeriesBattery(i hid.Interface) bool {
+	return i.VendorID == steelSeriesVendorID &&
+		(i.UsagePage == 0xFFC0 || i.UsagePage == 0xFF00) &&
+		i.OutputReportByteLength >= 64
 }
 
 // razerCRC computes Razer's XOR checksum over payload bytes 2..87 inclusive.
@@ -137,14 +149,134 @@ func parseCompXBattery(report []byte) (Frame, bool) {
 		return Frame{}, false
 	}
 	link := byte(0x01)
+	charging := false
 	if report[7] == 0x01 {
-		link = 0x02 // wired / charging
+		link = 0x02
+		charging = true
 	}
 	return Frame{
-		Battery: level,
-		Link:    link,
-		Raw:     append([]byte(nil), report[:compxReportLen]...),
+		Battery:  level,
+		Link:     link,
+		Charging: charging,
+		Raw:      append([]byte(nil), report[:compxReportLen]...),
 	}, true
+}
+
+// steelSeriesBatteryReq builds the 65-byte Output Report (Report ID 0x00 +
+// command 0x92) used by SteelSeries Aerox/Prime/Rival 2.4G receivers.
+func steelSeriesBatteryReq() []byte {
+	buf := make([]byte, steelSeriesReportLen)
+	buf[0] = 0x00
+	buf[1] = steelSeriesCmdBat
+	return buf
+}
+
+// parseSteelSeriesBattery parses a SteelSeries 0x92 battery response frame.
+// Response layout: [0x00 (optional report ID)], 0x92, rawLevel (1..100 or
+// bit7=charging + low7=level). Values outside 1..100 are ignored.
+func parseSteelSeriesBattery(report []byte) (Frame, bool) {
+	p := report
+	if len(p) >= 3 && p[0] == 0x00 && p[1] == steelSeriesCmdBat {
+		p = p[1:]
+	}
+	if len(p) < 2 || p[0] != steelSeriesCmdBat {
+		return Frame{}, false
+	}
+	raw := p[1]
+	charging := (raw & 0x80) != 0
+	level := int(raw & 0x7F)
+	if level == 0 || level > 100 {
+		return Frame{}, false
+	}
+	link := byte(0x01)
+	if charging {
+		link = 0x02
+	}
+	return Frame{
+		Battery:  level,
+		Link:     link,
+		Charging: charging,
+	}, true
+}
+
+func (in *instance) readSteelSeries(reader *hid.Reader, intf hid.Interface, name string) {
+	defer in.wg.Done()
+
+	pollOnce := func() (Frame, bool, error) {
+		if err := hid.SendOutputReport(intf, steelSeriesBatteryReq()); err != nil {
+			return Frame{}, false, err
+		}
+		deadline := time.Now().Add(250 * time.Millisecond)
+		for {
+			rem := time.Until(deadline)
+			if rem <= 0 {
+				return Frame{}, false, nil
+			}
+			rep, err := reader.Read(rem)
+			if err != nil {
+				return Frame{}, false, err
+			}
+			if rep == nil {
+				return Frame{}, false, nil
+			}
+			if f, ok := parseSteelSeriesBattery(rep); ok {
+				return f, true, nil
+			}
+		}
+	}
+
+	publishFrame := func(frame Frame) {
+		in.mu.Lock()
+		in.frame = frame
+		in.hasFrame = true
+		in.lastAt = time.Now()
+		in.staleAfter = 75 * time.Second
+		in.problem = ""
+		if name != "" {
+			in.device = name
+		}
+		in.mu.Unlock()
+		in.publish()
+	}
+
+	in.mu.Lock()
+	quit := in.quit
+	in.mu.Unlock()
+	if quit == nil {
+		return
+	}
+
+	if f, ok, err := pollOnce(); err != nil {
+		in.dropReader(reader)
+		return
+	} else if ok {
+		publishFrame(f)
+	}
+
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-quit:
+			return
+		case <-ticker.C:
+			f, ok, err := pollOnce()
+			if err != nil {
+				in.dropReader(reader)
+				return
+			}
+			if ok {
+				publishFrame(f)
+			} else {
+				in.mu.Lock()
+				had := in.hasFrame
+				in.mu.Unlock()
+				if had {
+					in.publish()
+				}
+			}
+		}
+	}
 }
 
 func (in *instance) readCompX(reader *hid.Reader, intf hid.Interface, name string) {
@@ -265,12 +397,15 @@ func (in *instance) readRazer(intf hid.Interface, name string) {
 			}
 			cachedTx = tx
 			link := byte(0x01)
+			charging := false
 			if chg, okChg, errChg := queryCmd(tx, razerCmdCharge); errChg == nil && okChg && chg == 1 {
 				link = 0x02
+				charging = true
 			}
 			return Frame{
-				Battery: razerRawToPercent(rawBat),
-				Link:    link,
+				Battery:  razerRawToPercent(rawBat),
+				Link:     link,
+				Charging: charging,
 			}, true, nil
 		}
 		return Frame{}, false, nil

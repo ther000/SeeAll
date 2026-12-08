@@ -53,15 +53,20 @@ type Frame struct {
 	DeviceTag byte
 	// Link is byte 5: 0x01 wireless, 0x02 wired.
 	Link byte
+	// Charging reports whether the device is actively charging over USB/dock.
+	Charging bool
 	// Raw is the report the frame came from.
 	Raw []byte
 }
 
-// Wired reports whether the mouse is charging over its cable.
-func (f Frame) Wired() bool { return f.Link == 0x02 }
+// Wired reports whether the mouse is connected over its cable or charging.
+func (f Frame) Wired() bool { return f.Link == 0x02 || f.Charging }
 
 // LinkText names the link for people.
 func (f Frame) LinkText() string {
+	if f.Charging {
+		return "充电中"
+	}
 	switch f.Link {
 	case 0x01:
 		return "无线"
