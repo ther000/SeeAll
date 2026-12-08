@@ -15,8 +15,8 @@ const (
 	CardGap = 11
 	// cardPadX and cardPadY are the inner padding of grouped cards.
 	cardPadX, cardPadY = 16, 12
-	// cardRadius is the smooth macOS/iOS grouped card corner radius.
-	cardRadius    = 16
+	// cardRadius is the crisp glass grouped card corner radius.
+	cardRadius    = 12
 	controlRadius = 9
 	// controlW matches ui.Select's default width (35 * Theme.Spacing = 140).
 	controlW = 140

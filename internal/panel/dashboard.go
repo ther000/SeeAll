@@ -12,45 +12,44 @@ import (
 	"seeall/internal/core"
 )
 
-// The dashboard follows an Apple-native airy Bento hierarchy:
+// The dashboard follows a translucent Win11 Acrylic + dual-column waveform
+// language:
 //
-//   1. Quiet ambient header: weather + status pill + borderless native actions
-//      and a clean system spec strip.
-//   2. Hero compute pair: CPU & GPU as two generous primary cards.
-//   3. Unified 2×2 resources card: Memory, Disk, Network, and Thermal arranged
-//      inside one clean grouped card separated by whisper hairlines.
-//   4. Unified power & devices card: Battery and wireless peripherals (mouse,
-//      Bluetooth, remote servers, services) grouped side by side.
-//   5. Top processes inset table anchored at the foot.
+//   1. Quiet ambient header: weather + compact health score + borderless
+//      toolbar actions + a hairline-separated hardware spec strip.
+//   2. Unified 2-column metric tracks: dynamic metrics (CPU, GPU, Memory,
+//      Network, Thermal) render honest-scale 60-bar waveforms; steady metrics
+//      (Disk, Battery, Mouse/Bluetooth) render quiet 25%-ticked meters; badges
+//      and key sub-details sit cleanly on the second line below each track.
+//   3. Top 6 processes table anchored at the foot with sortable columns and
+//      subtle usage bars.
 //
 // Everything fits cleanly inside one 440×740 DIP viewport at 150% scaling with
-// generous breathing room and zero border clutter.
+// breathing room for optional peripherals.
 const (
 	dashGutter = Gutter
-	dashGap    = CardGap
-	dashBottom = 16
+	dashGap    = 10
+	dashBottom = 14
 
-	dashHeroH    = 112
-	dashCellH    = 95
-	dashDevCellH = 96
+	dashTrackH   = 76
 	dashCardPad  = 14
-	dashCardPadY = 11
+	dashCardPadY = 10
 	dashCardR    = cardRadius
-	dashChartH   = 20
+	dashChartH   = 26
 
-	dashProcRowH = 20
-	dashProcPad  = 11
+	dashProcLimit = 6
+	dashProcRowH  = 23
+	dashProcPad   = 8
 
-	dashValueSize  = 27
-	dashCellValSZ  = 22
-	dashUnitSize   = 13
-	dashBadgeSize  = 11.5
-	dashLabelSize  = 13
-	dashDetailSZ   = 11.5
-	dashProcSize   = 12.5
-	dashScoreSize  = 40
-	dashNoteSize   = 13
-	dashActionSize = 15
+	dashValueSize  = 20
+	dashUnitSize   = 11
+	dashBadgeSize  = 10.5
+	dashLabelSize  = 12.5
+	dashDetailSZ   = 10.5
+	dashProcSize   = 12
+	dashScoreSize  = 42
+	dashNoteSize   = 12.5
+	dashActionSize = 14.5
 )
 
 const (
@@ -58,15 +57,16 @@ const (
 	dashAwakeButtonWidth = 300
 )
 
-var dashHeroIDs = []string{"cpu", "gpu"}
-var dashResourceIDs = []string{"mem", "disk", "net", "temp"}
+var dashTrackOrder = []string{"cpu", "gpu", "mem", "net", "temp", "disk"}
 var dashFolded = map[string]bool{"vram": true, "uptime": true, "battery": true}
 
-// dash holds the active light or dark Apple-native surface and semantic tokens.
+// dash holds the active light or dark glass-and-waveform tokens.
 type dash struct {
 	*ui.Theme
 
+	vibrancy             bool
 	canvasTop, canvasBot ui.Color
+	glassBorder          ui.Color
 	card, cardHover      ui.Color
 	cardBorder           ui.Color
 	well, wellHover      ui.Color
@@ -77,12 +77,14 @@ type dash struct {
 	rowHover             ui.Color
 	badgeText, pillText  ui.Color
 	secondary, muted     ui.Color
-	// Restrained semantic colors: blue/teal carry calm telemetry, mint carries
-	// healthy scores & battery, gold carries sun weather, amber/Danger carry
-	// warnings and critical states.
+	// Semantic & waveform tokens.
 	mint, mintText          ui.Color
 	teal, amber, gold, blue ui.Color
 	track                   ui.Color
+	waveCol, wavePeak       ui.Color
+	waveBase, waveMid       ui.Color
+	meterFill, tickCut      ui.Color
+	procBar                 ui.Color
 }
 
 // effectiveDark resolves whether the panel currently renders in dark mode:
@@ -106,10 +108,12 @@ func dashFor(c *ui.Context) dash {
 	return dashForMode(c, c.Theme().Dark)
 }
 
-// dashForMode installs the active light or dark Apple-native theme onto the MyGo
-// UI context so native controls (Switch, Select, Slider, TextInput, Scrollbar)
-// seamlessly match the panel surface.
+// dashForMode installs the active light or dark glass theme onto the MyGo UI
+// context. When Windows 11 Acrylic vibrancy is active, surfaces turn translucent
+// so the desktop shines through; on Windows 10 or headless renders, opaque
+// cool-tinted fallbacks preserve the same airy contrast.
 func dashForMode(c *ui.Context, dark bool) dash {
+	vib := c.Vibrancy()
 	base := *c.Theme()
 	base.Dark = dark
 	base.Radius = controlRadius
@@ -117,106 +121,146 @@ func dashForMode(c *ui.Context, dark bool) dash {
 	base.ScrollbarWidth = 5
 
 	if dark {
-		base.Background = ui.Hex("#1c1c1e")
-		base.Surface = ui.Hex("#3a3a3c")
-		base.SurfaceHover = ui.Hex("#48484a")
-		base.SurfacePressed = ui.Hex("#545458")
-		base.Border = ui.RGBA(255, 255, 255, 0.10)
-		base.Text = ui.Hex("#f5f5f7")
-		base.TextMuted = ui.Hex("#98989d")
-		base.Accent = ui.Hex("#0a84ff")
-		base.AccentHover = ui.Hex("#409cff")
-		base.AccentPressed = ui.Hex("#0071e3")
-		base.AccentText = ui.Hex("#ffffff")
-		base.Danger = ui.Hex("#ff453a")
-		base.Warning = ui.Hex("#ff9f0a")
-		base.Success = ui.Hex("#30d158")
-		base.Selection = ui.RGBA(10, 132, 255, 0.30)
-		base.Focus = ui.Hex("#0a84ff")
-		base.Inverse = ui.Hex("#3a3a3c")
-		base.InverseText = ui.Hex("#f5f5f7")
-		base.Scrollbar = ui.RGBA(255, 255, 255, 0.22)
+		base.Background = ui.Hex("#182030")
+		base.Surface = ui.RGBA(255, 255, 255, 0.09)
+		base.SurfaceHover = ui.RGBA(255, 255, 255, 0.14)
+		base.SurfacePressed = ui.RGBA(255, 255, 255, 0.18)
+		base.Border = ui.RGBA(255, 255, 255, 0.12)
+		base.Text = ui.Hex("#f7f9fc")
+		base.TextMuted = ui.RGBA(220, 232, 250, 0.62)
+		base.Accent = ui.Hex("#82c8ff")
+		base.AccentHover = ui.Hex("#a3d8ff")
+		base.AccentPressed = ui.Hex("#5eb3f7")
+		base.AccentText = ui.Hex("#0d1522")
+		base.Danger = ui.Hex("#ff5c5c")
+		base.Warning = ui.Hex("#ffb429")
+		base.Success = ui.Hex("#38e2ac")
+		base.Selection = ui.RGBA(130, 200, 255, 0.28)
+		base.Focus = ui.Hex("#82c8ff")
+		base.Inverse = ui.Hex("#2e394d")
+		base.InverseText = ui.Hex("#f7f9fc")
+		base.Scrollbar = ui.RGBA(255, 255, 255, 0.24)
 		c.SetTheme(&base)
+
+		cTop, cBot := ui.Hex("#20293b"), ui.Hex("#141a26")
+		cardBg, cardHov := ui.RGBA(255, 255, 255, 0.075), ui.RGBA(255, 255, 255, 0.12)
+		rowHov := ui.RGBA(255, 255, 255, 0.095)
+		if vib {
+			cTop = ui.RGBA(48, 58, 76, 0.56)
+			cBot = ui.RGBA(24, 30, 42, 0.58)
+			cardBg = ui.RGBA(255, 255, 255, 0.07)
+			cardHov = ui.RGBA(255, 255, 255, 0.115)
+			rowHov = ui.RGBA(255, 255, 255, 0.10)
+		}
 
 		return dash{
 			Theme:       &base,
-			canvasTop:   ui.Hex("#1e1e20"),
-			canvasBot:   ui.Hex("#18181a"),
-			card:        ui.Hex("#2c2c2e"),
-			cardHover:   ui.Hex("#343437"),
-			cardBorder:  ui.RGBA(255, 255, 255, 0.06),
-			well:        ui.Hex("#202022"),
-			wellHover:   ui.Hex("#3a3a3c"),
-			pill:        ui.RGBA(255, 255, 255, 0.075),
-			pillHover:   ui.RGBA(255, 255, 255, 0.13),
-			hairline:    ui.RGBA(255, 255, 255, 0.08),
-			shadow:      ui.RGBA(0, 0, 0, 0.24),
-			thumbBg:     ui.Hex("#3a3a3c"),
-			thumbShadow: ui.RGBA(0, 0, 0, 0.28),
-			rowHover:    ui.RGBA(255, 255, 255, 0.055),
-			badgeText:   ui.Hex("#98989d"),
-			pillText:    ui.Hex("#aeaeb2"),
-			secondary:   ui.Hex("#c7c7cc"),
-			muted:       ui.Hex("#98989d"),
-			mint:        ui.Hex("#30d158"),
-			mintText:    ui.Hex("#30d158"),
-			teal:        ui.Hex("#0a84ff"),
-			amber:       ui.Hex("#ff9f0a"),
-			gold:        ui.Hex("#ffd60a"),
-			blue:        ui.Hex("#0a84ff"),
-			track:       ui.RGBA(255, 255, 255, 0.11),
+			vibrancy:    vib,
+			canvasTop:   cTop,
+			canvasBot:   cBot,
+			glassBorder: ui.RGBA(255, 255, 255, 0.18),
+			card:        cardBg,
+			cardHover:   cardHov,
+			cardBorder:  ui.RGBA(255, 255, 255, 0.11),
+			well:        ui.RGBA(255, 255, 255, 0.06),
+			wellHover:   ui.RGBA(255, 255, 255, 0.12),
+			pill:        ui.RGBA(255, 255, 255, 0.10),
+			pillHover:   ui.RGBA(255, 255, 255, 0.16),
+			hairline:    ui.RGBA(255, 255, 255, 0.10),
+			shadow:      ui.RGBA(0, 0, 0, 0.22),
+			thumbBg:     ui.Hex("#39465e"),
+			thumbShadow: ui.RGBA(0, 0, 0, 0.30),
+			rowHover:    rowHov,
+			badgeText:   ui.RGBA(220, 232, 250, 0.62),
+			pillText:    ui.RGBA(240, 245, 255, 0.78),
+			secondary:   ui.RGBA(240, 245, 255, 0.80),
+			muted:       ui.RGBA(220, 232, 250, 0.62),
+			mint:        ui.Hex("#38e2ac"),
+			mintText:    ui.Hex("#38e2ac"),
+			teal:        ui.Hex("#82c8ff"),
+			amber:       ui.Hex("#ffb429"),
+			gold:        ui.Hex("#ffd166"),
+			blue:        ui.Hex("#82c8ff"),
+			track:       ui.RGBA(255, 255, 255, 0.15),
+			waveCol:     ui.Hex("#82c8ff"),
+			wavePeak:    ui.Hex("#d6eeff"),
+			waveBase:    ui.RGBA(166, 214, 255, 0.28),
+			waveMid:     ui.RGBA(255, 255, 255, 0.14),
+			meterFill:   ui.Hex("#8ac8ff"),
+			tickCut:     ui.RGBA(24, 30, 42, 0.74),
+			procBar:     ui.RGBA(110, 192, 255, 0.17),
 		}
 	}
 
-	// Light Apple-native palette (macOS Control Center / iOS Grouped).
-	base.Background = ui.Hex("#f2f2f7")
-	base.Surface = ui.Hex("#f2f2f7")
-	base.SurfaceHover = ui.Hex("#e5e5ea")
-	base.SurfacePressed = ui.Hex("#dcdce2")
-	base.Border = ui.RGBA(60, 60, 67, 0.13)
-	base.Text = ui.Hex("#1c1c1e")
-	base.TextMuted = ui.Hex("#6e6e73")
-	base.Accent = ui.Hex("#007aff")
-	base.AccentHover = ui.Hex("#0066d6")
-	base.AccentPressed = ui.Hex("#0055b3")
+	// Light airy glass palette.
+	base.Background = ui.Hex("#eef2f8")
+	base.Surface = ui.RGBA(18, 21, 27, 0.055)
+	base.SurfaceHover = ui.RGBA(18, 21, 27, 0.095)
+	base.SurfacePressed = ui.RGBA(18, 21, 27, 0.13)
+	base.Border = ui.RGBA(18, 21, 27, 0.10)
+	base.Text = ui.Hex("#12151b")
+	base.TextMuted = ui.RGBA(18, 21, 27, 0.56)
+	base.Accent = ui.Hex("#0f6cbd")
+	base.AccentHover = ui.Hex("#0c5ca3")
+	base.AccentPressed = ui.Hex("#094b86")
 	base.AccentText = ui.Hex("#ffffff")
-	base.Danger = ui.Hex("#ff3b30")
-	base.Warning = ui.Hex("#ff9500")
-	base.Success = ui.Hex("#34c759")
-	base.Selection = ui.RGBA(0, 122, 255, 0.20)
-	base.Focus = ui.Hex("#007aff")
-	base.Inverse = ui.Hex("#1c1c1e")
+	base.Danger = ui.Hex("#d13438")
+	base.Warning = ui.Hex("#d97b00")
+	base.Success = ui.Hex("#12a678")
+	base.Selection = ui.RGBA(15, 108, 189, 0.20)
+	base.Focus = ui.Hex("#0f6cbd")
+	base.Inverse = ui.Hex("#12151b")
 	base.InverseText = ui.Hex("#ffffff")
-	base.Scrollbar = ui.RGBA(60, 60, 67, 0.22)
+	base.Scrollbar = ui.RGBA(18, 21, 27, 0.22)
 	c.SetTheme(&base)
+
+	cTop, cBot := ui.Hex("#f5f7fb"), ui.Hex("#eaf0f8")
+	cardBg, cardHov := ui.RGBA(255, 255, 255, 0.76), ui.RGBA(255, 255, 255, 0.92)
+	rowHov := ui.RGBA(255, 255, 255, 0.72)
+	if vib {
+		cTop = ui.RGBA(255, 255, 255, 0.56)
+		cBot = ui.RGBA(244, 247, 252, 0.60)
+		cardBg = ui.RGBA(255, 255, 255, 0.48)
+		cardHov = ui.RGBA(255, 255, 255, 0.64)
+		rowHov = ui.RGBA(255, 255, 255, 0.52)
+	}
 
 	return dash{
 		Theme:       &base,
-		canvasTop:   ui.Hex("#f4f4f8"),
-		canvasBot:   ui.Hex("#ededf2"),
-		card:        ui.Hex("#ffffff"),
-		cardHover:   ui.Hex("#f8f8fb"),
-		cardBorder:  ui.Transparent,
-		well:        ui.Hex("#ebebf0"),
-		wellHover:   ui.Hex("#e2e2e8"),
-		pill:        ui.RGBA(118, 118, 128, 0.10),
-		pillHover:   ui.RGBA(118, 118, 128, 0.16),
-		hairline:    ui.RGBA(60, 60, 67, 0.09),
-		shadow:      ui.RGBA(0, 0, 0, 0.055),
+		vibrancy:    vib,
+		canvasTop:   cTop,
+		canvasBot:   cBot,
+		glassBorder: ui.RGBA(255, 255, 255, 0.72),
+		card:        cardBg,
+		cardHover:   cardHov,
+		cardBorder:  ui.RGBA(18, 21, 27, 0.06),
+		well:        ui.RGBA(18, 21, 27, 0.05),
+		wellHover:   ui.RGBA(18, 21, 27, 0.09),
+		pill:        ui.RGBA(18, 21, 27, 0.065),
+		pillHover:   ui.RGBA(18, 21, 27, 0.115),
+		hairline:    ui.RGBA(18, 21, 27, 0.09),
+		shadow:      ui.RGBA(14, 24, 44, 0.045),
 		thumbBg:     ui.Hex("#ffffff"),
 		thumbShadow: ui.RGBA(0, 0, 0, 0.11),
-		rowHover:    ui.RGBA(60, 60, 67, 0.045),
-		badgeText:   ui.Hex("#6e6e73"),
-		pillText:    ui.Hex("#58585e"),
-		secondary:   ui.Hex("#48484a"),
-		muted:       ui.Hex("#6e6e73"),
-		mint:        ui.Hex("#34c759"),
-		mintText:    ui.Hex("#1e8e3e"),
-		teal:        ui.Hex("#007aff"),
-		amber:       ui.Hex("#ff9500"),
-		gold:        ui.Hex("#f5a623"),
-		blue:        ui.Hex("#007aff"),
-		track:       ui.RGBA(118, 118, 128, 0.15),
+		rowHover:    rowHov,
+		badgeText:   ui.RGBA(18, 21, 27, 0.56),
+		pillText:    ui.RGBA(18, 21, 27, 0.68),
+		secondary:   ui.RGBA(18, 21, 27, 0.70),
+		muted:       ui.RGBA(18, 21, 27, 0.56),
+		mint:        ui.Hex("#12a678"),
+		mintText:    ui.Hex("#0e8761"),
+		teal:        ui.Hex("#0f6cbd"),
+		amber:       ui.Hex("#d97b00"),
+		gold:        ui.Hex("#e09100"),
+		blue:        ui.Hex("#0f6cbd"),
+		track:       ui.RGBA(18, 21, 27, 0.10),
+		waveCol:     ui.Hex("#12151b"),
+		wavePeak:    ui.Hex("#12151b"),
+		waveBase:    ui.RGBA(18, 21, 27, 0.16),
+		waveMid:     ui.RGBA(18, 21, 27, 0.11),
+		meterFill:   ui.RGBA(18, 21, 27, 0.58),
+		tickCut:     ui.RGBA(255, 255, 255, 0.80),
+		procBar:     ui.RGBA(15, 108, 189, 0.095),
 	}
 }
 
@@ -250,6 +294,9 @@ func dashSurface(c *ui.Context, d dash) ui.Element {
 }
 
 func (a *App) dashboard(c *ui.Context) {
+	if c.Vibrancy() {
+		c.Root().Background(ui.Transparent)
+	}
 	d := dashForMode(c, a.effectiveDark(c))
 	instances := a.sorted(a.Host.Instances())
 	if a.Mini {
@@ -257,7 +304,11 @@ func (a *App) dashboard(c *ui.Context) {
 		return
 	}
 
-	ui.Column(c).Fill().Gradient(d.canvasTop, d.canvasBot, 180).Children(func() {
+	root := ui.Column(c).Fill().Gradient(d.canvasTop, d.canvasBot, 165)
+	if d.vibrancy {
+		root.Border(1, d.glassBorder)
+	}
+	root.Children(func() {
 		if a.Selected() == SettingsPage {
 			a.dashSettingsHeader(c, d)
 			a.dashPage(c, func() {
@@ -299,53 +350,59 @@ func (a *App) dashPage(c *ui.Context, page func()) {
 	ui.Column(c).Grow(1).Shrink(1).Basis(0).Justify(ui.Start).Clip().Children(page)
 }
 
-// dashHeader is a clean, borderless macOS header: weather/score on the left,
-// subtle tonal score pill + bare SF-style action icons on the right, and soft
-// borderless spec pills directly beneath.
+// dashHeader renders the airy glass header: weather or large health score on
+// the left, compact score + borderless icon toolbar on the right, and a
+// hairline-separated hardware spec strip directly beneath.
 func (a *App) dashHeader(c *ui.Context, d dash, snap core.Snapshot) {
-	ui.Column(c).Shrink(0).Padding(12, dashGutter, 8, dashGutter).Gap(7).Children(func() {
-		ui.Row(c).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Grow(1).Shrink(1).Basis(0).Gap(7).AlignItems(ui.Baseline).Children(func() {
+	ui.Column(c).Shrink(0).Padding(12, dashGutter, 0, dashGutter).Gap(6).Children(func() {
+		ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Grow(1).Shrink(1).Basis(0).Gap(9).AlignItems(ui.Center).Children(func() {
 				if w := snap.Weather; w != nil {
 					dashWeather(c, d, *w)
 					return
 				}
 				dashScore(c, d, snap)
 			})
-			if snap.Weather != nil && snap.Health > 0 {
-				dashScorePill(c, d, snap.Health, snap.HealthNote, snap.HealthDetail)
-			}
-			ui.Row(c).Shrink(0).Gap(2).AlignItems(ui.Center).Children(func() {
-				if dashIconButton(c, d, "刷新", "刷新全部（Ctrl+R）", iconRefresh, false).Clicked() {
-					a.Host.Refresh()
+			ui.Column(c).Shrink(0).AlignItems(ui.End).Gap(6).Children(func() {
+				if snap.Weather != nil && snap.Health > 0 {
+					dashScorePill(c, d, snap.Health, snap.HealthNote, snap.HealthDetail)
 				}
-				if a.Size.Width >= dashAwakeButtonWidth {
-					on, since, until := a.awakeState()
-					if dashIconButton(c, d, keepAwakeLabel, keepAwakeNote(on, since, until), iconAwake, on).Clicked() {
-						a.toggleKeepAwake(c)
+				ui.Row(c).Shrink(0).Gap(3).AlignItems(ui.Center).Children(func() {
+					if dashIconButton(c, d, "刷新", "刷新全部（Ctrl+R）", iconRefresh, false).Clicked() {
+						a.Host.Refresh()
 					}
-				}
-				if a.Size.Width >= dashPinButtonWidth {
-					if dashIconButton(c, d, pinLabel, pinNote(a.Pinned), iconPin, a.Pinned).Clicked() {
-						a.togglePin()
+					if a.Size.Width >= dashAwakeButtonWidth {
+						on, since, until := a.awakeState()
+						if dashIconButton(c, d, keepAwakeLabel, keepAwakeNote(on, since, until), iconAwake, on).Clicked() {
+							a.toggleKeepAwake(c)
+						}
 					}
-				}
-				if a.Size.Width >= dashMiniButtonWidth {
-					if dashIconButton(c, d, miniLabel, "收起为迷你悬浮条（Ctrl+M）", iconMini, false).Clicked() {
-						a.SetMini(true)
+					if a.Size.Width >= dashPinButtonWidth {
+						if dashIconButton(c, d, pinLabel, pinNote(a.Pinned), iconPin, a.Pinned).Clicked() {
+							a.togglePin()
+						}
 					}
-				}
-				if dashIconButton(c, d, "打开设置", "设置", iconGear, false).Clicked() {
-					a.SetSelected(SettingsPage)
-				}
+					if a.Size.Width >= dashMiniButtonWidth {
+						if dashIconButton(c, d, miniLabel, "收起为迷你悬浮条（Ctrl+M）", iconMini, false).Clicked() {
+							a.SetMini(true)
+						}
+					}
+					if dashIconButton(c, d, "打开设置", "设置", iconGear, false).Clicked() {
+						a.SetSelected(SettingsPage)
+					}
+				})
 			})
 		})
 		if len(snap.Facts) > 0 {
 			caps := factCaps(c, a.Size.Width, snap.Facts)
-			row := ui.Row(c).Shrink(0).Gap(dashFactGap).Label("复制配置摘要").Tooltip("点击复制本机配置摘要")
+			row := ui.Row(c).Shrink(0).AlignItems(ui.Center).Padding(2, 0, 7, 0).
+				Label("复制配置摘要").Tooltip("点击复制本机配置摘要")
 			hovered := row.Hovered()
 			row.Children(func() {
 				for i, f := range snap.Facts {
+					if i > 0 {
+						ui.Text(c, "·").FontSize(11).TextColor(d.muted.Alpha(0.55)).Padding(0, 7).NoWrap()
+					}
 					var cap float32
 					if i < len(caps) {
 						cap = caps[i]
@@ -358,29 +415,27 @@ func (a *App) dashHeader(c *ui.Context, d dash, snap core.Snapshot) {
 				c.Toast("已复制配置摘要")
 			}
 		}
+		ui.Box(c).Shrink(0).Height(1).Background(d.hairline)
 	})
 }
 
 func dashWeather(c *ui.Context, d dash, w core.Weather) {
-	ui.Icon(c, weatherIcon(w.Kind)).FontSize(20).TextColor(dashSkyColor(d, w.Kind))
-	ui.Text(c, fmt.Sprintf("%.0f°", w.TempC)).FontSize(dashScoreSize).FontWeight(700).
-		LetterSpacing(-1.1).FontFeatures("tnum").
+	ui.Icon(c, weatherIcon(w.Kind)).FontSize(22).TextColor(dashSkyColor(d, w.Kind))
+	ui.Text(c, fmt.Sprintf("%.0f°", w.TempC)).FontSize(dashScoreSize).FontWeight(400).
+		LetterSpacing(-1.2).FontFeatures("tnum").
 		TextColor(d.Text).NoWrap().Tooltip(weatherTooltip(w))
 
-	spans := make([]ui.Span, 0, 3)
-	if w.Text != "" {
-		spans = append(spans, ui.Span{Text: w.Text, Size: dashNoteSize, Color: d.secondary})
-	}
-	if w.Place != "" {
-		if len(spans) > 0 {
-			spans = append(spans, ui.Span{Text: " · ", Size: dashNoteSize, Color: d.muted})
-		}
-		spans = append(spans, ui.Span{Text: w.Place, Size: dashNoteSize, Color: d.muted})
-	}
-	if len(spans) == 0 {
+	if w.Text == "" && w.Place == "" {
 		return
 	}
-	ui.RichText(c, spans...).MaxLines(1)
+	ui.Column(c).Shrink(1).Gap(1).Children(func() {
+		if w.Text != "" {
+			ui.Text(c, w.Text).FontSize(12.5).FontWeight(600).TextColor(d.Text).MaxLines(1)
+		}
+		if w.Place != "" {
+			ui.Text(c, w.Place).FontSize(11.5).TextColor(d.secondary).MaxLines(1)
+		}
+	})
 }
 
 func weatherTooltip(w core.Weather) string {
@@ -443,28 +498,27 @@ func dashScorePill(c *ui.Context, d dash, health int, note, detail string) {
 		text += " " + note
 	}
 	dotCol := dashScoreColor(d, health)
-	fg := dashScoreTextColor(d, health)
-	pill := ui.Row(c).Shrink(0).Padding(4, 9).Gap(5).Radius(12).AlignItems(ui.Center).
-		Background(dotCol.Alpha(0.12))
+	pill := ui.Row(c).Shrink(0).Gap(5).AlignItems(ui.Center)
 	if detail != "" {
 		pill.Tooltip(detail)
 	}
 	pill.Children(func() {
 		ui.Box(c).Shrink(0).Size(6, 6).Radius(3).Background(dotCol)
-		ui.Text(c, text).FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(fg).MaxLines(1)
+		ui.Text(c, text).FontSize(12.5).FontWeight(600).
+			FontFeatures("tnum").TextColor(d.Text).MaxLines(1)
 	})
 }
 
 func dashScore(c *ui.Context, d dash, snap core.Snapshot) {
 	if snap.Health > 0 {
-		ui.Icon(c, iconLogo).FontSize(20).TextColor(dashScoreColor(d, snap.Health))
-		num := ui.Text(c, fmt.Sprintf("%d", snap.Health)).FontSize(dashScoreSize).FontWeight(700).
-			LetterSpacing(-1.1).FontFeatures("tnum").TextColor(d.Text).NoWrap()
+		ui.Box(c).Shrink(0).Size(8, 8).Radius(4).Background(dashScoreColor(d, snap.Health))
+		num := ui.Text(c, fmt.Sprintf("%d", snap.Health)).FontSize(40).FontWeight(400).
+			LetterSpacing(-1.2).FontFeatures("tnum").TextColor(d.Text).NoWrap()
 		if snap.HealthDetail != "" {
 			num.Tooltip(snap.HealthDetail)
 		}
 		if note := snap.HealthNote; note != "" {
-			ui.Text(c, note).FontSize(dashNoteSize).TextColor(d.secondary).NoWrap()
+			ui.Text(c, note).FontSize(dashNoteSize).FontWeight(600).TextColor(d.secondary).NoWrap()
 		}
 		return
 	}
@@ -473,7 +527,7 @@ func dashScore(c *ui.Context, d dash, snap core.Snapshot) {
 		if title == "" {
 			title = "SeeAll"
 		}
-		ui.Text(c, title).FontSize(20).FontWeight(700).TextColor(d.Text).MaxLines(1)
+		ui.Text(c, title).FontSize(20).FontWeight(600).TextColor(d.Text).MaxLines(1)
 		if snap.Subtitle != "" {
 			ui.Text(c, snap.Subtitle).FontSize(dashDetailSZ).TextColor(d.muted).MaxLines(1)
 		}
@@ -538,21 +592,25 @@ func (a *App) dashBack() {
 	a.SetSelected(target)
 }
 
-// dashIconButton is an airy borderless macOS icon control. Hover reveals a soft
-// circular tint; active toggles illuminate cleanly in Apple System Blue.
+// dashIconButton is an airy borderless icon control with a crisp 26×26 hit
+// target. Hover reveals a light glass tile; active toggles illuminate cleanly.
 func dashIconButton(c *ui.Context, d dash, label, tooltip string, icon *ui.SVG, on bool) ui.Element {
 	button := ui.ButtonBase(c).Label(label).Description(tooltip).Tooltip(tooltip).
-		Size(28, 28).Radius(14).Center()
-	tint := d.muted
+		Size(26, 26).Radius(7).Center()
+	tint := d.secondary
+	activeAlpha := float32(0.15)
+	if d.Dark {
+		activeAlpha = 0.24
+	}
 	switch {
 	case on && button.Hovered():
-		button.Background(d.Accent.Alpha(0.22))
+		button.Background(d.Accent.Alpha(activeAlpha + 0.08))
 		tint = d.Accent
 	case on:
-		button.Background(d.Accent.Alpha(0.14))
+		button.Background(d.Accent.Alpha(activeAlpha))
 		tint = d.Accent
 	case button.Hovered():
-		button.Background(d.pill)
+		button.Background(d.rowHover)
 		tint = d.Text
 	}
 	button.Children(func() {
@@ -627,8 +685,8 @@ func (a *App) toggleKeepAwake(c *ui.Context) {
 }
 
 const (
-	dashFactGap  = 6
-	dashFactPadX = 7
+	dashFactGap  = 16
+	dashFactPadX = 0
 )
 
 func factCaps(c *ui.Context, width int, facts []core.Fact) []float32 {
@@ -639,7 +697,7 @@ func factCaps(c *ui.Context, width int, facts []core.Fact) []float32 {
 	need := make([]float32, len(facts))
 	total := float32(0)
 	for i, f := range facts {
-		w, _ := c.MeasureText(0, ui.Span{Text: f.Text(), Size: 12})
+		w, _ := c.MeasureText(0, ui.Span{Text: f.Text(), Size: 11})
 		need[i] = w + 2*dashFactPadX
 		total += need[i]
 	}
@@ -672,28 +730,21 @@ func factCaps(c *ui.Context, width int, facts []core.Fact) []float32 {
 }
 
 func dashFact(c *ui.Context, d dash, text string, cap float32, hovered bool) ui.Element {
-	bg, fg := d.pill, d.pillText
+	fg := d.secondary
 	if hovered {
-		bg, fg = d.pillHover, d.Text
+		fg = d.Text
 	}
-	pill := ui.Row(c).Shrink(1).Padding(3, dashFactPadX).Radius(8).Background(bg)
+	lbl := ui.Text(c, text).FontSize(11).TextColor(fg).MaxLines(1)
 	if cap > 0 {
-		pill.MaxWidth(cap)
+		lbl.MaxWidth(cap)
 	}
-	pill.Children(func() {
-		lbl := ui.Text(c, text).FontSize(12).TextColor(fg).MaxLines(1)
-		if cap > 2*dashFactPadX {
-			lbl.MaxWidth(cap - 2*dashFactPadX)
-		}
-	})
-	return pill
+	return lbl
 }
 
-// dashBody composes the dashboard into four calm Apple-native modules:
-// Hero Compute Pair (CPU/GPU) → Unified 2×2 Resources Card → Unified Power &
-// Devices Card → Top Processes Inset Table.
+// dashBody composes the dashboard into two clean glass sections: the unified
+// 2-column metric tracks and the top processes list anchored at the foot.
 func (a *App) dashBody(c *ui.Context, d dash, machine *app.Instance, snap core.Snapshot, devices []*app.Instance) {
-	ui.Scroll(c).Fill().Padding(2, dashGutter, dashBottom, dashGutter).Gap(dashGap).Children(func() {
+	ui.Scroll(c).Fill().Padding(4, dashGutter, dashBottom, dashGutter).Gap(10).Children(func() {
 		a.dashBento(c, d, machine, snap, devices)
 		if len(snap.Processes) > 0 {
 			a.dashProcesses(c, d, snap.Processes)
@@ -707,80 +758,34 @@ type dashItem struct {
 }
 
 func (a *App) dashBento(c *ui.Context, d dash, machine *app.Instance, snap core.Snapshot, devices []*app.Instance) {
-	half := float32(a.Size.Width-2*dashGutter-dashGap) / 2
-	heroes, resources, powerItems := dashGroups(snap, devices)
-
-	// Module 1: Primary Compute Hero Pair (CPU & GPU).
-	if len(heroes) > 0 {
-		ui.Row(c).Shrink(0).Gap(dashGap).Children(func() {
-			for _, r := range heroes {
-				w := half
-				if len(heroes) == 1 {
-					w = float32(a.Size.Width - 2*dashGutter)
-				}
-				a.dashHeroCard(c, d, machine, snap, r, w)
-			}
-		})
+	items := dashTrackItems(snap, devices)
+	if len(items) == 0 {
+		return
 	}
+	fullW := float32(a.Size.Width - 2*dashGutter)
+	halfW := (fullW - dashGap) / 2
 
-	// Module 2: Unified 2×2 Resources Grouped Card (Memory, Disk, Net, Temp + any extra).
-	if len(resources) > 0 {
-		dashSurface(c, d).Clip().Children(func() {
-			for i := 0; i < len(resources); i += 2 {
-				if i > 0 {
-					ui.Box(c).Shrink(0).Height(1).MarginX(dashCardPad).Background(d.hairline)
+	ui.Column(c).Shrink(0).Children(func() {
+		for i := 0; i < len(items); i += 2 {
+			row := items[i:min(i+2, len(items))]
+			ui.Row(c).Shrink(0).Gap(dashGap).AlignItems(ui.Stretch).Children(func() {
+				if len(row) == 1 {
+					a.dashTrackItem(c, d, machine, snap, row[0], fullW)
+					return
 				}
-				row := resources[i:min(i+2, len(resources))]
-				ui.Row(c).Shrink(0).AlignItems(ui.Stretch).Children(func() {
-					if len(row) == 1 {
-						a.dashResourceCell(c, d, machine, snap, row[0], float32(a.Size.Width-2*dashGutter))
-						return
-					}
-					a.dashResourceCell(c, d, machine, snap, row[0], half)
-					ui.Column(c).Shrink(0).Width(dashGap).Center().Padding(10, 0).Children(func() {
-						ui.Box(c).Width(1).FillHeight().Background(d.hairline)
-					})
-					a.dashResourceCell(c, d, machine, snap, row[1], half)
-				})
-			}
-		})
-	}
-
-	// Module 3: Unified Power & Devices Card (Battery + Mouse + optional Bluetooth/Servers/Services).
-	if len(powerItems) > 0 {
-		dashSurface(c, d).Clip().Children(func() {
-			for i := 0; i < len(powerItems); i += 2 {
-				if i > 0 {
-					ui.Box(c).Shrink(0).Height(1).MarginX(dashCardPad).Background(d.hairline)
-				}
-				row := powerItems[i:min(i+2, len(powerItems))]
-				ui.Row(c).Shrink(0).AlignItems(ui.Stretch).Children(func() {
-					if len(row) == 1 {
-						a.dashPowerCell(c, d, machine, snap, row[0], float32(a.Size.Width-2*dashGutter))
-						return
-					}
-					a.dashPowerCell(c, d, machine, snap, row[0], half)
-					ui.Column(c).Shrink(0).Width(dashGap).Center().Padding(10, 0).Children(func() {
-						ui.Box(c).Width(1).FillHeight().Background(d.hairline)
-					})
-					a.dashPowerCell(c, d, machine, snap, row[1], half)
-				})
-			}
-		})
-	}
+				a.dashTrackItem(c, d, machine, snap, row[0], halfW)
+				a.dashTrackItem(c, d, machine, snap, row[1], halfW)
+			})
+		}
+	})
 }
 
-func dashGroups(snap core.Snapshot, devices []*app.Instance) (heroes, resources []core.Reading, power []dashItem) {
+func dashTrackItems(snap core.Snapshot, devices []*app.Instance) []dashItem {
+	var out []dashItem
 	used := map[string]bool{}
-	for _, id := range dashHeroIDs {
+	for _, id := range dashTrackOrder {
 		if r, ok := snap.Reading(id); ok {
-			heroes = append(heroes, r)
-			used[id] = true
-		}
-	}
-	for _, id := range dashResourceIDs {
-		if r, ok := snap.Reading(id); ok {
-			resources = append(resources, r)
+			out = append(out, dashItem{reading: r})
 			used[id] = true
 		}
 	}
@@ -788,108 +793,43 @@ func dashGroups(snap core.Snapshot, devices []*app.Instance) (heroes, resources 
 		if used[r.ID] || dashFolded[r.ID] {
 			continue
 		}
-		resources = append(resources, r)
+		out = append(out, dashItem{reading: r})
 	}
 	if battery, ok := snap.Reading("battery"); ok {
-		power = append(power, dashItem{reading: battery})
+		out = append(out, dashItem{reading: battery})
 	}
 	for _, in := range devices {
 		if in.Manifest().HideWhenOffline && len(in.Snapshot().Readings) == 0 {
 			continue
 		}
-		power = append(power, dashItem{device: in})
+		out = append(out, dashItem{device: in})
 	}
-	return heroes, resources, power
+	return out
 }
 
-func (a *App) dashHeroCard(c *ui.Context, d dash, in *app.Instance, snap core.Snapshot, r core.Reading, width float32) {
-	color := dashColor(d, r)
-	iconCol := dashIconTint(d, r, color)
-	card := ui.Column(c).Shrink(0).Width(width).Height(dashHeroH).MaxHeight(dashHeroH).
-		Padding(dashCardPadY, dashCardPad).Gap(3).Radius(dashCardR).
-		Background(d.card).Shadow(0, 2, 10, 0, d.shadow).
-		Label("查看" + r.Label + "详情")
-	if d.cardBorder != ui.Transparent {
-		card.Border(1, d.cardBorder)
-	}
-	if card.Hovered() {
-		card.Background(d.cardHover)
-	}
-	tip := r.Tooltip
-	if tip != "" {
-		tip += "\n点击查看详情"
-	} else {
-		tip = "点击查看" + r.Label + "详情"
-	}
-	card.Tooltip(tip)
-	card.Children(func() {
-		ui.Row(c).Shrink(0).Gap(5).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, dashIcon(r.ID)).FontSize(13.5).TextColor(iconCol)
-			ui.Text(c, r.Label).FontSize(dashLabelSize).FontWeight(600).TextColor(d.secondary).
-				MaxLines(1).Grow(1)
-			if r.Badge != "" {
-				dashBadge(c, d, r.Badge, width, r.Severity)
-			}
-		})
-		dashBig(c, d, dashValueSize, r)
-		dashChart(c, d, in, r, color, dashChartH)
-		if detail := dashDetail(snap, r); detail != "" {
-			ui.Text(c, detail).FontSize(dashDetailSZ).TextColor(d.muted).MaxLines(1)
-		}
-	})
-	if card.Clicked() {
-		a.OpenDetail("reading:" + r.ID)
-	}
-}
-
-func (a *App) dashResourceCell(c *ui.Context, d dash, in *app.Instance, snap core.Snapshot, r core.Reading, width float32) {
-	color := dashColor(d, r)
-	iconCol := dashIconTint(d, r, color)
-	cell := ui.Column(c).Shrink(0).Width(width).Height(dashCellH).MaxHeight(dashCellH).
-		Padding(11, dashCardPad).Gap(3).
-		Label("查看" + r.Label + "详情")
-	if cell.Hovered() {
-		cell.Background(d.rowHover)
-	}
-	tip := r.Tooltip
-	if tip != "" {
-		tip += "\n点击查看详情"
-	} else {
-		tip = "点击查看" + r.Label + "详情"
-	}
-	cell.Tooltip(tip)
-	cell.Children(func() {
-		ui.Row(c).Shrink(0).Gap(5).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, dashIcon(r.ID)).FontSize(13).TextColor(iconCol)
-			ui.Text(c, r.Label).FontSize(12.5).FontWeight(600).TextColor(d.secondary).
-				MaxLines(1).Grow(1)
-			if r.Badge != "" {
-				dashBadge(c, d, r.Badge, width, r.Severity)
-			}
-		})
-		dashBig(c, d, dashCellValSZ, r)
-		dashChart(c, d, in, r, color, 10)
-		if detail := dashDetail(snap, r); detail != "" {
-			ui.Text(c, detail).FontSize(11).TextColor(d.muted).MaxLines(1)
-		}
-	})
-	if cell.Clicked() {
-		a.OpenDetail("reading:" + r.ID)
-	}
-}
-
-func (a *App) dashPowerCell(c *ui.Context, d dash, machine *app.Instance, snap core.Snapshot, it dashItem, width float32) {
+func (a *App) dashTrackItem(c *ui.Context, d dash, machine *app.Instance, snap core.Snapshot, it dashItem, width float32) {
 	if it.device != nil {
 		a.dashDeviceCell(c, d, it.device, width)
 		return
 	}
-	r := it.reading
+	a.dashTrackCell(c, d, machine, snap, it.reading, width)
+}
+
+func (a *App) dashTrackCell(c *ui.Context, d dash, in *app.Instance, snap core.Snapshot, r core.Reading, width float32) {
 	color := dashColor(d, r)
-	iconCol := dashIconTint(d, r, color)
-	cell := ui.Column(c).Shrink(0).Width(width).Height(dashDevCellH).MaxHeight(dashDevCellH).
-		Padding(11, dashCardPad).Gap(3).
+	warn := r.Severity == core.SeverityWarn || r.Severity == core.SeverityCritical
+	labelCol, valCol := d.Text, d.Text
+	if r.Severity == core.SeverityCritical {
+		labelCol, valCol = d.Danger, d.Danger
+	} else if r.Severity == core.SeverityWarn {
+		labelCol, valCol = d.Warning, d.Warning
+	}
+
+	cell := ui.Column(c).Shrink(0).Width(width).Height(dashTrackH).MaxHeight(dashTrackH).
+		Padding(6, 6, 0, 6).Radius(8).
 		Label("查看" + r.Label + "详情")
-	if cell.Hovered() {
+	hovered := cell.Hovered()
+	if hovered {
 		cell.Background(d.rowHover)
 	}
 	tip := r.Tooltip
@@ -899,20 +839,28 @@ func (a *App) dashPowerCell(c *ui.Context, d dash, machine *app.Instance, snap c
 		tip = "点击查看" + r.Label + "详情"
 	}
 	cell.Tooltip(tip)
+	innerW := max32(width-12, 16)
 	cell.Children(func() {
-		ui.Row(c).Shrink(0).Gap(5).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, dashIcon(r.ID)).FontSize(13).TextColor(iconCol)
-			ui.Text(c, r.Label).FontSize(12.5).FontWeight(600).TextColor(d.secondary).
-				MaxLines(1).Grow(1)
-			if r.Badge != "" {
-				dashBadge(c, d, r.Badge, width, r.Severity)
-			}
+		ui.Row(c).Shrink(0).Height(21).AlignItems(ui.Baseline).Justify(ui.SpaceBetween).Gap(4).Children(func() {
+			ui.Row(c).Shrink(1).AlignItems(ui.Center).Gap(3).Children(func() {
+				ui.Text(c, r.Label).FontSize(dashLabelSize).FontWeight(600).TextColor(labelCol).MaxLines(1)
+				if hovered || warn {
+					chevCol := d.muted
+					if warn {
+						chevCol = labelCol.Alpha(0.75)
+					}
+					if hovered {
+						ui.Icon(c, iconChevron).FontSize(10).TextColor(chevCol)
+					}
+				}
+			})
+			val, unit := dashValue(r)
+			dashBigPairColor(c, d, dashValueSize, val, unit, valCol)
 		})
-		dashBig(c, d, dashCellValSZ, r)
-		dashChart(c, d, machine, r, color, 10)
-		if detail := dashDetail(snap, r); detail != "" {
-			ui.Text(c, detail).FontSize(11).TextColor(d.muted).MaxLines(1)
-		}
+		dashChart(c, d, in, r, color, dashChartH)
+		dashTrackSubRow(c, d, r.Badge, dashDetail(snap, r), innerW)
+		ui.Box(c).Grow(1)
+		ui.Box(c).Shrink(0).Height(1).Background(d.hairline)
 	})
 	if cell.Clicked() {
 		a.OpenDetail("reading:" + r.ID)
@@ -927,15 +875,23 @@ func (a *App) dashDeviceCell(c *ui.Context, d dash, in *app.Instance, width floa
 		value, unit = dashValue(primary)
 	}
 	aside, detail := dashDeviceLines(snap, primary, reported)
+	badge := dashDeviceBadge(snap)
 	color := dashColor(d, primary)
+	labelCol, valCol := d.Text, d.Text
 	if !reported || snap.Status == core.StatusOffline {
 		color = d.muted
+		valCol = d.muted
+	} else if primary.Severity == core.SeverityCritical {
+		labelCol, valCol = d.Danger, d.Danger
+	} else if primary.Severity == core.SeverityWarn {
+		labelCol, valCol = d.Warning, d.Warning
 	}
-	iconCol := color
-	cell := ui.Column(c).Shrink(0).Width(width).Height(dashDevCellH).MaxHeight(dashDevCellH).
-		Padding(11, dashCardPad).Gap(3).
+
+	cell := ui.Column(c).Shrink(0).Width(width).Height(dashTrackH).MaxHeight(dashTrackH).
+		Padding(6, 6, 0, 6).Radius(8).
 		Label("查看" + in.Name + "详情")
-	if cell.Hovered() {
+	hovered := cell.Hovered()
+	if hovered {
 		cell.Background(d.rowHover)
 	}
 	tip := primary.Tooltip
@@ -945,33 +901,81 @@ func (a *App) dashDeviceCell(c *ui.Context, d dash, in *app.Instance, width floa
 		tip = "点击查看" + in.Name + "详情"
 	}
 	cell.Tooltip(tip)
+	innerW := max32(width-12, 16)
 	cell.Children(func() {
-		ui.Row(c).Shrink(0).Gap(5).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, iconFor(in.Manifest().Icon)).FontSize(13).TextColor(iconCol)
-			ui.Text(c, in.Name).FontSize(12.5).FontWeight(600).TextColor(d.secondary).
-				MaxLines(1).Grow(1)
-			if badge := dashDeviceBadge(snap); badge != "" {
-				sev := primary.Severity
-				if !reported || snap.Status == core.StatusOffline {
-					sev = core.SeverityOffline
+		ui.Row(c).Shrink(0).Height(21).AlignItems(ui.Baseline).Justify(ui.SpaceBetween).Gap(4).Children(func() {
+			ui.Row(c).Shrink(1).AlignItems(ui.Center).Gap(3).Children(func() {
+				ui.Text(c, in.Name).FontSize(dashLabelSize).FontWeight(600).TextColor(labelCol).MaxLines(1)
+				if hovered {
+					ui.Icon(c, iconChevron).FontSize(10).TextColor(d.muted)
 				}
-				dashBadge(c, d, badge, width, sev)
-			}
+			})
+			dashBigPairColor(c, d, dashValueSize, value, unit, valCol)
 		})
-		ui.Row(c).Shrink(0).AlignItems(ui.Baseline).Justify(ui.SpaceBetween).Children(func() {
-			dashBigPair(c, d, dashCellValSZ, value, unit)
-			if aside != "" {
-				ui.Text(c, aside).FontSize(11).FontFeatures("tnum").TextColor(d.muted).MaxLines(1)
-			}
-		})
-		dashChart(c, d, in, primary, color, 10)
-		if detail != "" {
-			ui.Text(c, detail).FontSize(11).TextColor(d.muted).MaxLines(1)
-		}
+		dashChart(c, d, in, primary, color, dashChartH)
+		dashDeviceSubRow(c, d, badge, aside, detail, innerW)
+		ui.Box(c).Grow(1)
+		ui.Box(c).Shrink(0).Height(1).Background(d.hairline)
 	})
 	if cell.Clicked() {
 		a.OpenDetail("device:" + in.ID)
 	}
+}
+
+func dashDeviceSubRow(c *ui.Context, d dash, badge, aside, detail string, innerW float32) {
+	ui.Row(c).Shrink(0).Padding(3, 0, 0, 0).Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+		if badge != "" || aside != "" {
+			leftMax := innerW
+			if detail != "" {
+				leftMax = innerW * 0.56
+			}
+			ui.Row(c).Shrink(1).MaxWidth(leftMax).Gap(4).AlignItems(ui.Center).Children(func() {
+				if badge != "" {
+					ui.Text(c, fitBadge(c, badge, leftMax)).FontSize(dashDetailSZ).TextColor(d.muted).MaxLines(1)
+				}
+				if badge != "" && aside != "" {
+					ui.Text(c, "·").FontSize(dashDetailSZ).TextColor(d.muted.Alpha(0.55)).NoWrap()
+				}
+				if aside != "" {
+					ui.Text(c, aside).FontSize(dashDetailSZ).FontFeatures("tnum").TextColor(d.muted).MaxLines(1)
+				}
+			})
+		}
+		if detail != "" {
+			rightMax := innerW
+			if badge != "" || aside != "" {
+				rightMax = innerW * 0.42
+			}
+			ui.Text(c, detail).FontSize(dashDetailSZ).TextColor(d.muted).
+				MaxLines(1).MaxWidth(rightMax).TextAlign(ui.End)
+		}
+	})
+}
+
+func dashTrackSubRow(c *ui.Context, d dash, left, right string, innerW float32) {
+	ui.Row(c).Shrink(0).Padding(3, 0, 0, 0).Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+		switch {
+		case left != "" && right != "":
+			leftMax := innerW * 0.46
+			rightMax := innerW - leftMax - 6
+			shown := fitBadge(c, left, leftMax)
+			lbl := ui.Text(c, shown).FontSize(dashDetailSZ).TextColor(d.muted).MaxLines(1).MaxWidth(leftMax)
+			if shown != left {
+				lbl.Description(left)
+			}
+			ui.Text(c, right).FontSize(dashDetailSZ).FontFeatures("tnum").TextColor(d.muted).
+				MaxLines(1).MaxWidth(rightMax).TextAlign(ui.End)
+		case left != "":
+			shown := fitBadge(c, left, innerW*0.6)
+			lbl := ui.Text(c, shown).FontSize(dashDetailSZ).TextColor(d.muted).MaxLines(1).MaxWidth(innerW)
+			if shown != left {
+				lbl.Description(left)
+			}
+		case right != "":
+			ui.Text(c, right).FontSize(dashDetailSZ).FontFeatures("tnum").TextColor(d.muted).
+				MaxLines(1).MaxWidth(innerW)
+		}
+	})
 }
 
 // dashIconTint keeps normal metric icons calm monochrome muted ink (like Apple
@@ -1026,26 +1030,17 @@ func dashDeviceLines(snap core.Snapshot, primary core.Reading, reported bool) (a
 	return aside, strings.Join(parts, " · ")
 }
 
-func dashBig(c *ui.Context, d dash, size float32, r core.Reading) {
-	value, unit := dashValue(r)
-	dashBigPair(c, d, size, value, unit)
-}
-
-func dashBigPair(c *ui.Context, d dash, size float32, value, unit string) {
+func dashBigPairColor(c *ui.Context, d dash, size float32, value, unit string, valCol ui.Color) {
 	gap := float32(1)
 	if unit != "" && unit != "%" && !strings.HasPrefix(unit, "°") {
-		gap = 2.5
-	}
-	unitSize := dashUnitSize
-	if size < dashValueSize {
-		unitSize = 12
+		gap = 2
 	}
 	ui.Row(c).Shrink(0).AlignItems(ui.Baseline).Gap(gap).Children(func() {
-		ui.Text(c, value).FontSize(size).FontWeight(700).
+		ui.Text(c, value).FontSize(size).FontWeight(400).
 			LetterSpacing(-0.5).FontFeatures("tnum").
-			TextColor(d.Text).NoWrap().MaxLines(1)
+			TextColor(valCol).NoWrap().MaxLines(1)
 		if unit != "" {
-			ui.Text(c, unit).FontSize(float32(unitSize)).FontWeight(500).TextColor(d.muted).NoWrap()
+			ui.Text(c, unit).FontSize(dashUnitSize).FontWeight(400).TextColor(d.muted).NoWrap()
 		}
 	})
 }
@@ -1194,7 +1189,7 @@ func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process) {
 	if a.confirmKill != "" && !a.confirmKillAt.IsZero() && time.Since(a.confirmKillAt) > 4*time.Second {
 		a.confirmKill = ""
 	}
-	sorted := a.stabilizedProcesses(procs, 5)
+	sorted := a.stabilizedProcesses(procs, dashProcLimit)
 
 	maxMetric := 0.0
 	for _, p := range sorted {
@@ -1213,7 +1208,7 @@ func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process) {
 		colGap  = 8
 		twoCols = 2 * colGap
 	)
-	room := float32(a.Size.Width - 2*dashGutter - 2*dashCardPad - 8)
+	room := float32(a.Size.Width - 2*dashGutter - 12)
 	if room < 1 {
 		room = 1
 	}
@@ -1239,15 +1234,15 @@ func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process) {
 		})
 		return btn.Clicked()
 	}
-	card := dashSurface(c, d).Padding(dashProcPad, dashCardPad).Gap(3)
+	card := ui.Column(c).Shrink(0).Padding(2, 0, 0, 0).Gap(2)
 	a.procListHovered = card.Hovered()
 	card.Children(func() {
-		ui.Row(c).Shrink(0).Gap(colGap).AlignItems(ui.Center).Padding(0, 4, 3, 4).Children(func() {
+		ui.Row(c).Shrink(0).Gap(colGap).AlignItems(ui.Center).Padding(0, 6, 3, 6).Children(func() {
 			ui.Row(c).Grow(1).Shrink(1).Basis(0).Gap(6).AlignItems(ui.Center).Children(func() {
 				titleBtn := ui.ButtonBase(c).Label("打开任务管理器").Tooltip("点击打开任务管理器").Shrink(0)
-				titleColor := d.secondary
+				titleColor := d.Text
 				if titleBtn.Hovered() {
-					titleColor = d.Text
+					titleColor = d.Accent
 				}
 				titleBtn.Children(func() {
 					ui.Row(c).Shrink(0).Gap(3).AlignItems(ui.Center).Children(func() {
@@ -1260,7 +1255,7 @@ func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process) {
 						c.Toast("打不开任务管理器：" + err.Error())
 					}
 				}
-				if len(procs) > 5 {
+				if len(procs) > dashProcLimit {
 					allBtn := ui.ButtonBase(c).Label("查看全部进程").Tooltip("在面板内展开并筛选全部进程").
 						Padding(2, 7).Radius(7).Background(d.pill).Shrink(0)
 					allCol := d.secondary
@@ -1285,7 +1280,6 @@ func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process) {
 				a.frozenProcOrder = nil
 			}
 		})
-		ui.Box(c).Shrink(0).Height(1).Background(d.hairline)
 
 		actionsW := memW + cpuW + colGap
 		for _, p := range sorted {
@@ -1303,7 +1297,7 @@ func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process) {
 			}
 
 			row := ui.Row(c).Shrink(0).Height(dashProcRowH).Gap(colGap).AlignItems(ui.Center).
-				Radius(7).Padding(0, 4)
+				Radius(6).Padding(0, 6)
 			if tip := processTooltip(p); tip != "" {
 				row.Tooltip(tip)
 			}
@@ -1311,12 +1305,12 @@ func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process) {
 			if hovered || confirming {
 				row.Background(d.rowHover)
 			} else if frac > 0.02 {
-				barFrac := float32(frac)
-				barCol := d.Accent.Alpha(0.055)
+				barFrac := float32(frac) * 0.78
+				barCol := d.procBar
 				row.Draw(func(pt *ui.Painter, rect ui.Rect) {
 					w := rect.W * barFrac
 					if w > 2 {
-						pt.Fill(ui.Rect{X: rect.X, Y: rect.Y, W: w, H: rect.H}, barCol, 7)
+						pt.Fill(ui.Rect{X: rect.X, Y: rect.Y + 1, W: w, H: rect.H - 2}, barCol, 5)
 					}
 				})
 			}

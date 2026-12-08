@@ -1,7 +1,6 @@
 package panel
 
 import (
-	"math"
 	"strconv"
 	"strings"
 
@@ -11,11 +10,10 @@ import (
 	"seeall/internal/core"
 )
 
-// dashColor maps a reading to our restrained Apple-native palette:
-//   - Warning / Critical override immediately in Apple Orange / Red.
-//   - Battery & wireless device charge use Apple Green.
-//   - All normal machine telemetry shares ONE calm Apple System Blue tone so
-//     the panel reads effortlessly without rainbow distraction.
+// dashColor maps a reading to our restrained glass-and-waveform semantic palette:
+//   - Warning / Critical override immediately in amber / red.
+//   - Battery & wireless peripheral charge use calm mint green.
+//   - Dynamic telemetry uses the theme's ink (light) or ice-blue (dark) tone.
 func dashColor(d dash, r core.Reading) ui.Color {
 	switch r.Severity {
 	case core.SeverityCritical:
@@ -26,15 +24,25 @@ func dashColor(d dash, r core.Reading) ui.Color {
 	switch r.ID {
 	case "battery":
 		return d.mint
-	case "disk", "net":
-		return d.blue
-	case "cpu", "gpu", "mem", "temp":
-		return d.teal
+	case "disk":
+		return d.meterFill
+	case "cpu", "gpu", "mem", "net", "temp":
+		return d.waveCol
 	}
 	if r.Severity != core.SeverityNone {
 		return d.palette().severityColor(r.Severity)
 	}
-	return d.teal
+	return d.waveCol
+}
+
+// isWaveReading returns true for fast-changing metrics that render as a 60-bar
+// shared-timeline waveform, and false for slow-moving capacity/charge meters.
+func isWaveReading(id string) bool {
+	switch id {
+	case "cpu", "gpu", "mem", "net", "temp":
+		return true
+	}
+	return false
 }
 
 func dashIcon(id string) *ui.SVG {
@@ -91,21 +99,26 @@ func splitUnit(s string) (value, unit string) {
 }
 
 func dashDetail(snap core.Snapshot, r core.Reading) string {
+	if r.ID == "net" && strings.HasPrefix(strings.TrimSpace(r.Detail), "上传") {
+		rest := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(r.Detail), "上传"))
+		if rest != "" {
+			return "↑ " + rest
+		}
+	}
 	if r.ID != "cpu" && r.ID != "gpu" {
+		return r.Detail
+	}
+	if r.ID == "gpu" {
+		if vram, ok := snap.Reading("vram"); ok && vram.Detail != "" {
+			return vram.Detail
+		}
 		return r.Detail
 	}
 	parts := make([]string, 0, 2)
 	if r.Text == "" && r.Unit == core.UnitPercent {
 		parts = append(parts, loadWord(r.Value))
 	}
-	switch {
-	case r.ID == "gpu":
-		if vram, ok := snap.Reading("vram"); ok && vram.Detail != "" {
-			parts = append(parts, vram.Detail)
-		} else if r.Detail != "" {
-			parts = append(parts, r.Detail)
-		}
-	case r.Detail != "":
+	if r.Detail != "" {
 		parts = append(parts, r.Detail)
 	}
 	return strings.Join(parts, " · ")
@@ -156,139 +169,180 @@ func percentIn(s string) (float64, bool) {
 }
 
 func dashChart(c *ui.Context, d dash, in *app.Instance, r core.Reading, color ui.Color, height float32) ui.Element {
-	history := in.History(r.ID)
+	var history []float64
+	if in != nil {
+		history = in.History(r.ID)
+	}
 	return ui.Box(c).Shrink(0).Height(height).Draw(func(pt *ui.Painter, rect ui.Rect) {
 		drawDashChart(pt, rect, d, r, history, color)
 	})
 }
 
 func drawDashChart(pt *ui.Painter, r ui.Rect, d dash, reading core.Reading, history []float64, color ui.Color) {
+	if isWaveReading(reading.ID) {
+		drawWaveformBars(pt, r, d, history, reading.Value, 60, reading.ID == "net",
+			reading.Severity == core.SeverityWarn, reading.Severity == core.SeverityCritical, true)
+		return
+	}
 	switch reading.ID {
 	case "disk":
 		if used, ok := usedFraction(reading); ok {
-			drawBar(pt, r, d.track, used, color)
+			drawTickedMeter(pt, r, d, used, color)
 		}
-		return
-	case "mem":
-		drawBar(pt, r, d.track, clamp01(reading.Value/100), color)
-		return
-	case "temp":
-		drawBar(pt, r, d.track, clamp01(reading.Value/100), color)
 		return
 	case "battery":
-		drawBar(pt, r, d.track, clamp01(reading.Value/100), color)
+		drawTickedMeter(pt, r, d, clamp01(reading.Value/100), color)
 		return
 	}
-	if len(history) < 2 && !dashShaped(reading.ID) {
+	if reading.Unit == core.UnitPercent {
+		drawTickedMeter(pt, r, d, clamp01(reading.Value/100), color)
 		return
 	}
-	if !varies(history) {
-		drawCalmLine(pt, r, color)
-		return
+	if len(history) >= 2 {
+		drawWaveformBars(pt, r, d, history, reading.Value, 60, true,
+			reading.Severity == core.SeverityWarn, reading.Severity == core.SeverityCritical, true)
 	}
-	lo, hi := spanOf(history)
-	drawArea(pt, r, history, color, lo, hi, false)
 }
 
-func dashShaped(id string) bool {
-	switch id {
-	case "cpu", "gpu", "mem", "net":
-		return true
+// downsampleMax reduces a history slice to at most bars buckets by taking the
+// maximum value in each bucket so short spikes are never smoothed away.
+func downsampleMax(values []float64, current float64, bars int) []float64 {
+	if bars <= 0 {
+		return nil
 	}
-	return false
-}
-
-func spanOf(values []float64) (lo, hi float64) {
-	lo, hi = values[0], values[0]
-	for _, v := range values {
-		lo = math.Min(lo, v)
-		hi = math.Max(hi, v)
+	if len(values) == 0 {
+		return []float64{current}
 	}
-	if hi-lo < 1e-9 {
-		hi = lo + 1
+	if len(values) <= bars {
+		out := make([]float64, len(values))
+		copy(out, values)
+		out[len(out)-1] = current
+		return out
 	}
-	pad := (hi - lo) * 0.22
-	return lo - pad, hi + pad
-}
-
-func point(r ui.Rect, i, n int, v, lo, hi float64) (x, y float32) {
-	if n <= 1 {
-		return r.X, r.Y + r.H/2
-	}
-	x = r.X + r.W*float32(i)/float32(n-1)
-	at := clamp01((v - lo) / (hi - lo))
-	y = r.Y + r.H - r.H*float32(at)
-	return x, y
-}
-
-// drawArea draws a clean Apple Stocks-style smooth curve with a whisper-light
-// vertical wash underneath and no gaudy neon glow.
-func drawArea(pt *ui.Painter, r ui.Rect, values []float64, color ui.Color, lo, hi float64, endDot bool) {
-	if len(values) < 2 || r.W <= 2 || r.H <= 2 {
-		return
-	}
-	plot := r
-	if endDot {
-		plot.W = max32(plot.W-3, 2)
-	}
-	plot.Y += 1.5
-	plot.H = max32(plot.H-3, 2)
-
-	xs := make([]float32, len(values))
-	ys := make([]float32, len(values))
-	for i, v := range values {
-		xs[i], ys[i] = point(plot, i, len(values), v, lo, hi)
-	}
-
-	line := &ui.Path{}
-	area := &ui.Path{}
-	line.MoveTo(xs[0], ys[0])
-	area.MoveTo(xs[0], r.Y+r.H)
-	area.LineTo(xs[0], ys[0])
-
-	if len(values) == 2 {
-		line.LineTo(xs[1], ys[1])
-		area.LineTo(xs[1], ys[1])
-	} else {
-		for i := 1; i < len(values)-1; i++ {
-			midX := (xs[i] + xs[i+1]) * 0.5
-			midY := (ys[i] + ys[i+1]) * 0.5
-			line.QuadTo(xs[i], ys[i], midX, midY)
-			area.QuadTo(xs[i], ys[i], midX, midY)
+	out := make([]float64, bars)
+	n := len(values)
+	for i := 0; i < bars; i++ {
+		start := i * n / bars
+		end := (i + 1) * n / bars
+		if end <= start {
+			end = start + 1
 		}
-		last := len(values) - 1
-		line.QuadTo(xs[last-1], ys[last-1], xs[last], ys[last])
-		area.QuadTo(xs[last-1], ys[last-1], xs[last], ys[last])
+		if end > n {
+			end = n
+		}
+		mx := values[start]
+		for j := start + 1; j < end; j++ {
+			if values[j] > mx {
+				mx = values[j]
+			}
+		}
+		out[i] = mx
 	}
-	last := len(values) - 1
-	area.LineTo(xs[last], r.Y+r.H)
-	area.Close()
-
-	pt.FillPathGradient(area, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-		{Color: color.Alpha(0.16), At: 0},
-		{Color: color.Alpha(0.0), At: 1},
-	}})
-	pt.StrokePath(line, 1.65, color)
-
-	if endDot {
-		dot := &ui.Path{}
-		dot.Circle(xs[last], ys[last], 2.5)
-		pt.FillPath(dot, color)
-	}
+	out[bars-1] = current
+	return out
 }
 
-// drawCalmLine draws an idle/flat metric as a quiet horizontal baseline.
-func drawCalmLine(pt *ui.Painter, r ui.Rect, color ui.Color) {
-	if r.W <= 4 || r.H <= 2 {
+// drawWaveformBars renders an honest-scale vertical bar track with a 50% dashed
+// guide and a whisper baseline so low-load metrics remain visibly alive.
+func drawWaveformBars(pt *ui.Painter, r ui.Rect, d dash, history []float64, current float64, bars int, relative, warn, crit, showGuides bool) {
+	if r.W <= 4 || r.H <= 3 || bars <= 0 {
 		return
 	}
-	y := r.Y + r.H*0.68
-	pt.Line(r.X, y, r.X+r.W, y, 1.35, color.Alpha(0.32))
+	if showGuides {
+		midY := r.Y + r.H*0.5
+		for x := r.X; x < r.X+r.W; x += 5 {
+			segW := min32(2, r.X+r.W-x)
+			pt.Fill(ui.Rect{X: x, Y: midY, W: segW, H: 1}, d.waveMid, 0)
+		}
+	}
+	pt.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, d.waveBase, 0)
+
+	samples := downsampleMax(history, current, bars)
+	if len(samples) == 0 {
+		return
+	}
+	scale := 100.0
+	if relative {
+		scale = 4.0
+		for _, v := range samples {
+			if v > scale {
+				scale = v
+			}
+		}
+	}
+
+	col := d.waveCol
+	peakCol := d.wavePeak
+	if crit {
+		col = d.Danger
+		peakCol = d.Danger
+	} else if warn {
+		col = d.Warning
+		peakCol = d.Warning
+	}
+
+	gap := float32(1.2)
+	if bars <= 16 {
+		gap = 1.4
+	}
+	bw := (r.W - gap*float32(bars-1)) / float32(bars)
+	if bw < 1 {
+		bw = 1
+		gap = max32(0, (r.W-bw*float32(bars))/float32(max(bars-1, 1)))
+	}
+	rad := min32(bw*0.35, 1.0)
+	offset := bars - len(samples)
+	baseAlpha := float32(0.30)
+	if d.Dark {
+		baseAlpha = 0.36
+	}
+	usableH := max32(r.H-2, 2)
+	minH := float32(2.2)
+	if r.H <= 12 {
+		minH = 1.6
+	}
+
+	for i, v := range samples {
+		frac := clamp01(v / scale)
+		h := max32(minH, float32(frac)*usableH)
+		x := r.X + float32(offset+i)*(bw+gap)
+		y := r.Y + r.H - 1 - h
+		c := col
+		alpha := baseAlpha + 0.56*float32(frac)
+		if i == len(samples)-1 {
+			c = peakCol
+			alpha = 0.98
+		}
+		pt.Fill(ui.Rect{X: x, Y: y, W: bw, H: h}, c.Alpha(alpha), rad)
+	}
 }
 
-// drawBar renders a clean, borderless Apple Control Center pill bar.
+// drawTickedMeter renders a quiet 6px horizontal meter with subtle 25%/50%/75%
+// tick cuts for slow-moving capacity and battery readings.
+func drawTickedMeter(pt *ui.Painter, r ui.Rect, d dash, frac float64, color ui.Color) {
+	const h = float32(6)
+	if r.W <= 4 {
+		return
+	}
+	y := r.Y + (r.H-h)/2
+	pt.Fill(ui.Rect{X: r.X, Y: y, W: r.W, H: h}, d.track, h/2)
+	clamped := clamp01(frac)
+	if clamped > 0 {
+		fw := max32(r.W*float32(clamped), h)
+		if fw > r.W {
+			fw = r.W
+		}
+		pt.Fill(ui.Rect{X: r.X, Y: y, W: fw, H: h}, color, h/2)
+	}
+	for _, at := range []float32{0.25, 0.50, 0.75} {
+		tx := r.X + r.W*at
+		pt.Fill(ui.Rect{X: tx, Y: y, W: 1, H: h}, d.tickCut, 0)
+	}
+}
+
+// drawBar renders a clean pill bar (used by detail volume strips and mini steady items).
 func drawBar(pt *ui.Painter, r ui.Rect, track ui.Color, v float64, color ui.Color) {
-	const h = 5
+	h := min32(5, max32(r.H, 3))
 	y := r.Y + (r.H-h)/2
 	pt.Fill(ui.Rect{X: r.X, Y: y, W: r.W, H: h}, track, h/2)
 	frac := clamp01(v)
@@ -312,31 +366,15 @@ func clamp01(v float64) float64 {
 	return v
 }
 
-func varies(values []float64) bool {
-	if len(values) < 4 {
-		return false
-	}
-	lo, hi := values[0], values[0]
-	for _, v := range values {
-		if v < lo {
-			lo = v
-		}
-		if v > hi {
-			hi = v
-		}
-	}
-	return hi-lo > 1e-9
-}
-
-func min32(a, b float32) float32 {
-	if a < b {
+func max32(a, b float32) float32 {
+	if a > b {
 		return a
 	}
 	return b
 }
 
-func max32(a, b float32) float32 {
-	if a > b {
+func min32(a, b float32) float32 {
+	if a < b {
 		return a
 	}
 	return b

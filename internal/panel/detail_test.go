@@ -289,6 +289,7 @@ func TestPowerPlanSwitcherAndFullProcessView(t *testing.T) {
 			{Name: "QQ", Mem: 500 << 20, CPU: 1.0, Count: 2, PID: 300, PIDs: []uint32{300}},
 			{Name: "node", Mem: 400 << 20, CPU: 12.5, Count: 1, PID: 400, PIDs: []uint32{400}},
 			{Name: "go", Mem: 300 << 20, CPU: 2.0, Count: 1, PID: 500, PIDs: []uint32{500}},
+			{Name: "explorer", Mem: 250 << 20, CPU: 0.2, Count: 1, PID: 550, PIDs: []uint32{550}},
 			{Name: "spotify", Mem: 200 << 20, CPU: 0.5, Count: 1, PID: 600, PIDs: []uint32{600}},
 		},
 	})

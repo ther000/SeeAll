@@ -101,13 +101,13 @@ func (a *App) readingDetailBody(c *ui.Context, d dash, in *app.Instance, snap co
 				detailHeroValue(c, d, val, unit, sub)
 				if r.ID == "disk" {
 					if used, ok := usedFraction(r); ok {
-						ui.Box(c).Shrink(0).Height(8).Draw(func(pt *ui.Painter, rect ui.Rect) {
-							drawBar(pt, rect, d.track, used, accent)
+						ui.Box(c).Shrink(0).Height(10).Draw(func(pt *ui.Painter, rect ui.Rect) {
+							drawTickedMeter(pt, rect, d, used, accent)
 						})
 					}
 				} else if r.ID == "battery" || r.ID == "temp" {
-					ui.Box(c).Shrink(0).Height(8).Draw(func(pt *ui.Painter, rect ui.Rect) {
-						drawBar(pt, rect, d.track, clamp01(r.Value/100), accent)
+					ui.Box(c).Shrink(0).Height(10).Draw(func(pt *ui.Painter, rect ui.Rect) {
+						drawTickedMeter(pt, rect, d, clamp01(r.Value/100), accent)
 					})
 				}
 			})
@@ -169,8 +169,8 @@ func (a *App) deviceDetailBody(c *ui.Context, d dash, in *app.Instance, snap cor
 			dashSurface(c, d).Padding(16).Gap(10).Children(func() {
 				detailHeroValue(c, d, val, unit, sub)
 				if reported && primary.Unit == core.UnitPercent {
-					ui.Box(c).Shrink(0).Height(8).Draw(func(pt *ui.Painter, rect ui.Rect) {
-						drawBar(pt, rect, d.track, clamp01(primary.Value/100), accent)
+					ui.Box(c).Shrink(0).Height(10).Draw(func(pt *ui.Painter, rect ui.Rect) {
+						drawTickedMeter(pt, rect, d, clamp01(primary.Value/100), accent)
 					})
 				}
 			})
@@ -208,10 +208,10 @@ func detailHeroValue(c *ui.Context, d dash, val, unit, sub string) {
 	}
 	ui.Column(c).Shrink(0).Gap(3).Children(func() {
 		ui.Row(c).Shrink(0).AlignItems(ui.Baseline).Gap(gap).Children(func() {
-			ui.Text(c, val).FontSize(38).FontWeight(700).LetterSpacing(-1.0).
+			ui.Text(c, val).FontSize(38).FontWeight(400).LetterSpacing(-1.0).
 				FontFeatures("tnum").TextColor(d.Text).NoWrap()
 			if unit != "" {
-				ui.Text(c, unit).FontSize(16).FontWeight(500).TextColor(d.muted).NoWrap()
+				ui.Text(c, unit).FontSize(15).FontWeight(400).TextColor(d.muted).NoWrap()
 			}
 		})
 		if sub != "" {
@@ -291,20 +291,63 @@ func detailChartCard(c *ui.Context, d dash, r core.Reading, history []float64, a
 func detailChartPlot(c *ui.Context, d dash, r core.Reading, history []float64, accent ui.Color, lo, hi float64) {
 	topLabel := formatSeriesValue(r, hi)
 	midLabel := formatSeriesValue(r, (lo+hi)/2)
-	ui.Box(c).Shrink(0).Height(122).Draw(func(pt *ui.Painter, outer ui.Rect) {
-		rect := ui.Rect{
-			X: outer.X,
-			Y: outer.Y + 12,
-			W: outer.W,
-			H: max32(outer.H-14, 4),
-		}
-		for _, frac := range []float32{0.0, 0.5, 1.0} {
-			y := rect.Y + rect.H*frac
-			pt.Fill(ui.Rect{X: rect.X, Y: y, W: rect.W, H: 1}, d.hairline, 0)
-		}
-		pt.Text(rect.X, rect.Y-11, topLabel, 10, d.muted.Alpha(0.75))
-		pt.Text(rect.X, rect.Y+rect.H*0.5-12, midLabel, 10, d.muted.Alpha(0.65))
-		drawArea(pt, rect, history, accent, lo, hi, true)
+	ui.Column(c).Shrink(0).Gap(4).Children(func() {
+		ui.Box(c).Shrink(0).Height(124).Draw(func(pt *ui.Painter, outer ui.Rect) {
+			rect := ui.Rect{
+				X: outer.X,
+				Y: outer.Y + 12,
+				W: outer.W,
+				H: max32(outer.H-14, 4),
+			}
+			// 50% dashed guide + bottom baseline.
+			midY := rect.Y + rect.H*0.5
+			for x := rect.X; x < rect.X+rect.W; x += 6 {
+				segW := min32(3, rect.X+rect.W-x)
+				pt.Fill(ui.Rect{X: x, Y: midY, W: segW, H: 1}, d.waveMid, 0)
+			}
+			pt.Fill(ui.Rect{X: rect.X, Y: rect.Y + rect.H - 1, W: rect.W, H: 1}, d.waveBase, 0)
+			pt.Text(rect.X, rect.Y-11, topLabel, 10, d.muted.Alpha(0.80))
+			pt.Text(rect.X, midY-11, midLabel, 10, d.muted.Alpha(0.70))
+
+			const bars = 60
+			samples := downsampleMax(history, r.Value, bars)
+			if len(samples) == 0 || rect.W <= 4 {
+				return
+			}
+			span := hi - lo
+			if span <= 1e-9 {
+				span = 1
+			}
+			gap := float32(2.0)
+			bw := (rect.W - gap*float32(bars-1)) / float32(bars)
+			if bw < 1.2 {
+				bw = 1.2
+				gap = max32(0, (rect.W-bw*float32(bars))/float32(bars-1))
+			}
+			rad := min32(bw*0.35, 1.4)
+			offset := bars - len(samples)
+			barCol := accent
+			if r.Severity != core.SeverityWarn && r.Severity != core.SeverityCritical && r.ID != "battery" {
+				barCol = d.Accent
+			}
+			usableH := max32(rect.H-3, 4)
+			for i, v := range samples {
+				frac := clamp01((v - lo) / span)
+				h := max32(3, float32(frac)*usableH)
+				x := rect.X + float32(offset+i)*(bw+gap)
+				y := rect.Y + rect.H - 1 - h
+				alpha := float32(0.28) + 0.58*float32(frac)
+				if i == len(samples)-1 {
+					alpha = 0.96
+				}
+				pt.Fill(ui.Rect{X: x, Y: y, W: bw, H: h}, barCol.Alpha(alpha), rad)
+			}
+		})
+		ui.Row(c).Shrink(0).Justify(ui.SpaceBetween).Children(func() {
+			ui.Text(c, "4 分钟前").FontSize(10.5).TextColor(d.muted).NoWrap()
+			ui.Text(c, "2 分钟前").FontSize(10.5).TextColor(d.muted).NoWrap()
+			ui.Text(c, "此刻").FontSize(10.5).TextColor(d.muted).NoWrap()
+		})
 	})
 }
 

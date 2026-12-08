@@ -227,9 +227,8 @@ func TestTheMouseCardShowsTheDevice(t *testing.T) {
 		t.Errorf("the mouse's card does not say the rest of what it reports: %v", tt.Texts())
 	}
 
-	// The DPI sits at the far end of the level's own line, where it reads as a
-	// property of that level, and the line under the card is the device's name
-	// alone.
+	// The DPI sits on the compact sub-line below the battery bar alongside the
+	// link badge and device name, without repeating in the device name string.
 	level, ok := tt.Find("72")
 	if !ok {
 		t.Fatalf("the mouse's card has no level: %v", tt.Texts())
@@ -238,13 +237,17 @@ func TestTheMouseCardShowsTheDevice(t *testing.T) {
 	if !ok {
 		t.Fatalf("the mouse's card has no DPI: %v", tt.Texts())
 	}
-	if dpi.X < level.X+level.W {
-		t.Errorf("the DPI at x=%v is not beside the level at x=%v..%v",
-			dpi.X, level.X, level.X+level.W)
+	devName, ok := tt.Find("Rapoo Gaming Device")
+	if !ok {
+		t.Fatalf("the mouse's card has no device name: %v", tt.Texts())
 	}
-	if dpi.Y < level.Y-1 || dpi.Y+dpi.H > level.Y+level.H+1 {
-		t.Errorf("the DPI at y=%v..%v is not on the level's line at y=%v..%v",
-			dpi.Y, dpi.Y+dpi.H, level.Y, level.Y+level.H)
+	if dpi.Y <= level.Y+level.H {
+		t.Errorf("the DPI at y=%v should sit on the sub-line below the level at y=%v..%v",
+			dpi.Y, level.Y, level.Y+level.H)
+	}
+	if dpi.Y < devName.Y-2 || dpi.Y > devName.Y+devName.H+2 {
+		t.Errorf("the DPI at y=%v is not aligned on the sub-line with device name at y=%v",
+			dpi.Y, devName.Y)
 	}
 	if tt.HasText("Rapoo Gaming Device · DPI 1200") {
 		t.Errorf("the card still repeats the DPI in its line: %v", tt.Texts())
@@ -285,19 +288,16 @@ func TestTheGPUModelDoesNotPushOutItsTitle(t *testing.T) {
 	if !strings.HasSuffix(model, "…") || strings.HasSuffix(model, " …") {
 		t.Errorf("the badge shows %q, want the model cut at a word", model)
 	}
-	// The badge gives way: it may take half a card, no more, and what is left
-	// is the title's.
+	// The badge sits on the sub-line below the waveform, capped to half a card
+	// so it never crowds the sub-detail or overflows the cell.
 	cardW := float32(DesignWidth-2*dashGutter-dashGap) / 2
 	half := (cardW - 2*dashCardPad) / 2
 	if badge.W > half+1 {
 		t.Errorf("the model's badge is %v wide, more than half a card (%v)", badge.W, half)
 	}
-	if title.W < half/2 {
-		t.Errorf("the title is %v wide, too narrow to read next to the badge", title.W)
-	}
-	if badge.X < title.X+title.W {
-		t.Errorf("the model at x=%v runs over the title at x=%v..%v",
-			badge.X, title.X, title.X+title.W)
+	if badge.Y <= title.Y+title.H {
+		t.Errorf("the model at y=%v is not placed on the sub-line below the title at y=%v..%v",
+			badge.Y, title.Y, title.Y+title.H)
 	}
 	// The badge stays inside its card: the right column ends at the gutter.
 	if badge.X+badge.W > DesignWidth-dashGutter+0.5 {
@@ -357,13 +357,17 @@ func TestTheWeatherLeadsTheHeader(t *testing.T) {
 	if !ok {
 		t.Fatalf("the header does not say the temperature: %v", tt.Texts())
 	}
-	word, ok := tt.Find("多云 · 重庆")
+	word, ok := tt.Find("多云")
 	if !ok {
-		t.Fatalf("the header does not say the sky and the city: %v", tt.Texts())
+		t.Fatalf("the header does not say the sky: %v", tt.Texts())
 	}
-	if word.X < temp.X+temp.W {
-		t.Errorf("the sky's word at x=%v is not beside the temperature at x=%v..%v",
-			word.X, temp.X, temp.X+temp.W)
+	city, ok := tt.Find("重庆")
+	if !ok {
+		t.Fatalf("the header does not say the city: %v", tt.Texts())
+	}
+	if word.X < temp.X+temp.W || city.X < temp.X+temp.W {
+		t.Errorf("the sky (%+v) / city (%+v) are not beside the temperature at x=%v..%v",
+			word, city, temp.X, temp.X+temp.W)
 	}
 
 	score, ok := tt.Find("90 很好")
@@ -395,11 +399,12 @@ func TestTheWeatherLeadsTheHeader(t *testing.T) {
 // empty gap where a word should be.
 func TestTheSkySaysItsCity(t *testing.T) {
 	for _, c := range []struct {
-		text, place, want string
+		text, place string
+		want        []string
 	}{
-		{"多云", "重庆", "多云 · 重庆"},
-		{"多云", "", "多云"},
-		{"", "重庆", "重庆"},
+		{"多云", "重庆", []string{"多云", "重庆"}},
+		{"多云", "", []string{"多云"}},
+		{"", "重庆", []string{"重庆"}},
 	} {
 		h, p := dashFixture(t)
 		snap := h.Instance("system").Snapshot()
@@ -409,8 +414,10 @@ func TestTheSkySaysItsCity(t *testing.T) {
 		h.Inject("system", snap)
 		tt := ui.NewTester(p.View, DesignWidth, DesignHeight)
 
-		if !tt.HasText(c.want) {
-			t.Errorf("sky %q over %q reads %v, want %q", c.text, c.place, tt.Texts(), c.want)
+		for _, w := range c.want {
+			if !tt.HasText(w) {
+				t.Errorf("sky %q over %q reads %v, want %q", c.text, c.place, tt.Texts(), w)
+			}
 		}
 		// The temperature is what the phrase hangs off, whatever the services
 		// managed to say.
@@ -478,18 +485,45 @@ func TestALongBadgeEndsAtAWholeWord(t *testing.T) {
 	snap := h.Instance("system").Snapshot()
 	for i := range snap.Readings {
 		if snap.Readings[i].ID == "gpu" {
-			snap.Readings[i].Badge = "RTX 3060 Laptop"
+			snap.Readings[i].Badge = "NVIDIA GeForce RTX 3060 Laptop"
 		}
 	}
 	h.Inject("system", snap)
 	p.SetSize(Fit(2560, 1440, 1.5))
 	tt := ui.NewTester(p.View, p.Size.Width, p.Size.Height)
 
-	if !tt.HasText("RTX 3060…") {
+	foundCut := false
+	for _, s := range tt.Texts() {
+		if strings.HasPrefix(s, "NVIDIA") && strings.HasSuffix(s, "…") && !strings.HasSuffix(s, " …") {
+			foundCut = true
+			break
+		}
+	}
+	if !foundCut {
 		t.Errorf("a model too long for half a card was not ended at a word: %v", tt.Texts())
 	}
-	if tt.HasText("RTX 3060 Laptop") {
+	if tt.HasText("NVIDIA GeForce RTX 3060 Laptop") {
 		t.Errorf("the whole model is still drawn, over a badge it does not fit: %v", tt.Texts())
+	}
+}
+
+func TestDownsampleMaxPreservesSpikes(t *testing.T) {
+	// 120 samples collapsed into 60 bars must keep a single-sample 95% spike
+	// instead of averaging it down.
+	in := make([]float64, 120)
+	for i := range in {
+		in[i] = 5
+	}
+	in[41] = 95
+	got := downsampleMax(in, 8, 60)
+	if len(got) != 60 {
+		t.Fatalf("len(got) = %d, want 60", len(got))
+	}
+	if got[20] != 95 {
+		t.Errorf("bucket 20 = %v, want 95 (spike lost during downsampling)", got[20])
+	}
+	if got[59] != 8 {
+		t.Errorf("last bar = %v, want current value 8", got[59])
 	}
 }
 
@@ -678,14 +712,15 @@ func TestTheGearOpensTheSettingsAndTheBackReturns(t *testing.T) {
 func TestProcessHeaderSwitchesSortColumn(t *testing.T) {
 	h, p := dashFixture(t)
 	snap := h.Instance("system").Snapshot()
-	snap.Processes = append(snap.Processes, core.Process{
-		Name: "cc1plus", Mem: 30 << 20, CPU: 68.5,
-	})
+	snap.Processes = append(snap.Processes,
+		core.Process{Name: "explorer", Mem: 110 << 20, CPU: 0.1},
+		core.Process{Name: "cc1plus", Mem: 30 << 20, CPU: 68.5},
+	)
 	h.Inject("system", snap)
 
 	tt := ui.NewTester(p.View, DesignWidth, DesignHeight)
 	if tt.HasText("cc1plus") {
-		t.Fatalf("memory-sorted top 5 unexpectedly showed low-memory cc1plus: %v", tt.Texts())
+		t.Fatalf("memory-sorted top 6 unexpectedly showed low-memory cc1plus: %v", tt.Texts())
 	}
 	if err := tt.Click("按 CPU 排序"); err != nil {
 		t.Fatalf("cannot click CPU sort header: %v", err)
@@ -716,12 +751,13 @@ func TestSeverityOverridesCardColor(t *testing.T) {
 			Warning: ui.Hex("#d9a26e"),
 			Danger:  ui.Hex("#f87171"),
 		},
-		teal: ui.Hex("#45b394"),
-		blue: ui.Hex("#4a8fe7"),
-		mint: ui.Hex("#4fd6a9"),
+		waveCol: ui.Hex("#82c8ff"),
+		teal:    ui.Hex("#45b394"),
+		blue:    ui.Hex("#4a8fe7"),
+		mint:    ui.Hex("#4fd6a9"),
 	}
-	if got := dashColor(d, core.Reading{ID: "temp", Severity: core.SeverityOK}); got != d.teal {
-		t.Errorf("normal temp color = %v, want teal", got)
+	if got := dashColor(d, core.Reading{ID: "temp", Severity: core.SeverityOK}); got != d.waveCol {
+		t.Errorf("normal temp color = %v, want waveCol", got)
 	}
 	if got := dashColor(d, core.Reading{ID: "temp", Severity: core.SeverityWarn}); got != d.Warning {
 		t.Errorf("warn temp color = %v, want warning", got)

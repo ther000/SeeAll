@@ -423,13 +423,15 @@ func (s *state) createWindow() {
 		Y:                 y,
 		Hidden:            true,
 		Frameless:         true,
+		Transparent:       true,
+		Vibrancy:          mygo.VibrancyAcrylic,
 		DisableResize:     true,
 		DisableMinimize:   true,
 		DisableMaximize:   true,
 		DisableFullScreen: true,
 		AlwaysOnTop:       true,
 		SkipTaskbar:       true,
-		BackgroundColor:   "light-dark(#f2f2f7, #1c1c1e)",
+		BackgroundColor:   "light-dark(#eef1f6, #1b2230)",
 		Content:           panel.Content(s.panel),
 	})
 	s.win.SetOpacity(s.panel.Opacity)
