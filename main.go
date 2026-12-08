@@ -29,6 +29,7 @@ import (
 	"seeall/internal/plugin"
 	"seeall/internal/plugins/ai"
 	"seeall/internal/plugins/docker"
+	"seeall/internal/plugins/phoneaudio"
 	"seeall/internal/plugins/system"
 	"seeall/internal/powerwatch"
 	"seeall/internal/tray"
@@ -265,6 +266,22 @@ func main() {
 					log.Printf("ai 中断 ComfyUI 任务失败：%v", err)
 				}
 				s.host.RefreshOne("ai")
+			}
+		}()
+		return nil
+	}
+	s.panel.OnPhoneAudioConnect = func(deviceID string) error {
+		go func() {
+			if err := phoneaudio.Connect(deviceID); err != nil {
+				log.Printf("手机音频连接失败：%v", err)
+			}
+		}()
+		return nil
+	}
+	s.panel.OnPhoneAudioDisconnect = func() error {
+		go func() {
+			if err := phoneaudio.Disconnect(); err != nil {
+				log.Printf("手机音频断开失败：%v", err)
 			}
 		}()
 		return nil

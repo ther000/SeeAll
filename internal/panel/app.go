@@ -88,9 +88,11 @@ type App struct {
 	OnOpenSSH      func(target string) error
 	OnDockerAction func(pipePath, containerID, action string) error
 	OnDockerLogs   func(pipePath, containerID string, deliver func(logs string, err error))
-	OnUnloadAI     func(engine, endpoint, model string) error
-	OnInterruptAI  func(engine, endpoint string) error
-	OnResetTraffic func()
+	OnUnloadAI             func(engine, endpoint, model string) error
+	OnInterruptAI          func(engine, endpoint string) error
+	OnPhoneAudioConnect    func(deviceID string) error
+	OnPhoneAudioDisconnect func() error
+	OnResetTraffic         func()
 	OnHide         func()
 
 	// detailTarget selects the drill-down detail page ("reading:<id>",

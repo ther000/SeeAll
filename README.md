@@ -13,12 +13,13 @@
 新增一种「可以监视的东西」= 写一个实现 `plugin.Plugin` 的包，放进 `internal/app/builtin.go` 的切片里。
 设置页、持久化、托盘全都自动出现，不需要改 UI；面板上还会自动多一张设备卡。监控项本身就是内置的，不用添加也不用移除。
 
-自带九个插件（可选插件未运行或未配置时自动隐藏，零存在感）：
+自带十个插件（可选插件未运行或未配置时自动隐藏，零存在感）：
 
 | 插件 | 监视什么 | 状态 |
 | --- | --- | --- |
 | 鼠标 | 雷柏 2.4G 广播、罗技 HID++ 2.0（Unifying / Bolt / Lightspeed）、雷蛇（Razer 90B Feature Report）、CompX/Nordic 2.4G（VGN / VXE / ATK / Scyrox，`0x3554`）与 SteelSeries 2.4G（`0x1038`）无线鼠标的电量、充电态、连接方式、DPI，接收器自动识别、设备名取自它的产品字符串 | 雷柏已真机验证，罗技 / 雷蛇 / CompX / SteelSeries 协议已单测验证 |
 | 蓝牙 | Windows 标准蓝牙外设（耳机、蓝牙键鼠、手柄等）的电量，走 Win32 PnP 属性无驱动读取；未连接时不占卡片位 | 可用（连接时自动出现，多台设备按最低电量置顶、悬停看全量） |
+| 手机音频 | 通过 Windows 原生蓝牙 A2DP Sink（WinRT `AudioPlaybackConnection`）把已配对 Android / iPhone 手机的系统声音直接接到电脑扬声器播放，手机端免装 App；详情页支持选设备、一键连断与设置自动连接，默认关闭自动隐藏 | 可用（需 Windows 10 2004+，在设置页开启即可） |
 | 手柄 | Xbox（XInput 无驱动）与 PlayStation DualSense / DualShock 4（HID）无线手柄电量与充电状态；未连接时自动隐藏 | 可用（连接时自动出现，多手柄按最低电量置顶） |
 | 本机 | CPU 占用与频率、内存、电池（电量、健康度、实时充放电功率与循环次数）、网络速率/出口类型/内网 IP/出口 IP/系统代理态/**今日累计流量**、GPU 占用/显存/NVIDIA（NVML）与 AMD（ADL2）真实核心温度功耗风扇、系统温度与 NVMe 硬盘复合温度、系统盘剩余空间与全盘实时读写速率、开机时长、高占用进程（支持内存/CPU%/GPU% 排序），以及左上角**天气**；显卡可在设置里挑 | 可用（PDH + 用户态 `nvml.dll` / `atiadlxx.dll` + 存储温度 IOCTL + 电池 IOCTL + NtQuerySystemInformation + Open-Meteo） |
 | 服务器 | 通过 SSH 免装 Agent 监控远端 Linux 服务器（VPS / NAS / Docker 宿主机）的 CPU、Load 1/5/15、内存/Swap、磁盘挂载点与网卡实时吞吐；复用 `~/.ssh/config`（含 `ProxyJump` 跳板机）、本地私钥与 Windows OpenSSH Agent，详情页支持一键打开终端连 SSH，默认留空不占卡片位，失联或爆负载自动触发托盘标红接管 | 可用（在设置页填写服务器别名或 `user@IP` 即可启用） |

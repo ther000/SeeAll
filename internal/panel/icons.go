@@ -8,7 +8,8 @@ import "github.com/egoist/mygo/ui"
 const (
 	logoSVG    = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3.2M12 18.3v3.2M2.5 12h3.2M18.3 12h3.2"/><path d="M5.2 5.2l2.3 2.3M16.5 16.5l2.3 2.3M18.8 5.2l-2.3 2.3M7.5 16.5l-2.3 2.3"/></svg>`
 	mouseSVG     = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="6"/><path d="M12 2v6"/></svg>`
-	bluetoothSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/></svg>`
+	bluetoothSVG  = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/></svg>`
+	phoneAudioSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2.5" width="11" height="19" rx="2.4"/><path d="M8.5 18h2"/><path d="M18.2 8.8a4.6 4.6 0 0 1 0 6.4"/><path d="M20.6 6.4a8 8 0 0 1 0 11.2"/></svg>`
 	serviceSVG   = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><circle cx="7" cy="7" r="1" fill="currentColor"/><circle cx="7" cy="17" r="1" fill="currentColor"/></svg>`
 	serverSVG    = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7.5 10l3 2.5-3 2.5"/><path d="M12.5 15h4"/></svg>`
 	dockerSVG    = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13h18v2.5a4.5 4.5 0 0 1-4.5 4.5h-9A4.5 4.5 0 0 1 3 15.5V13z"/><rect x="5.5" y="9" width="3.5" height="3.5" rx="0.6"/><rect x="10.25" y="9" width="3.5" height="3.5" rx="0.6"/><rect x="15" y="9" width="3.5" height="3.5" rx="0.6"/><rect x="10.25" y="4.5" width="3.5" height="3.5" rx="0.6"/></svg>`
@@ -68,7 +69,8 @@ const (
 var (
 	iconLogo    = ui.MustParseSVG([]byte(logoSVG))
 	iconMouse     = ui.MustParseSVG([]byte(mouseSVG))
-	iconBluetooth = ui.MustParseSVG([]byte(bluetoothSVG))
+	iconBluetooth  = ui.MustParseSVG([]byte(bluetoothSVG))
+	iconPhoneAudio = ui.MustParseSVG([]byte(phoneAudioSVG))
 	iconService   = ui.MustParseSVG([]byte(serviceSVG))
 	iconServer    = ui.MustParseSVG([]byte(serverSVG))
 	iconDocker    = ui.MustParseSVG([]byte(dockerSVG))
@@ -134,6 +136,8 @@ func iconFor(name string) *ui.SVG {
 		return iconMouse
 	case "bluetooth":
 		return iconBluetooth
+	case "phoneaudio":
+		return iconPhoneAudio
 	case "service":
 		return iconService
 	case "server":

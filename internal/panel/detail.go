@@ -149,6 +149,10 @@ func (a *App) deviceDetailBody(c *ui.Context, d dash, in *app.Instance, snap cor
 		a.detailAIBody(c, d, in, snap)
 		return
 	}
+	if in.PluginID == "phoneaudio" {
+		a.detailPhoneAudioBody(c, d, in, snap)
+		return
+	}
 	accent := dashColor(d, primary)
 	if !reported || snap.Status == core.StatusOffline {
 		accent = d.muted

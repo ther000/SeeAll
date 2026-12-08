@@ -377,3 +377,163 @@ func (a *App) aiModelRow(c *ui.Context, d dash, instID string, m core.AIModel) {
 		}
 	})
 }
+
+func (a *App) detailPhoneAudioBody(c *ui.Context, d dash, in *app.Instance, snap core.Snapshot) {
+	devs := snap.AudioDevices
+	var active *core.AudioDevice
+	for i := range devs {
+		if devs[i].Connected {
+			active = &devs[i]
+			break
+		}
+	}
+
+	heroVal := "待连接"
+	heroUnit := ""
+	if active != nil {
+		heroVal = "播放中"
+	} else if len(devs) == 0 {
+		heroVal = "未配对"
+	} else {
+		heroUnit = fmt.Sprintf("%d 台可用", len(devs))
+	}
+
+	ui.Scroll(c).Fill().Padding(12, dashGutter, dashBottom, dashGutter).Gap(14).Children(func() {
+		dashSurface(c, d).Padding(16).Gap(10).Children(func() {
+			ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
+				detailHeroValue(c, d, heroVal, heroUnit, snap.Subtitle)
+				ui.Row(c).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
+					if active != nil && a.OnPhoneAudioDisconnect != nil {
+						discBtn := ui.ButtonBase(c).Label("断开手机音频").Shrink(0).
+							Padding(4, 10).Radius(7).Background(d.Danger.Alpha(0.12))
+						if discBtn.Hovered() {
+							discBtn.Background(d.Danger.Alpha(0.20))
+						}
+						discBtn.Children(func() {
+							ui.Text(c, "断开").FontSize(12).FontWeight(600).TextColor(d.Danger).NoWrap()
+						})
+						if discBtn.Clicked() {
+							if err := a.OnPhoneAudioDisconnect(); err != nil {
+								c.Toast("断开失败：" + err.Error())
+							} else {
+								c.Toast("已断开手机音频")
+							}
+						}
+					}
+					refreshBtn := ui.ButtonBase(c).Label("刷新蓝牙音频设备").Shrink(0).Padding(4, 9).Radius(7)
+					if refreshBtn.Hovered() {
+						refreshBtn.Background(d.pill)
+					}
+					refreshBtn.Children(func() {
+						ui.Text(c, "刷新").FontSize(12).FontWeight(500).TextColor(d.Accent).NoWrap()
+					})
+					if refreshBtn.Clicked() {
+						a.Host.RefreshOne(in.ID)
+					}
+				})
+			})
+			if snap.Err != "" {
+				ui.Text(c, snap.Err).FontSize(11.5).TextColor(d.Warning).Wrap()
+			}
+		})
+
+		if len(devs) == 0 {
+			dashSurface(c, d).Padding(16).Gap(10).Children(func() {
+				ui.Text(c, "请先在 Windows 蓝牙设置中与手机完成配对，然后点上方「刷新」。").
+					FontSize(12.5).TextColor(d.secondary).Wrap()
+				if a.OnOpen != nil {
+					ui.Row(c).Shrink(0).Children(func() {
+						openBtn := ui.ButtonBase(c).Label("打开系统蓝牙设置").Shrink(0).
+							Padding(6, 12).Radius(7).Background(d.Accent.Alpha(0.14))
+						if openBtn.Hovered() {
+							openBtn.Background(d.Accent.Alpha(0.22))
+						}
+						openBtn.Children(func() {
+							ui.Text(c, "打开蓝牙设置").FontSize(12).FontWeight(600).TextColor(d.Accent).NoWrap()
+						})
+						if openBtn.Clicked() {
+							if err := a.OnOpen("ms-settings:bluetooth"); err != nil {
+								c.Toast("无法打开蓝牙设置：" + err.Error())
+							}
+						}
+					})
+				}
+			})
+			return
+		}
+
+		ui.Column(c).Shrink(0).Gap(6).Children(func() {
+			detailSectionLabel(c, d, fmt.Sprintf("已配对音频设备（%d）", len(devs)))
+			dashSurface(c, d).Padding(4, 12).Children(func() {
+				for i, dev := range devs {
+					if i > 0 {
+						ui.Box(c).Shrink(0).Height(1).MarginX(4).Background(d.hairline)
+					}
+					a.phoneAudioDeviceRow(c, d, dev)
+				}
+			})
+		})
+	})
+}
+
+func (a *App) phoneAudioDeviceRow(c *ui.Context, d dash, dev core.AudioDevice) {
+	dotCol := d.muted
+	statusText := "未连接"
+	if dev.Connected {
+		dotCol = d.mint
+		statusText = "正在播放手机声音"
+	} else if dev.Connecting {
+		dotCol = d.Accent
+		statusText = "正在建立蓝牙连接…"
+	}
+
+	row := ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(10).Padding(10, 4).Radius(7)
+	if row.Hovered() {
+		row.Background(d.rowHover)
+	}
+	row.Children(func() {
+		ui.Box(c).Shrink(0).Size(7, 7).Radius(4).Background(dotCol)
+		ui.Column(c).Grow(1).Shrink(1).Basis(0).Gap(2).Children(func() {
+			ui.Text(c, dev.Name).FontSize(13).FontWeight(600).TextColor(d.Text).MaxLines(1)
+			ui.Text(c, statusText).FontSize(11.5).TextColor(d.muted).MaxLines(1)
+		})
+		switch {
+		case dev.Connected && a.OnPhoneAudioDisconnect != nil:
+			btn := ui.ButtonBase(c).Label("断开 "+dev.Name).Shrink(0).
+				Padding(4, 10).Radius(7).Background(d.Danger.Alpha(0.12))
+			if btn.Hovered() {
+				btn.Background(d.Danger.Alpha(0.20))
+			}
+			btn.Children(func() {
+				ui.Text(c, "断开").FontSize(11.5).FontWeight(600).TextColor(d.Danger).NoWrap()
+			})
+			if btn.Clicked() {
+				if err := a.OnPhoneAudioDisconnect(); err != nil {
+					c.Toast("断开失败：" + err.Error())
+				} else {
+					c.Toast("已断开 " + dev.Name)
+				}
+			}
+		case dev.Connecting:
+			ui.Box(c).Shrink(0).Padding(4, 10).Radius(7).Background(d.pill).Children(func() {
+				ui.Text(c, "连接中…").FontSize(11.5).FontWeight(500).TextColor(d.muted).NoWrap()
+			})
+		case a.OnPhoneAudioConnect != nil:
+			btn := ui.ButtonBase(c).Label("连接 "+dev.Name).Shrink(0).
+				Padding(4, 10).Radius(7).Background(d.Accent.Alpha(0.14))
+			if btn.Hovered() {
+				btn.Background(d.Accent.Alpha(0.22))
+			}
+			btn.Children(func() {
+				ui.Text(c, "连接").FontSize(11.5).FontWeight(600).TextColor(d.Accent).NoWrap()
+			})
+			if btn.Clicked() {
+				if err := a.OnPhoneAudioConnect(dev.ID); err != nil {
+					c.Toast("连接失败：" + err.Error())
+				} else {
+					c.Toast("正在连接 " + dev.Name)
+				}
+			}
+		}
+	})
+}

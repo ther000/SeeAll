@@ -194,6 +194,15 @@ type AIModel struct {
 	CanInterrupt bool
 }
 
+// AudioDevice describes one paired Bluetooth A2DP audio source (such as a phone)
+// whose sound can be played through this computer's speakers.
+type AudioDevice struct {
+	ID         string
+	Name       string
+	Connected  bool
+	Connecting bool
+}
+
 var protectedProcesses = map[string]bool{
 	"system":             true,
 	"registry":           true,

@@ -8,6 +8,7 @@ import (
 	"seeall/internal/plugins/docker"
 	"seeall/internal/plugins/gamepad"
 	"seeall/internal/plugins/mouse"
+	"seeall/internal/plugins/phoneaudio"
 	"seeall/internal/plugins/servers"
 	"seeall/internal/plugins/services"
 	"seeall/internal/plugins/system"
@@ -23,6 +24,7 @@ func Builtin() []plugin.Plugin {
 	return []plugin.Plugin{
 		mouse.Plugin{},
 		bluetooth.Plugin{},
+		phoneaudio.Plugin{},
 		gamepad.Plugin{},
 		system.Plugin{},
 		servers.Plugin{},

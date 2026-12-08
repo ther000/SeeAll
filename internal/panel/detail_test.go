@@ -954,3 +954,90 @@ func TestProcessGPUSortFilterAndNetDiagPublicIPFlushDNS(t *testing.T) {
 		t.Errorf("OnFlushDNS was not called")
 	}
 }
+
+func TestPhoneAudioDetailConnectDisconnectAndEmptyState(t *testing.T) {
+	h, p := fixture(t)
+	size := Fit(1920, 1040, 1.5)
+	p.SetSize(size)
+
+	var connectedID string
+	var disconnected int
+	var openedPath string
+	p.OnPhoneAudioConnect = func(id string) error {
+		connectedID = id
+		return nil
+	}
+	p.OnPhoneAudioDisconnect = func() error {
+		disconnected++
+		return nil
+	}
+	p.OnOpen = func(path string) error {
+		openedPath = path
+		return nil
+	}
+
+	// 1. Ready state with paired phone: clicking Connect passes exact device ID.
+	h.Inject("phoneaudio", core.Snapshot{
+		Status:   core.StatusOK,
+		Primary:  "state",
+		Subtitle: "点击设备即可把手机声音接到电脑播放",
+		Readings: []core.Reading{
+			{ID: "state", Label: "手机音频", Text: "就绪", Badge: "1 台设备", Detail: "vivo X80"},
+		},
+		AudioDevices: []core.AudioDevice{
+			{ID: "bt-vivo-x80", Name: "vivo X80"},
+		},
+	})
+	p.OpenDetail("device:phoneaudio")
+	tt := ui.NewTester(p.View, size.Width, size.Height)
+	if !tt.HasText("vivo X80") || !tt.HasText("待连接") {
+		t.Fatalf("phoneaudio detail missing device or ready label: %v", tt.Texts())
+	}
+	if err := tt.Click("连接 vivo X80"); err != nil {
+		t.Fatalf("failed to click connect button: %v", err)
+	}
+	if connectedID != "bt-vivo-x80" {
+		t.Fatalf("connectedID = %q, want bt-vivo-x80", connectedID)
+	}
+
+	// 2. Playing state: clicking Disconnect triggers OnPhoneAudioDisconnect.
+	h.Inject("phoneaudio", core.Snapshot{
+		Status:   core.StatusOK,
+		Primary:  "state",
+		Title:    "vivo X80",
+		Subtitle: "vivo X80 · 正在通过电脑播放声音",
+		Readings: []core.Reading{
+			{ID: "state", Label: "手机音频", Text: "播放中", Severity: core.SeverityOK, Badge: "蓝牙音频", Detail: "vivo X80"},
+		},
+		AudioDevices: []core.AudioDevice{
+			{ID: "bt-vivo-x80", Name: "vivo X80", Connected: true},
+		},
+	})
+	tt = ui.NewTester(p.View, size.Width, size.Height)
+	if !tt.HasText("播放中") || !tt.HasText("正在播放手机声音") {
+		t.Fatalf("phoneaudio playing state missing labels: %v", tt.Texts())
+	}
+	if err := tt.Click("断开 vivo X80"); err != nil {
+		t.Fatalf("failed to click disconnect button: %v", err)
+	}
+	if disconnected != 1 {
+		t.Fatalf("disconnected = %d, want 1", disconnected)
+	}
+
+	// 3. Empty paired list: clicking button opens Windows Bluetooth settings.
+	h.Inject("phoneaudio", core.Snapshot{
+		Status:   core.StatusOK,
+		Primary:  "state",
+		Subtitle: "未发现支持蓝牙音频的已配对手机",
+		Readings: []core.Reading{
+			{ID: "state", Label: "手机音频", Text: "未配对", Badge: "蓝牙音频", Detail: "点此配对手机"},
+		},
+	})
+	tt = ui.NewTester(p.View, size.Width, size.Height)
+	if err := tt.Click("打开系统蓝牙设置"); err != nil {
+		t.Fatalf("failed to click open bluetooth settings: %v", err)
+	}
+	if openedPath != "ms-settings:bluetooth" {
+		t.Fatalf("openedPath = %q, want ms-settings:bluetooth", openedPath)
+	}
+}

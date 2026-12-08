@@ -320,6 +320,9 @@ type Snapshot struct {
 	Containers []Container
 	// AIModels lists locally loaded inference models (Ollama / LM Studio).
 	AIModels []AIModel
+	// AudioDevices lists paired Bluetooth audio sources (phones) that can stream
+	// sound to this PC via Windows A2DP Sink.
+	AudioDevices []AudioDevice
 	// DailyTraffic holds today's accumulated local network download/upload bytes.
 	DailyRxBytes    float64
 	DailyTxBytes    float64
