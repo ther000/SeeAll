@@ -10,17 +10,54 @@ import (
 )
 
 const (
-	ioctlStorageQueryProperty         = 0x002D1400
-	ioctlVolumeGetVolumeDiskExtents   = 0x00560000
-	storageAdapterTemperatureProperty = 51 // winioctl.h: STORAGE_PROPERTY_ID
-	storageDeviceTemperatureProperty  = 52 // winioctl.h: STORAGE_PROPERTY_ID
-	propertyStandardQuery             = 0
+	ioctlStorageQueryProperty             = 0x002D1400
+	ioctlVolumeGetVolumeDiskExtents       = 0x00560000
+	storageDeviceProtocolSpecificProperty = 49 // winioctl.h: STORAGE_PROPERTY_ID
+	storageAdapterTemperatureProperty     = 51 // winioctl.h: STORAGE_PROPERTY_ID
+	storageDeviceTemperatureProperty      = 52 // winioctl.h: STORAGE_PROPERTY_ID
+	propertyStandardQuery                 = 0
+
+	protocolTypeNVMe      = 3
+	nvmeDataTypeLogPage   = 2
+	nvmeLogPageHealthInfo = 0x02
+	nvmeHealthLogBytes    = 512
 )
 
 type storagePropertyQuery struct {
 	PropertyID           uint32
 	QueryType            uint32
 	AdditionalParameters [4]byte
+}
+
+// storageProtocolSpecificData matches Windows STORAGE_PROTOCOL_SPECIFIC_DATA (40 bytes).
+type storageProtocolSpecificData struct {
+	ProtocolType                 uint32
+	DataType                     uint32
+	ProtocolDataRequestValue     uint32
+	ProtocolDataRequestSubValue  uint32
+	ProtocolDataOffset           uint32
+	ProtocolDataLength           uint32
+	FixedProtocolReturnData      uint32
+	ProtocolDataRequestSubValue2 uint32
+	ProtocolDataRequestSubValue3 uint32
+	ProtocolDataRequestSubValue4 uint32
+}
+
+// storageProtocolNVMeQuery packs STORAGE_PROPERTY_QUERY (8-byte header) +
+// STORAGE_PROTOCOL_SPECIFIC_DATA (40 bytes) + 512-byte log buffer.
+type storageProtocolNVMeQuery struct {
+	PropertyID uint32
+	QueryType  uint32
+	Protocol   storageProtocolSpecificData
+	Buffer     [nvmeHealthLogBytes]byte
+}
+
+// storageProtocolDataDescriptorHeader matches the leading 48 bytes of
+// Windows STORAGE_PROTOCOL_DATA_DESCRIPTOR (Version, Size, ProtocolSpecificData).
+type storageProtocolDataDescriptorHeader struct {
+	Version  uint32
+	Size     uint32
+	Protocol storageProtocolSpecificData
 }
 
 // volumeTemperature reads the underlying physical disk's temperature (in °C)
@@ -125,4 +162,51 @@ func queryStorageTemp(devicePath string) (float64, bool) {
 		}
 	}
 	return 0, false
+}
+
+// queryNVMeSMART reads NVMe SMART / Health Information (Log Page 0x02) from
+// \\.\PhysicalDriveN via IOCTL_STORAGE_QUERY_PROPERTY. Returns false silently
+// on non-NVMe disks or when the storage miniport rejects unprivileged queries.
+func queryNVMeSMART(devicePath string) (diskSMART, bool) {
+	h, ok := openStorageHandle(devicePath)
+	if !ok {
+		return diskSMART{}, false
+	}
+	defer syscall.CloseHandle(h)
+
+	var buf storageProtocolNVMeQuery
+	buf.PropertyID = storageDeviceProtocolSpecificProperty
+	buf.QueryType = propertyStandardQuery
+	buf.Protocol = storageProtocolSpecificData{
+		ProtocolType:             protocolTypeNVMe,
+		DataType:                 nvmeDataTypeLogPage,
+		ProtocolDataRequestValue: nvmeLogPageHealthInfo,
+		ProtocolDataOffset:       uint32(unsafe.Sizeof(storageProtocolSpecificData{})),
+		ProtocolDataLength:       nvmeHealthLogBytes,
+	}
+
+	var returned uint32
+	size := uint32(unsafe.Sizeof(buf))
+	err := syscall.DeviceIoControl(
+		h,
+		ioctlStorageQueryProperty,
+		(*byte)(unsafe.Pointer(&buf)), size,
+		(*byte)(unsafe.Pointer(&buf)), size,
+		&returned,
+		nil,
+	)
+	if err != nil || returned < uint32(unsafe.Sizeof(storageProtocolDataDescriptorHeader{})) {
+		return diskSMART{}, false
+	}
+
+	raw := unsafe.Slice((*byte)(unsafe.Pointer(&buf)), int(returned))
+	hdr := (*storageProtocolDataDescriptorHeader)(unsafe.Pointer(&buf))
+	// ProtocolDataOffset is measured from the start of ProtocolSpecificData
+	// (offset 8 inside STORAGE_PROTOCOL_DATA_DESCRIPTOR).
+	dataStart := 8 + int(hdr.Protocol.ProtocolDataOffset)
+	dataLen := int(hdr.Protocol.ProtocolDataLength)
+	if dataStart < 8 || dataLen <= 0 || dataStart+dataLen > len(raw) {
+		return diskSMART{}, false
+	}
+	return parseNVMeHealthLog(raw[dataStart : dataStart+dataLen])
 }

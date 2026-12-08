@@ -410,6 +410,11 @@ func (a *App) detailVolumesCard(c *ui.Context, d dash, vols []core.Volume) {
 					ui.Box(c).Shrink(0).Height(6).Draw(func(pt *ui.Painter, rect ui.Rect) {
 						drawBar(pt, rect, d.track, clamp01(usedPct/100), barColor)
 					})
+					if v.HasHealth {
+						smartText, smartCol := volumeSMARTMeta(d, v)
+						ui.Text(c, smartText).FontSize(11).FontFeatures("tnum").
+							TextColor(smartCol).MaxLines(1)
+					}
 				})
 				if root != "" && row.Clicked() && a.OnOpen != nil {
 					if err := a.OnOpen(root); err != nil {
@@ -419,6 +424,26 @@ func (a *App) detailVolumesCard(c *ui.Context, d dash, vols []core.Volume) {
 			}
 		})
 	})
+}
+
+func volumeSMARTMeta(d dash, v core.Volume) (string, ui.Color) {
+	parts := []string{fmt.Sprintf("健康 %d%%", v.HealthPct)}
+	if v.WrittenBytes > 0 {
+		parts = append(parts, "写入 "+core.FormatBytes(v.WrittenBytes))
+	}
+	if v.PowerOnHours > 0 {
+		parts = append(parts, fmt.Sprintf("通电 %d 小时", v.PowerOnHours))
+	}
+	col := d.muted
+	if v.CriticalWarning != 0 {
+		parts = append(parts, "硬件告警")
+		col = d.Danger
+	} else if v.HealthPct <= 20 {
+		col = d.Danger
+	} else if v.HealthPct <= 50 {
+		col = d.Warning
+	}
+	return strings.Join(parts, " · "), col
 }
 
 func detailPeripheralsCard(c *ui.Context, d dash, list []core.Peripheral) {

@@ -807,6 +807,48 @@ func TestDockerAIDetailAndDailyTrafficCard(t *testing.T) {
 	}
 }
 
+func TestDiskDetailShowsNVMeSMARTHealth(t *testing.T) {
+	h, p := fixture(t)
+	h.Inject("system", core.Snapshot{
+		Status: core.StatusOK,
+		Health: 90,
+		Readings: []core.Reading{
+			{ID: "disk", Label: "可用空间", Value: 150 << 30, Unit: core.UnitBytes, Badge: "C:"},
+		},
+		Volumes: []core.Volume{
+			{
+				Drive:        "C:",
+				Label:        "Windows",
+				Free:         150 << 30,
+				Total:        476 << 30,
+				HasTemp:      true,
+				TempC:        46,
+				HasHealth:    true,
+				HealthPct:    96,
+				WrittenBytes: 14.5 * 1024 * 1024 * 1024 * 1024,
+				PowerOnHours: 1240,
+			},
+			{
+				Drive:           "D:",
+				Label:           "Data",
+				Free:            300 << 30,
+				Total:           953 << 30,
+				HasHealth:       true,
+				HealthPct:       12,
+				CriticalWarning: 0x04,
+			},
+		},
+	})
+	size := Fit(1920, 1080, 1.5)
+	p.OpenDetail("reading:disk")
+	tt := ui.NewTester(p.View, size.Width, size.Height)
+	for _, want := range []string{"健康 96%", "通电 1240 小时", "健康 12%", "硬件告警"} {
+		if !tt.HasText(want) {
+			t.Errorf("disk detail missing %q; texts=%v", want, tt.Texts())
+		}
+	}
+}
+
 func TestProcessGPUSortFilterAndNetDiagPublicIPFlushDNS(t *testing.T) {
 	h, p := fixture(t)
 	h.Inject("system", core.Snapshot{

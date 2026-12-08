@@ -185,7 +185,7 @@ go test ./...
 - **支持的鼠标 HID 协议**：自动识别雷柏 2.4G 广播通道（usage page `0xFF00` / usage `0x0002`）、罗技 HID++ 2.0（`0x046D`，Unifying / Bolt / Lightspeed）、雷蛇 90 字节 Feature Report（`0x1532`）、CompX/Nordic 2.4G（`0x3554`，VGN / VXE / ATK / Scyrox）以及 SteelSeries 2.4G（`0x1038`）；其他厂商私有通道在解析器阶段自动忽略。
 - HID 读取目前只有 Windows 实现；其他平台能编译，鼠标插件会报告没有通道。
 - **温度来源边界**：系统温度读取 ACPI thermal zone（主板/机箱级读数），文案写「系统 59°」不冒充 CPU 封装温度；GPU 核心温度/功耗/风扇走用户态 `nvml.dll`（NVIDIA）与 `atiadlxx.dll`（AMD），免驱动免管理员，读不到的显卡不编造数字。
-- **磁盘主卡只统计系统盘**（`%SystemDrive%`，通常 C:），点击卡片进详情页可查看所有固定分区余量与 NVMe/SATA 硬盘温度。
+- **磁盘主卡只统计系统盘**（`%SystemDrive%`，通常 C:），点击卡片进详情页可查看所有固定分区余量、NVMe/SATA 硬盘温度以及 NVMe SMART 健康寿命（剩余寿命%、累计写入量与通电时长）。
 
 ## 许可
 

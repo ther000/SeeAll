@@ -52,14 +52,20 @@ type Process struct {
 	Path string
 }
 
-// Volume describes one fixed local drive's capacity and optional temperature.
+// Volume describes one fixed local drive's capacity, optional temperature, and
+// optional NVMe SMART health metrics.
 type Volume struct {
-	Drive   string
-	Label   string
-	Free    float64
-	Total   float64
-	HasTemp bool
-	TempC   float64
+	Drive           string
+	Label           string
+	Free            float64
+	Total           float64
+	HasTemp         bool
+	TempC           float64
+	HasHealth       bool
+	HealthPct       int
+	WrittenBytes    float64
+	PowerOnHours    uint64
+	CriticalWarning uint8
 }
 
 // Peripheral describes one connected external device (such as a Bluetooth

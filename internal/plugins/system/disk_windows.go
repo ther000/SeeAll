@@ -3,6 +3,7 @@
 package system
 
 import (
+	"fmt"
 	"syscall"
 	"unsafe"
 
@@ -86,6 +87,13 @@ func fixedVolumes() []core.Volume {
 	if n == 0 || n >= uintptr(len(buf)) {
 		return nil
 	}
+	type diskMeta struct {
+		tempC   float64
+		hasTemp bool
+		smart   diskSMART
+	}
+	diskCache := make(map[uint32]diskMeta)
+
 	var out []core.Volume
 	for i := 0; i < int(n); {
 		end := i
@@ -113,10 +121,35 @@ func fixedVolumes() []core.Volume {
 		if len(drive) >= 2 && drive[1] == ':' {
 			drive = drive[:2]
 		}
-		tempC, hasTemp := volumeTemperature(drive)
+		var tempC float64
+		var hasTemp bool
+		var smart diskSMART
+		volPath := `\\.\` + drive
+		if diskNum, ok := volumePhysicalDisk(volPath); ok {
+			meta, cached := diskCache[diskNum]
+			if !cached {
+				devPath := fmt.Sprintf(`\\.\PhysicalDrive%d`, diskNum)
+				meta.tempC, meta.hasTemp = queryStorageTemp(devPath)
+				meta.smart, _ = queryNVMeSMART(devPath)
+				diskCache[diskNum] = meta
+			}
+			tempC, hasTemp, smart = meta.tempC, meta.hasTemp, meta.smart
+		}
+		if !hasTemp {
+			tempC, hasTemp = queryStorageTemp(volPath)
+		}
 		out = append(out, core.Volume{
-			Drive: drive, Label: label, Free: free, Total: total,
-			HasTemp: hasTemp, TempC: tempC,
+			Drive:           drive,
+			Label:           label,
+			Free:            free,
+			Total:           total,
+			HasTemp:         hasTemp,
+			TempC:           tempC,
+			HasHealth:       smart.HasHealth,
+			HealthPct:       smart.HealthPct,
+			WrittenBytes:    smart.WrittenBytes,
+			PowerOnHours:    smart.PowerOnHours,
+			CriticalWarning: smart.CriticalWarning,
 		})
 	}
 	return out
