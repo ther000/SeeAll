@@ -146,10 +146,13 @@ func dashForMode(c *ui.Context, dark bool) dash {
 		cardBg, cardHov := ui.RGBA(255, 255, 255, 0.075), ui.RGBA(255, 255, 255, 0.12)
 		rowHov := ui.RGBA(255, 255, 255, 0.095)
 		if vib {
-			cTop = ui.RGBA(48, 58, 76, 0.56)
-			cBot = ui.RGBA(24, 30, 42, 0.58)
-			cardBg = ui.RGBA(255, 255, 255, 0.07)
-			cardHov = ui.RGBA(255, 255, 255, 0.115)
+			// System Acrylic already supplies the blurred dark backdrop; keep
+			// our tint light so desktop translucency shines through while
+			// lifting the charcoal cast into a crisp cool slate.
+			cTop = ui.RGBA(66, 86, 120, 0.18)
+			cBot = ui.RGBA(24, 34, 52, 0.12)
+			cardBg = ui.RGBA(255, 255, 255, 0.065)
+			cardHov = ui.RGBA(255, 255, 255, 0.11)
 			rowHov = ui.RGBA(255, 255, 255, 0.10)
 		}
 
@@ -218,11 +221,13 @@ func dashForMode(c *ui.Context, dark bool) dash {
 	cardBg, cardHov := ui.RGBA(255, 255, 255, 0.76), ui.RGBA(255, 255, 255, 0.92)
 	rowHov := ui.RGBA(255, 255, 255, 0.72)
 	if vib {
-		cTop = ui.RGBA(255, 255, 255, 0.56)
-		cBot = ui.RGBA(244, 247, 252, 0.60)
-		cardBg = ui.RGBA(255, 255, 255, 0.48)
-		cardHov = ui.RGBA(255, 255, 255, 0.64)
-		rowHov = ui.RGBA(255, 255, 255, 0.52)
+		// Let Windows 11 native Acrylic show through with only a whisper white
+		// sheen so text and waveforms stay crisp over busy wallpapers.
+		cTop = ui.RGBA(255, 255, 255, 0.14)
+		cBot = ui.RGBA(244, 248, 255, 0.08)
+		cardBg = ui.RGBA(255, 255, 255, 0.36)
+		cardHov = ui.RGBA(255, 255, 255, 0.52)
+		rowHov = ui.RGBA(255, 255, 255, 0.42)
 	}
 
 	return dash{

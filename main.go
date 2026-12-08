@@ -431,7 +431,6 @@ func (s *state) createWindow() {
 		DisableFullScreen: true,
 		AlwaysOnTop:       true,
 		SkipTaskbar:       true,
-		BackgroundColor:   "light-dark(#eef1f6, #1b2230)",
 		Content:           panel.Content(s.panel),
 	})
 	s.win.SetOpacity(s.panel.Opacity)

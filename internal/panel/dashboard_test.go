@@ -527,6 +527,31 @@ func TestDownsampleMaxPreservesSpikes(t *testing.T) {
 	}
 }
 
+func TestVibrancyKeepsBackdropTranslucent(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		var vibDash, opaqueDash dash
+		tt := ui.NewTester(func(c *ui.Context) {
+			d := dashForMode(c, dark)
+			if c.Vibrancy() {
+				vibDash = d
+			} else {
+				opaqueDash = d
+			}
+		}, 120, 80)
+		tt.SetVibrancy(false)
+		tt.SetVibrancy(true)
+
+		if opaqueDash.canvasTop.A != 255 || opaqueDash.canvasBot.A != 255 {
+			t.Errorf("dark=%v non-vibrancy canvas must be opaque fallback, got topA=%d botA=%d",
+				dark, opaqueDash.canvasTop.A, opaqueDash.canvasBot.A)
+		}
+		if vibDash.canvasTop.A >= 64 || vibDash.canvasBot.A >= 64 {
+			t.Errorf("dark=%v vibrancy tint too opaque (topA=%d botA=%d), would mask system Acrylic",
+				dark, vibDash.canvasTop.A, vibDash.canvasBot.A)
+		}
+	}
+}
+
 // TestADeviceWithoutDataKeepsItsCard checks a device that reports nothing is
 // still on the page, saying so: a card that disappears is a device the user
 // forgets the panel watches.
