@@ -37,7 +37,8 @@ const (
 	dashCardR    = cardRadius
 	dashChartH   = 26
 
-	dashProcLimit = 6
+	dashProcMin   = 5
+	dashProcMax   = 12
 	dashProcRowH  = 23
 	dashProcPad   = 8
 
@@ -753,12 +754,36 @@ func dashFact(c *ui.Context, d dash, text string, cap float32, hovered bool) ui.
 // dashBody composes the dashboard into two clean glass sections: the unified
 // 2-column metric tracks and the top processes list anchored at the foot.
 func (a *App) dashBody(c *ui.Context, d dash, machine *app.Instance, snap core.Snapshot, devices []*app.Instance) {
+	items := dashTrackItems(snap, devices)
+	trackRows := (len(items) + 1) / 2
+	procLimit := dashProcRows(a.Size.Height, len(snap.Facts) > 0, trackRows)
 	ui.Scroll(c).Fill().Padding(4, dashGutter, dashBottom, dashGutter).Gap(10).Children(func() {
-		a.dashBento(c, d, machine, snap, devices)
+		a.dashBentoItems(c, d, machine, snap, items)
 		if len(snap.Processes) > 0 {
-			a.dashProcesses(c, d, snap.Processes)
+			a.dashProcesses(c, d, snap.Processes, procLimit)
 		}
 	})
+}
+
+// dashProcRows computes how many process rows fit cleanly in the remaining
+// viewport height below the header and metric tracks without leaving an empty
+// gap at the bottom or overflowing the viewport.
+func dashProcRows(viewH int, hasFacts bool, trackRows int) int {
+	headerH := 74
+	if hasFacts {
+		headerH = 104
+	}
+	used := headerH + trackRows*dashTrackH + 4 + dashGap + dashBottom + 29
+	avail := viewH - used
+	const rowStep = dashProcRowH + 2
+	rows := (avail + 2) / rowStep
+	if rows < dashProcMin {
+		return dashProcMin
+	}
+	if rows > dashProcMax {
+		return dashProcMax
+	}
+	return rows
 }
 
 type dashItem struct {
@@ -766,8 +791,7 @@ type dashItem struct {
 	device  *app.Instance
 }
 
-func (a *App) dashBento(c *ui.Context, d dash, machine *app.Instance, snap core.Snapshot, devices []*app.Instance) {
-	items := dashTrackItems(snap, devices)
+func (a *App) dashBentoItems(c *ui.Context, d dash, machine *app.Instance, snap core.Snapshot, items []dashItem) {
 	if len(items) == 0 {
 		return
 	}
@@ -1194,11 +1218,11 @@ func (a *App) stabilizedProcesses(procs []core.Process, limit int) []core.Proces
 	return ordered
 }
 
-func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process) {
+func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process, limit int) {
 	if a.confirmKill != "" && !a.confirmKillAt.IsZero() && time.Since(a.confirmKillAt) > 4*time.Second {
 		a.confirmKill = ""
 	}
-	sorted := a.stabilizedProcesses(procs, dashProcLimit)
+	sorted := a.stabilizedProcesses(procs, limit)
 
 	maxMetric := 0.0
 	for _, p := range sorted {
@@ -1264,7 +1288,7 @@ func (a *App) dashProcesses(c *ui.Context, d dash, procs []core.Process) {
 						c.Toast("打不开任务管理器：" + err.Error())
 					}
 				}
-				if len(procs) > dashProcLimit {
+				if len(procs) > dashProcMin {
 					allBtn := ui.ButtonBase(c).Label("查看全部进程").Tooltip("在面板内展开并筛选全部进程").
 						Padding(2, 7).Radius(7).Background(d.pill).Shrink(0)
 					allCol := d.secondary

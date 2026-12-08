@@ -167,11 +167,18 @@ func fixture(size panel.Metrics) (*app.Host, *panel.App) {
 			{Label: "已运行", Value: "2天2小时"},
 		},
 		Processes: []core.Process{
+			{Name: "chrome", Mem: 1520 * 1024 * 1024, CPU: 8.4, Count: 18, PID: 1001, PIDs: []uint32{1001}},
+			{Name: "Code", Mem: 780 * 1024 * 1024, CPU: 2.1, Count: 9, PID: 1002, PIDs: []uint32{1002}},
 			{Name: "QQ", Mem: 391 * 1024 * 1024, CPU: 0, Count: 4, PID: 1024, PIDs: []uint32{1024}},
 			{Name: "DeepSeek Harness", Mem: 254 * 1024 * 1024, CPU: 0, Count: 2, PID: 2048, PIDs: []uint32{2048}},
 			{Name: "Windows 服务主进程", Mem: 222 * 1024 * 1024, CPU: 3.3, Count: 12, PID: 300},
+			{Name: "msedgewebview2", Mem: 186 * 1024 * 1024, CPU: 0.4, Count: 6, PID: 3072, PIDs: []uint32{3072}},
 			{Name: "Everything", Mem: 143 * 1024 * 1024, CPU: 0, Count: 1, PID: 4096, PIDs: []uint32{4096}},
 			{Name: "Quicker", Mem: 128 * 1024 * 1024, CPU: 0, Count: 1, PID: 5120, PIDs: []uint32{5120}},
+			{Name: "explorer", Mem: 112 * 1024 * 1024, CPU: 0.2, Count: 1, PID: 5200},
+			{Name: "SearchHost", Mem: 94 * 1024 * 1024, CPU: 0.1, Count: 1, PID: 5300},
+			{Name: "dwm", Mem: 86 * 1024 * 1024, CPU: 0.6, Count: 1, PID: 5400},
+			{Name: "WeChat", Mem: 74 * 1024 * 1024, CPU: 0, Count: 3, PID: 5500, PIDs: []uint32{5500}},
 		},
 		Volumes: []core.Volume{
 			{Drive: "C:", Label: "系统", Free: 63 * 1024 * 1024 * 1024, Total: 159 * 1024 * 1024 * 1024},

@@ -2,6 +2,7 @@ package panel
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -788,15 +789,21 @@ func TestTheGearOpensTheSettingsAndTheBackReturns(t *testing.T) {
 func TestProcessHeaderSwitchesSortColumn(t *testing.T) {
 	h, p := dashFixture(t)
 	snap := h.Instance("system").Snapshot()
+	for i := len(snap.Processes); i < dashProcMax; i++ {
+		snap.Processes = append(snap.Processes, core.Process{
+			Name: fmt.Sprintf("helper-%02d", i+1),
+			Mem:  float64(120-i) * 1024 * 1024,
+			CPU:  0.1,
+		})
+	}
 	snap.Processes = append(snap.Processes,
-		core.Process{Name: "explorer", Mem: 110 << 20, CPU: 0.1},
 		core.Process{Name: "cc1plus", Mem: 30 << 20, CPU: 68.5},
 	)
 	h.Inject("system", snap)
 
 	tt := ui.NewTester(p.View, DesignWidth, DesignHeight)
 	if tt.HasText("cc1plus") {
-		t.Fatalf("memory-sorted top 6 unexpectedly showed low-memory cc1plus: %v", tt.Texts())
+		t.Fatalf("memory-sorted list unexpectedly showed low-memory cc1plus: %v", tt.Texts())
 	}
 	if err := tt.Click("按 CPU 排序"); err != nil {
 		t.Fatalf("cannot click CPU sort header: %v", err)
@@ -946,5 +953,51 @@ func TestOptionalBluetoothCardAppearsOnlyWhenConnected(t *testing.T) {
 		if !tt.HasText(want) {
 			t.Errorf("connected bluetooth card missing %q: %v", want, tt.Texts())
 		}
+	}
+}
+
+// TestProcessRowsFillAvailableHeight checks that the process list expands to
+// fill the remaining viewport height instead of leaving a dead gap at the foot.
+func TestProcessRowsFillAvailableHeight(t *testing.T) {
+	h, p := dashFixture(t)
+	snap := h.Instance("system").Snapshot()
+	snap.Processes = make([]core.Process, 12)
+	for i := range snap.Processes {
+		snap.Processes[i] = core.Process{
+			Name: fmt.Sprintf("proc-%02d", i+1),
+			Mem:  float64(12-i) * 100 * 1024 * 1024,
+			CPU:  float64(12 - i),
+		}
+	}
+	h.Inject("system", snap)
+	// Add a 9th track item (bluetooth) so we have 5 track rows, matching the
+	// typical laptop + mouse + 1 extra plugin layout at 440×740 DIP.
+	h.Inject("bluetooth", core.Snapshot{
+		Status: core.StatusOK, Title: "AirPods Pro", Primary: "battery",
+		Readings: []core.Reading{
+			{ID: "battery", Label: "电量", Value: 85, Unit: core.UnitPercent, Severity: core.SeverityOK},
+		},
+	})
+
+	size := Fit(1920, 1040, 1.5)
+	p.SetSize(size)
+	tt := ui.NewTester(p.View, size.Width, size.Height)
+
+	r8, ok := tt.Find("proc-08")
+	if !ok {
+		t.Fatalf("expected 8th process row to fill remaining height at %dx%d, got texts: %v", size.Width, size.Height, tt.Texts())
+	}
+	bottom := r8.Y + r8.H
+	if bottom > float32(size.Height) {
+		t.Errorf("8th process row overflows viewport: bottom=%.1f > height=%d", bottom, size.Height)
+	}
+	if gap := float32(size.Height) - bottom; gap > 36 {
+		t.Errorf("excessive empty gap below last process row: %.1f DIP", gap)
+	}
+	if got := dashProcRows(size.Height, true, 4); got <= dashProcRows(size.Height, true, 5) {
+		t.Errorf("fewer track rows should allow more process rows: 4-row=%d, 5-row=%d", got, dashProcRows(size.Height, true, 5))
+	}
+	if got := dashProcRows(size.Height, true, 8); got != dashProcMin {
+		t.Errorf("crowded layout should clamp to dashProcMin (%d), got %d", dashProcMin, got)
 	}
 }
