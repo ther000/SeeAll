@@ -7,6 +7,11 @@
 
 ### 新增
 
+- **进程榜 GPU 占用排序与过滤**（`internal/plugins/system`、`internal/panel`）：在 PDH 遍历 `\GPU Engine(*)\Utilization Percentage` 时原地解析 `pid_xxxx` 并按所选显卡 LUID 汇总到同名进程，主面板与「全部进程」页新增 `GPU%` 排序列，展开页新增「仅 GPU」一键筛选。
+- **网络详情页出口 IP 探测与刷新 DNS**（`internal/weather`、`internal/plugins/system/net_diag_windows.go`、`internal/panel/detail.go`）：打开网络详情页按需并发探测当前公网出口 IP 与落地地区（支持点击复制），新增「刷新 DNS」按钮调用 `dnsapi.dll` 的 `DnsFlushResolverCache`。
+- **Docker & 本地 AI 详情页排障闭环**（`internal/plugins/docker`、`internal/plugins/ai`、`internal/panel/detail_dev.go`）：Docker 引擎通道兼容 `tcp://host:port`（支持 WSL2/远端引擎），容器行新增「日志」按钮直连引擎拉取最近 30 行日志并自动剥离 8 字节多路复用头在面板内联展示与复制；本地 AI 补齐 LM Studio 模型卸载并支持 OpenAI 兼容 `/v1/models` 端点（`llama-server` / `vLLM` 等）。
+- **通用自定义数据源插件**（`internal/plugins/custom`）：默认留空自动隐藏，支持配置多条 HTTP(S) JSON（`{value,unit,badge,detail,severity}`）或本机命令（`cmd:...`）指标，自动融入波形轨道、详情页与托盘异常标红。
+- **游戏手柄电量插件与更多 2.4G 外设协议**（`internal/plugins/gamepad`、`internal/plugins/mouse`）：新增零存在感手柄插件支持 Xbox（XInput 无驱动）与 DualSense / DualShock 4（HID）电量；鼠标插件新增 SteelSeries 2.4G（`0x1038`）协议并统一区分「充电中 / 有线 / 无线」状态展示。
 - **系统休眠/唤醒感知**（`internal/powerwatch`）：通过 `powrprof.dll` 注册 `PowerRegisterSuspendResumeNotification`（兼容传统 S3 与现代待机 S0ix，含 2 秒事件防抖），唤醒后自动通知各插件 `OnResume()`——丢弃跨休眠期的 CPU/PDH/流量异常尖峰、重建半开 SSH 长连接、立即补拉天气并刷新外设与服务状态。
 - **零存在感开发者插件**：
   - **Docker 容器监控**（`internal/plugins/docker`）：纯 Go Overlapped Named Pipe 直连 `\\.\pipe\docker_engine`（无子进程开销），未启动 Docker 时自动隐藏；运行时展示运行/总容器数、标红告警非零退出码或重启中容器，详情页支持一键启动/重启/停止容器；

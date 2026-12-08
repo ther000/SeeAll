@@ -13,7 +13,7 @@ SeeAll 是「鼠标电量显示」的完全重写：同一个托盘小工具，�
 ```
 core    ← 与插件无关的读数模型（Reading / Snapshot / Status / Severity / Ring / 单位格式化）
 plugin  ← 插件契约（Plugin / Instance / Manifest / Env / Settings），只依赖 core
-plugins/* ← 具体插件（mouse、bluetooth、system、servers、services、docker、ai），依赖 core + plugin + hid（需要时）
+plugins/* ← 具体插件（mouse、bluetooth、gamepad、system、servers、services、docker、ai、custom），依赖 core + plugin + hid（需要时）
 app     ← 宿主：加载/保存设置、创建与停止实例、快照与历史，只依赖 core + plugin + plugins
 panel   ← 视图，依赖 app + core + plugin + mygo/ui
 tray    ← 图标绘制与面板定位，只依赖 mygo（无 UI 依赖）
@@ -287,9 +287,7 @@ Windows 上 `SetOpacity` 走 `WS_EX_LAYERED` + `SetLayeredWindowAttributes`：�
 
 ## 托盘与定位
 
-`tray.Icon(State)` 画 32×32 PNG：数字居中、外圈按百分比点亮。
-数字是手写的 4×7 点阵，缩放后落进环的空心里（系统字体在 32px 下渲染不稳）。
-深浅任务栏各一套墨色，`Tray.Dark()` 与 `OnAppearanceChange` 跟着变。
+`tray.Icon(State)` 画 64×64 高 DPI PNG：采用单通道解析式 SDF 绘制半透明表盘底衬、圆角端点进度弧与居中圆角几何矢量数字（1/2/3 位数自适应字号与留白，离线画居中短横线），深浅任务栏各用一套墨色，`Tray.Dark()` 与 `OnAppearanceChange` 跟着变。右键菜单采用原生亚克力毛玻璃浮层（`mygo.NewFlyout` + `internal/panel/traymenu.go`）。
 
 `tray.Inset` 与 `tray.Dock` 都是纯函数，表驱动测试覆盖多显示器、超大面板、
 边距小于 1 像素三种边界。
@@ -355,7 +353,7 @@ Windows 上 `SetOpacity` 走 `WS_EX_LAYERED` + `SetLayeredWindowAttributes`：�
   读 `DesignedCapacity` 与 `FullChargedCapacity`；拿不到就不写「健康 78%」那个徽标。
 - **休眠/唤醒感知**：`internal/powerwatch` 注册 `PowerRegisterSuspendResumeNotification`（同时覆盖 S3 睡眠与现代待机 S0ix），收到唤醒广播后 2 秒防抖分发至各插件 `OnResume()`——重置 CPU/PDH/流量基线丢弃跨休眠尖峰、重建失活 SSH 长连接、唤醒天气与外设扫描。
 - **今日累计流量**：基于既有 2 秒/5 秒网速读数积分，单步间隔超 15 秒自动丢弃防休眠虚增，按本地自然日零点自动归零，延迟落盘至 `traffic.json`（每 60 秒或退出时原子写入），网络详情页提供「清零」入口。
-- 自带鼠标、蓝牙、本机、服务器、服务、Docker、本地 AI 七个内置插件：可选/未运行插件通过 `HideWhenOffline` 自动隐身，不占仪表盘空间。
+- 自带鼠标、蓝牙、手柄、本机、服务器、服务、Docker、本地 AI、自定义九个内置插件：可选/未运行插件通过 `HideWhenOffline` 自动隐身，不占仪表盘空间。
 - 天气靠 IP 定位：认的是**出口 IP**，挂着全局代理时会定到代理落地那座城市。这是免 key 方案的
   固有限制；服务不通时左上角回到健康分，不显示一个编出来的温度。
 
