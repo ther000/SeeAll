@@ -54,8 +54,9 @@ const (
 )
 
 const (
-	dashPinButtonWidth   = 400
-	dashAwakeButtonWidth = 300
+	dashPinButtonWidth        = 400
+	dashPhoneAudioButtonWidth = 340
+	dashAwakeButtonWidth      = 300
 )
 
 var dashTrackOrder = []string{"cpu", "gpu", "mem", "net", "temp", "disk"}
@@ -327,7 +328,7 @@ func (a *App) dashboard(c *ui.Context) {
 			return
 		}
 		if len(instances) == 0 {
-			a.dashHeader(c, d, core.Snapshot{})
+			a.dashHeader(c, d, core.Snapshot{}, nil)
 			a.dashPage(c, func() { a.emptyDetail(c, d.palette()) })
 			return
 		}
@@ -340,7 +341,7 @@ func (a *App) dashboard(c *ui.Context) {
 			a.dashDetailView(c, d, machine, snap, devices)
 			return
 		}
-		a.dashHeader(c, d, snap)
+		a.dashHeader(c, d, snap, devices)
 		a.dashPage(c, func() { a.dashBody(c, d, machine, snap, devices) })
 	})
 }
@@ -363,7 +364,7 @@ func (a *App) dashPage(c *ui.Context, page func()) {
 // dashHeader renders the airy glass header: weather or large health score on
 // the left, compact score + borderless icon toolbar on the right, and a
 // hairline-separated hardware spec strip directly beneath.
-func (a *App) dashHeader(c *ui.Context, d dash, snap core.Snapshot) {
+func (a *App) dashHeader(c *ui.Context, d dash, snap core.Snapshot, devices []*app.Instance) {
 	ui.Column(c).Shrink(0).Padding(12, dashGutter, 0, dashGutter).Gap(6).Children(func() {
 		ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Row(c).Grow(1).Shrink(1).Basis(0).Gap(9).AlignItems(ui.Center).Children(func() {
@@ -380,6 +381,12 @@ func (a *App) dashHeader(c *ui.Context, d dash, snap core.Snapshot) {
 				ui.Row(c).Shrink(0).Gap(3).AlignItems(ui.Center).Children(func() {
 					if dashIconButton(c, d, "刷新", "刷新全部（Ctrl+R）", iconRefresh, false).Clicked() {
 						a.Host.Refresh()
+					}
+					if phone := dashPhoneAudioInstance(devices); phone != nil && a.Size.Width >= dashPhoneAudioButtonWidth {
+						on, tip := phoneAudioButtonState(phone.Snapshot())
+						if dashIconButton(c, d, phoneAudioLabel, tip, iconPhoneAudio, on).Clicked() {
+							a.OpenDetail("device:" + phone.ID)
+						}
 					}
 					if a.Size.Width >= dashAwakeButtonWidth {
 						on, since, until := a.awakeState()
@@ -629,8 +636,84 @@ func dashIconButton(c *ui.Context, d dash, label, tooltip string, icon *ui.SVG, 
 	return button
 }
 
-const keepAwakeLabel = "保持屏幕常亮"
-const pinLabel = "固定面板"
+const (
+	phoneAudioLabel = "手机音频"
+	keepAwakeLabel  = "保持屏幕常亮"
+	pinLabel        = "固定面板"
+)
+
+func dashPhoneAudioInstance(devices []*app.Instance) *app.Instance {
+	for _, in := range devices {
+		if in.PluginID != "phoneaudio" {
+			continue
+		}
+		if in.Manifest().HideWhenOffline && len(in.Snapshot().Readings) == 0 {
+			return nil
+		}
+		return in
+	}
+	return nil
+}
+
+func phoneAudioButtonState(snap core.Snapshot) (active bool, tooltip string) {
+	primary, _ := snap.Lead()
+	var activeDev, connectingDev *core.AudioDevice
+	for i := range snap.AudioDevices {
+		if snap.AudioDevices[i].Connected {
+			activeDev = &snap.AudioDevices[i]
+			break
+		}
+		if snap.AudioDevices[i].Connecting && connectingDev == nil {
+			connectingDev = &snap.AudioDevices[i]
+		}
+	}
+
+	switch {
+	case activeDev != nil || primary.Severity == core.SeverityOK:
+		name := snap.Title
+		if activeDev != nil && activeDev.Name != "" {
+			name = activeDev.Name
+		} else if name == "" {
+			name = primary.Detail
+		}
+		if name != "" {
+			return true, fmt.Sprintf("手机音频：播放中（%s）\n点击管理或断开连接", name)
+		}
+		return true, "手机音频：播放中\n点击管理或断开连接"
+	case connectingDev != nil || primary.Severity == core.SeverityInfo:
+		name := snap.Title
+		if connectingDev != nil && connectingDev.Name != "" {
+			name = connectingDev.Name
+		} else if name == "" {
+			name = primary.Detail
+		}
+		if name != "" {
+			return true, fmt.Sprintf("手机音频：正在连接 %s\n点击查看详情", name)
+		}
+		return true, "手机音频：连接中\n点击查看详情"
+	case snap.Status == core.StatusError || primary.Severity == core.SeverityWarn:
+		if snap.Err != "" {
+			return false, fmt.Sprintf("手机音频：不可用（%s）\n点击查看详情", snap.Err)
+		}
+		return false, "手机音频：不可用\n点击查看详情"
+	case len(snap.AudioDevices) == 0 && primary.Text == "未配对":
+		return false, "手机音频：未发现已配对手机\n点击前往配对"
+	default:
+		if tip := strings.TrimSpace(primary.Tooltip); tip != "" {
+			return false, "手机音频：就绪\n" + tip + "\n点击选择设备播放"
+		}
+		name := primary.Detail
+		if len(snap.AudioDevices) > 0 && snap.AudioDevices[0].Name != "" {
+			name = snap.AudioDevices[0].Name
+		} else if name == "" {
+			name = snap.Title
+		}
+		if name != "" {
+			return false, fmt.Sprintf("手机音频：就绪（%s）\n点击选择设备播放", name)
+		}
+		return false, "手机音频：就绪\n点击选择设备播放"
+	}
+}
 
 func pinNote(pinned bool) string {
 	if pinned {
@@ -832,6 +915,9 @@ func dashTrackItems(snap core.Snapshot, devices []*app.Instance) []dashItem {
 		out = append(out, dashItem{reading: battery})
 	}
 	for _, in := range devices {
+		if in.PluginID == "phoneaudio" {
+			continue
+		}
 		if in.Manifest().HideWhenOffline && len(in.Snapshot().Readings) == 0 {
 			continue
 		}

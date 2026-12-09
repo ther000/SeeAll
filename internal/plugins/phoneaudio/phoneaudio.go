@@ -50,7 +50,7 @@ func Manifest() plugin.Manifest {
 			{
 				Key:         "enabled",
 				Label:       "启用蓝牙音频接收",
-				Description: "开启后可在详情页选择已配对手机，让电脑直接播放手机声音（需 Windows 10 2004+）",
+				Description: "开启后在面板顶部显示快捷按钮，点击可选择已配对手机并把声音接到电脑播放（需 Windows 10 2004+）",
 				Type:        plugin.SettingBool,
 				Default:     "false",
 			},

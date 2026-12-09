@@ -25,7 +25,7 @@ func (a *App) dashDetailView(c *ui.Context, d dash, machine *app.Instance, snap 
 		r, found := snap.Reading(id)
 		if !found {
 			a.CloseDetail()
-			a.dashHeader(c, d, snap)
+			a.dashHeader(c, d, snap, devices)
 			a.dashPage(c, func() { a.dashBody(c, d, machine, snap, devices) })
 			return
 		}
@@ -46,7 +46,7 @@ func (a *App) dashDetailView(c *ui.Context, d dash, machine *app.Instance, snap 
 		}
 		if dev == nil {
 			a.CloseDetail()
-			a.dashHeader(c, d, snap)
+			a.dashHeader(c, d, snap, devices)
 			a.dashPage(c, func() { a.dashBody(c, d, machine, snap, devices) })
 			return
 		}
@@ -70,7 +70,7 @@ func (a *App) dashDetailView(c *ui.Context, d dash, machine *app.Instance, snap 
 	}
 
 	a.CloseDetail()
-	a.dashHeader(c, d, snap)
+	a.dashHeader(c, d, snap, devices)
 	a.dashPage(c, func() { a.dashBody(c, d, machine, snap, devices) })
 }
 

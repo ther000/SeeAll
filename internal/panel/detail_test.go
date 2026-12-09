@@ -1042,9 +1042,23 @@ func TestPhoneAudioDetailConnectDisconnectAndEmptyState(t *testing.T) {
 	}
 }
 
-func TestPhoneAudioDashboardCardLayout(t *testing.T) {
+func TestPhoneAudioHeaderButtonAndNoCard(t *testing.T) {
 	h, p := dashFixture(t)
 	h.SetAppearance("dark")
+	size := Fit(1706, 912, 1.5) // 440×740 DIP
+	p.SetSize(size)
+
+	// 1. Offline / disabled (no readings): neither header button nor card is shown.
+	tt := ui.NewTester(p.View, size.Width, size.Height)
+	if _, ok := tt.Find(phoneAudioLabel); ok {
+		t.Fatalf("disabled phoneaudio should not appear in header; texts=%v", tt.Texts())
+	}
+	if _, ok := tt.Find("查看手机音频详情"); ok {
+		t.Fatalf("disabled phoneaudio should not render a dashboard card")
+	}
+
+	// 2. Enabled (playing): rendered as a compact header icon button, never as a
+	// grid card, aligned with Refresh/Settings and clear of the weather block.
 	h.Inject("phoneaudio", core.Snapshot{
 		Status:   core.StatusOK,
 		Primary:  "state",
@@ -1058,36 +1072,99 @@ func TestPhoneAudioDashboardCardLayout(t *testing.T) {
 			{ID: "bt-vivo-x80", Name: "vivo X80", Connected: true},
 		},
 	})
-	// Push repeated constant values to prove state cards do not fall back to a
-	// solid blue bar wall colliding with the title row.
-	h.InjectHistory("phoneaudio", "state", []float64{100, 100, 100, 100, 100})
+	tt = ui.NewTester(p.View, size.Width, size.Height)
 
-	size := Fit(1706, 912, 1.5)
-	p.SetSize(size)
-	tt := ui.NewTester(p.View, size.Width, size.Height)
+	if _, ok := tt.Find("查看手机音频详情"); ok {
+		t.Fatalf("phoneaudio should not occupy a dashboard grid card anymore")
+	}
+	btnRect, ok := tt.Find(phoneAudioLabel)
+	if !ok {
+		t.Fatalf("enabled phoneaudio header button missing; texts=%v", tt.Texts())
+	}
+	refreshRect, ok := tt.Find("刷新")
+	if !ok {
+		t.Fatalf("refresh button missing")
+	}
+	gearRect, ok := tt.Find("打开设置")
+	if !ok {
+		t.Fatalf("settings button missing")
+	}
+	if abs(btnRect.Y-refreshRect.Y) > 1 {
+		t.Errorf("phoneaudio button y=%.1f not aligned with refresh y=%.1f", btnRect.Y, refreshRect.Y)
+	}
+	if btnRect.W > 30 || btnRect.H > 30 {
+		t.Errorf("phoneaudio button size %.1f×%.1f should be a compact icon control", btnRect.W, btnRect.H)
+	}
+	if btnRect.X <= refreshRect.X || btnRect.X+btnRect.W >= gearRect.X {
+		t.Errorf("phoneaudio button x=%.1f..%.1f not between refresh (%.1f) and settings (%.1f)",
+			btnRect.X, btnRect.X+btnRect.W, refreshRect.X, gearRect.X)
+	}
+	if cityRect, ok := tt.Find("重庆"); ok && btnRect.X < cityRect.X+cityRect.W {
+		t.Errorf("phoneaudio button at x=%.1f overlaps weather city ending at %.1f", btnRect.X, cityRect.X+cityRect.W)
+	}
+	if gearRect.X+gearRect.W > float32(size.Width)+0.5 {
+		t.Errorf("settings button pushed past panel width %d: ends at %.1f", size.Width, gearRect.X+gearRect.W)
+	}
 
-	cellRect, ok := tt.Find("查看手机音频详情")
-	if !ok {
-		t.Fatalf("phoneaudio dashboard cell missing; texts=%v", tt.Texts())
+	// 3. Clicking the header icon opens the phoneaudio detail page.
+	if err := tt.Click(phoneAudioLabel); err != nil {
+		t.Fatalf("failed to click phoneaudio header button: %v", err)
 	}
-	statusRect, ok := tt.Find("播放中")
-	if !ok {
-		t.Fatalf("status word missing on phoneaudio card; texts=%v", tt.Texts())
+	if p.DetailTarget() != "device:phoneaudio" {
+		t.Fatalf("DetailTarget = %q, want device:phoneaudio", p.DetailTarget())
 	}
-	if statusRect.H > 22 {
-		t.Errorf("status word height %.1f exceeds top row budget (22 DIP)", statusRect.H)
+	tt = ui.NewTester(p.View, size.Width, size.Height)
+	if !tt.HasText("vivo X80") || !tt.HasText("播放中") {
+		t.Fatalf("phoneaudio detail page did not render after clicking header button: %v", tt.Texts())
 	}
-	if statusRect.Y < cellRect.Y || statusRect.Y+statusRect.H > cellRect.Y+30 {
-		t.Errorf("status word rect %+v overflows top row of cell %+v", statusRect, cellRect)
+	p.CloseDetail()
+
+	// 4. Narrow panel hides the phoneaudio header button before essential controls.
+	narrow := Fit(400, 400, 1)
+	p.SetSize(narrow)
+	tt = ui.NewTester(p.View, narrow.Width, narrow.Height)
+	if _, ok := tt.Find(phoneAudioLabel); ok {
+		t.Errorf("narrow header at %d DIPs still shows phoneaudio button", narrow.Width)
 	}
-	for _, want := range []string{"蓝牙音频", "vivo X80"} {
-		r, found := tt.Find(want)
-		if !found {
-			t.Errorf("phoneaudio card missing sub-row text %q", want)
-			continue
-		}
-		if r.Y+r.H > cellRect.Y+cellRect.H+1 {
-			t.Errorf("sub-row %q rect %+v clipped outside cell %+v", want, r, cellRect)
-		}
+	if gear, ok := tt.Find("打开设置"); !ok || gear.X+gear.W > float32(narrow.Width)+0.5 {
+		t.Errorf("narrow header lost or clipped settings button: ok=%v rect=%+v width=%d", ok, gear, narrow.Width)
+	}
+}
+
+func TestPhoneAudioButtonStateMapping(t *testing.T) {
+	on, tip := phoneAudioButtonState(core.Snapshot{
+		Status:  core.StatusOK,
+		Primary: "state",
+		Title:   "vivo X80",
+		Readings: []core.Reading{
+			{ID: "state", Text: "播放中", Severity: core.SeverityOK, Detail: "vivo X80"},
+		},
+		AudioDevices: []core.AudioDevice{{ID: "1", Name: "vivo X80", Connected: true}},
+	})
+	if !on || !strings.Contains(tip, "播放中") || !strings.Contains(tip, "vivo X80") {
+		t.Errorf("playing state = (%v, %q), want active with device name", on, tip)
+	}
+
+	on, tip = phoneAudioButtonState(core.Snapshot{
+		Status:  core.StatusOK,
+		Primary: "state",
+		Readings: []core.Reading{
+			{ID: "state", Text: "就绪", Severity: core.SeverityNone, Detail: "vivo X80"},
+		},
+		AudioDevices: []core.AudioDevice{{ID: "1", Name: "vivo X80"}},
+	})
+	if on || !strings.Contains(tip, "就绪") || !strings.Contains(tip, "vivo X80") {
+		t.Errorf("ready state = (%v, %q), want inactive with ready tooltip", on, tip)
+	}
+
+	on, tip = phoneAudioButtonState(core.Snapshot{
+		Status:  core.StatusOK,
+		Primary: "state",
+		Readings: []core.Reading{
+			{ID: "state", Text: "未配对", Severity: core.SeverityNone},
+		},
+	})
+	if on || !strings.Contains(tip, "未发现已配对手机") {
+		t.Errorf("unpaired state = (%v, %q), want inactive with pairing hint", on, tip)
 	}
 }
