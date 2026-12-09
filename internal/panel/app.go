@@ -48,6 +48,11 @@ type App struct {
 	OnAcrylic       func(bool)
 	acrylicDirty    bool
 
+	// PerPixelAlpha reports that the host window composites premultiplied
+	// per-pixel alpha directly (DirectComposition on Windows 11 22H2+), so
+	// Opacity fades only background surfaces while text and icons stay opaque.
+	PerPixelAlpha bool
+
 	// KeepAwake is whether the panel is holding the screen on, and
 	// OnKeepAwake asks the machine for that. The app owns the request — a
 	// hold belongs to a thread, and this one is the app's, not the panel's —

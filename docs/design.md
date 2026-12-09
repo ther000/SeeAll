@@ -258,8 +258,7 @@ Height = round(1110 / scale)
 - **先有窗口还是先有值**：面板在读配置文件之前就建好了，所以读完之后调一次
   `SyncOpacity`，把值推给窗口。忘了这一步的表现是「文件里写着 40%，启动却是全实心」。
 
-Windows 上 `SetOpacity` 走 `WS_EX_LAYERED` + `SetLayeredWindowAttributes`：整个窗口
-（包括 GPU 画的那层）一起变淡，鼠标照常能点。
+Windows 11 22H2+（build 22621+）上窗口通过 `WS_EX_NOREDIRECTIONBITMAP` + DirectComposition 逐像素预乘 Alpha 合成，所以窗口级不透明度恒为 `1.0`，「不透明度」只缩放画布渐变与卡片表面底色的 Alpha，文字、图标、波形与进度条始终保持 100% 不透明清晰锐利（主面板、详情页、设置页、迷你悬浮条与托盘浮层菜单一致生效）；Win10 等不支持逐像素合成的环境自动回退到 `WS_EX_LAYERED` + `SetLayeredWindowAttributes` 整窗透明。
 
 面板里没有状态栏：日志和退出留在托盘右键菜单，面板只负责看。
 

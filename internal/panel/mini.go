@@ -46,7 +46,7 @@ func (a *App) miniBar(c *ui.Context, d dash, instances []*app.Instance) {
 
 	bgTop, bgBot := d.canvasTop, d.canvasBot
 	rim := d.glassBorder
-	if !d.vibrancy {
+	if !d.transparentBg {
 		rim = d.hairline
 	}
 

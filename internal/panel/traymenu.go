@@ -85,7 +85,10 @@ func (a *App) TrayMenuContent(act TrayMenuActions) mygo.Content {
 // TrayMenuView renders the Acrylic glass tray right-click flyout sharing the
 // dashboard's light/dark palette and translucency controls.
 func (a *App) TrayMenuView(c *ui.Context, act TrayMenuActions) {
-	d := dashForBackdrop(c, a.effectiveDark(c), a.Acrylic, a.AcrylicStrength)
+	d := dashForSurface(c, a.effectiveDark(c), a.Acrylic, a.AcrylicStrength, a.Opacity, a.PerPixelAlpha)
+	if d.transparentBg {
+		c.Root().Background(ui.Transparent)
+	}
 	instances := a.sorted(a.Host.Instances())
 	machine, devices := dashSplit(instances)
 	var snap core.Snapshot

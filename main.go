@@ -167,13 +167,20 @@ func main() {
 	s.host.AdoptLegacySettings()
 	s.host.Logf = func(format string, args ...any) { log.Printf(format, args...) }
 	s.panel = panel.New(s.host)
+	s.panel.PerPixelAlpha = supportsPerPixelAlpha()
 	s.panel.Select = func(string) { s.refresh() }
-	// The slider fades the window as it is dragged; the value is already on
-	// its way to the settings file from the panel.
+	// On Windows 11 22H2+ (DirectComposition per-pixel alpha), keep the window
+	// itself at full opacity and only repaint the background surfaces so text
+	// and icons stay 100% sharp; older OSes fall back to window-level opacity.
 	s.panel.OnOpacity = func(v float64) {
-		if s.win != nil {
-			s.win.SetOpacity(v)
+		if s.win == nil {
+			return
 		}
+		if s.panel.PerPixelAlpha {
+			s.win.Invalidate()
+			return
+		}
+		s.win.SetOpacity(v)
 	}
 	s.panel.OnAcrylic = func(on bool) {
 		if s.win == nil {
@@ -465,9 +472,13 @@ func (s *state) createWindow() {
 	s.metrics = m
 	s.panel.SetSize(s.metrics)
 
+	winOpacity := 1.0
+	if !s.panel.PerPixelAlpha {
+		winOpacity = s.panel.Opacity
+	}
 	s.win = mygo.NewWindow(mygo.WindowOptions{
 		Title:             "SeeAll",
-		Opacity:           s.panel.Opacity,
+		Opacity:           winOpacity,
 		Width:             s.metrics.Width,
 		Height:            s.metrics.Height,
 		X:                 x,
@@ -485,7 +496,9 @@ func (s *state) createWindow() {
 		SkipTaskbar:       true,
 		Content:           panel.Content(s.panel),
 	})
-	s.win.SetOpacity(s.panel.Opacity)
+	if !s.panel.PerPixelAlpha {
+		s.win.SetOpacity(s.panel.Opacity)
+	}
 	if !s.panel.Acrylic {
 		s.win.SetVibrancy(mygo.VibrancyNone)
 	}

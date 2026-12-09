@@ -67,6 +67,7 @@ type dash struct {
 	*ui.Theme
 
 	vibrancy             bool
+	transparentBg        bool
 	canvasTop, canvasBot ui.Color
 	glassBorder          ui.Color
 	card, cardHover      ui.Color
@@ -115,12 +116,34 @@ func dashForMode(c *ui.Context, dark bool) dash {
 }
 
 // dashForBackdrop installs the active light or dark glass theme onto the MyGo
-// UI context. When Windows 11 Acrylic vibrancy is active and enabled, surfaces
-// turn translucent with tint density scaled by strength (0 = clearest glass,
-// 1 = heaviest frost); otherwise opaque cool-tinted fallbacks take over.
+// UI context at full background opacity.
 func dashForBackdrop(c *ui.Context, dark, acrylic bool, strength float64) dash {
+	return dashForSurface(c, dark, acrylic, strength, 1, false)
+}
+
+// dashForSurface installs the active light or dark glass theme onto the MyGo
+// UI context. When Windows 11 Acrylic vibrancy is active and enabled, surfaces
+// turn translucent with tint density scaled by strength and opacity; when
+// per-pixel window compositing is available without Acrylic, opacity fades
+// only background and card surfaces while foreground text, icons, and charts
+// stay 100% opaque.
+func dashForSurface(c *ui.Context, dark, acrylic bool, strength, opacity float64, perPixel bool) dash {
 	vib := c.Vibrancy() && acrylic
 	s := float32(clamp01(strength))
+	op := float32(clamp01(opacity))
+	if op <= 0 {
+		op = 1
+	}
+	transparentBg := vib || (perPixel && op < 0.999)
+	// Map Opacity [MinPanelOpacity, 1] onto a wider tint multiplier when
+	// Acrylic is on so dragging the opacity slider visibly clears the tint
+	// layer without dimming foreground text or icons.
+	acrylicScale := float32(1)
+	if op < 0.999 {
+		t := clamp01((float64(op) - app.MinPanelOpacity) / (1 - app.MinPanelOpacity))
+		acrylicScale = float32(0.06 + 0.94*t)
+	}
+
 	base := *c.Theme()
 	base.Dark = dark
 	base.Radius = controlRadius
@@ -152,52 +175,61 @@ func dashForBackdrop(c *ui.Context, dark, acrylic bool, strength float64) dash {
 		cTop, cBot := ui.Hex("#20293b"), ui.Hex("#141a26")
 		cardBg, cardHov := ui.RGBA(255, 255, 255, 0.075), ui.RGBA(255, 255, 255, 0.12)
 		rowHov := ui.RGBA(255, 255, 255, 0.095)
-		if vib {
+		switch {
+		case vib:
 			// System Acrylic supplies the blurred dark backdrop; strength scales
-			// our cool slate frost from 0 (0.06/0.04, ultra clear) to 1 (0.56/0.52).
-			cTop = ui.RGBA(54, 70, 98, 0.06+0.50*s)
-			cBot = ui.RGBA(24, 34, 52, 0.04+0.48*s)
-			cardBg = ui.RGBA(255, 255, 255, 0.055+0.03*s)
-			cardHov = ui.RGBA(255, 255, 255, 0.10+0.03*s)
-			rowHov = ui.RGBA(255, 255, 255, 0.09+0.03*s)
+			// our cool slate frost from 0 (0.06/0.04, ultra clear) to 1 (0.56/0.52),
+			// and opacity further scales only the background tint & card surfaces.
+			cTop = ui.RGBA(54, 70, 98, (0.06+0.50*s)*acrylicScale)
+			cBot = ui.RGBA(24, 34, 52, (0.04+0.48*s)*acrylicScale)
+			cardBg = ui.RGBA(255, 255, 255, (0.055+0.03*s)*acrylicScale)
+			cardHov = ui.RGBA(255, 255, 255, (0.10+0.03*s)*acrylicScale)
+			rowHov = ui.RGBA(255, 255, 255, (0.09+0.03*s)*acrylicScale)
+		case transparentBg:
+			cTop = ui.RGBA(32, 41, 59, op)
+			cBot = ui.RGBA(20, 26, 38, op)
+			cardBg = ui.RGBA(255, 255, 255, 0.04+0.035*op)
+			cardHov = ui.RGBA(255, 255, 255, 0.08+0.04*op)
+			rowHov = ui.RGBA(255, 255, 255, 0.065+0.03*op)
 		}
 
 		return dash{
-			Theme:       &base,
-			vibrancy:    vib,
-			canvasTop:   cTop,
-			canvasBot:   cBot,
-			glassBorder: ui.RGBA(255, 255, 255, 0.18),
-			card:        cardBg,
-			cardHover:   cardHov,
-			cardBorder:  ui.RGBA(255, 255, 255, 0.11),
-			well:        ui.RGBA(255, 255, 255, 0.06),
-			wellHover:   ui.RGBA(255, 255, 255, 0.12),
-			pill:        ui.RGBA(255, 255, 255, 0.10),
-			pillHover:   ui.RGBA(255, 255, 255, 0.16),
-			hairline:    ui.RGBA(255, 255, 255, 0.10),
-			shadow:      ui.RGBA(0, 0, 0, 0.22),
-			thumbBg:     ui.Hex("#39465e"),
-			thumbShadow: ui.RGBA(0, 0, 0, 0.30),
-			rowHover:    rowHov,
-			badgeText:   ui.RGBA(220, 232, 250, 0.62),
-			pillText:    ui.RGBA(240, 245, 255, 0.78),
-			secondary:   ui.RGBA(240, 245, 255, 0.80),
-			muted:       ui.RGBA(220, 232, 250, 0.62),
-			mint:        ui.Hex("#38e2ac"),
-			mintText:    ui.Hex("#38e2ac"),
-			teal:        ui.Hex("#82c8ff"),
-			amber:       ui.Hex("#ffb429"),
-			gold:        ui.Hex("#ffd166"),
-			blue:        ui.Hex("#82c8ff"),
-			track:       ui.RGBA(255, 255, 255, 0.15),
-			waveCol:     ui.Hex("#82c8ff"),
-			wavePeak:    ui.Hex("#d6eeff"),
-			waveBase:    ui.RGBA(166, 214, 255, 0.28),
-			waveMid:     ui.RGBA(255, 255, 255, 0.14),
-			meterFill:   ui.Hex("#8ac8ff"),
-			tickCut:     ui.RGBA(24, 30, 42, 0.74),
-			procBar:     ui.RGBA(110, 192, 255, 0.17),
+			Theme:         &base,
+			vibrancy:      vib,
+			transparentBg: transparentBg,
+			canvasTop:     cTop,
+			canvasBot:     cBot,
+			glassBorder:   ui.RGBA(255, 255, 255, 0.18),
+			card:          cardBg,
+			cardHover:     cardHov,
+			cardBorder:    ui.RGBA(255, 255, 255, 0.11),
+			well:          ui.RGBA(255, 255, 255, 0.06),
+			wellHover:     ui.RGBA(255, 255, 255, 0.12),
+			pill:          ui.RGBA(255, 255, 255, 0.10),
+			pillHover:     ui.RGBA(255, 255, 255, 0.16),
+			hairline:      ui.RGBA(255, 255, 255, 0.10),
+			shadow:        ui.RGBA(0, 0, 0, 0.22),
+			thumbBg:       ui.Hex("#39465e"),
+			thumbShadow:   ui.RGBA(0, 0, 0, 0.30),
+			rowHover:      rowHov,
+			badgeText:     ui.RGBA(220, 232, 250, 0.62),
+			pillText:      ui.RGBA(240, 245, 255, 0.78),
+			secondary:     ui.RGBA(240, 245, 255, 0.80),
+			muted:         ui.RGBA(220, 232, 250, 0.62),
+			mint:          ui.Hex("#38e2ac"),
+			mintText:      ui.Hex("#38e2ac"),
+			teal:          ui.Hex("#82c8ff"),
+			amber:         ui.Hex("#ffb429"),
+			gold:          ui.Hex("#ffd166"),
+			blue:          ui.Hex("#82c8ff"),
+			track:         ui.RGBA(255, 255, 255, 0.15),
+			waveCol:       ui.Hex("#82c8ff"),
+			wavePeak:      ui.Hex("#d6eeff"),
+			waveBase:      ui.RGBA(166, 214, 255, 0.28),
+			waveMid:       ui.RGBA(255, 255, 255, 0.14),
+			meterFill:     ui.Hex("#8ac8ff"),
+			tickCut:       ui.RGBA(24, 30, 42, 0.74),
+			procBar:       ui.RGBA(110, 192, 255, 0.17),
 		}
 	}
 
@@ -226,52 +258,61 @@ func dashForBackdrop(c *ui.Context, dark, acrylic bool, strength float64) dash {
 	cTop, cBot := ui.Hex("#f5f7fb"), ui.Hex("#eaf0f8")
 	cardBg, cardHov := ui.RGBA(255, 255, 255, 0.76), ui.RGBA(255, 255, 255, 0.92)
 	rowHov := ui.RGBA(255, 255, 255, 0.72)
-	if vib {
+	switch {
+	case vib:
 		// Let Windows 11 native Acrylic show through; strength scales the frosted
-		// white sheen from 0 (0.04/0.02, clearest glass) to 1 (0.60/0.54, thick frost).
-		cTop = ui.RGBA(255, 255, 255, 0.04+0.56*s)
-		cBot = ui.RGBA(244, 248, 255, 0.02+0.52*s)
-		cardBg = ui.RGBA(255, 255, 255, 0.22+0.36*s)
-		cardHov = ui.RGBA(255, 255, 255, 0.36+0.32*s)
-		rowHov = ui.RGBA(255, 255, 255, 0.30+0.26*s)
+		// white sheen from 0 (0.04/0.02, clearest glass) to 1 (0.60/0.54, thick frost),
+		// and opacity further scales only the background sheen & card surfaces.
+		cTop = ui.RGBA(255, 255, 255, (0.04+0.56*s)*acrylicScale)
+		cBot = ui.RGBA(244, 248, 255, (0.02+0.52*s)*acrylicScale)
+		cardBg = ui.RGBA(255, 255, 255, (0.22+0.36*s)*acrylicScale)
+		cardHov = ui.RGBA(255, 255, 255, (0.36+0.32*s)*acrylicScale)
+		rowHov = ui.RGBA(255, 255, 255, (0.30+0.26*s)*acrylicScale)
+	case transparentBg:
+		cTop = ui.RGBA(245, 247, 251, op)
+		cBot = ui.RGBA(234, 240, 248, op)
+		cardBg = ui.RGBA(255, 255, 255, 0.76*op)
+		cardHov = ui.RGBA(255, 255, 255, 0.92*op)
+		rowHov = ui.RGBA(255, 255, 255, 0.72*op)
 	}
 
 	return dash{
-		Theme:       &base,
-		vibrancy:    vib,
-		canvasTop:   cTop,
-		canvasBot:   cBot,
-		glassBorder: ui.RGBA(255, 255, 255, 0.72),
-		card:        cardBg,
-		cardHover:   cardHov,
-		cardBorder:  ui.RGBA(18, 21, 27, 0.06),
-		well:        ui.RGBA(18, 21, 27, 0.05),
-		wellHover:   ui.RGBA(18, 21, 27, 0.09),
-		pill:        ui.RGBA(18, 21, 27, 0.065),
-		pillHover:   ui.RGBA(18, 21, 27, 0.115),
-		hairline:    ui.RGBA(18, 21, 27, 0.09),
-		shadow:      ui.RGBA(14, 24, 44, 0.045),
-		thumbBg:     ui.Hex("#ffffff"),
-		thumbShadow: ui.RGBA(0, 0, 0, 0.11),
-		rowHover:    rowHov,
-		badgeText:   ui.RGBA(18, 21, 27, 0.56),
-		pillText:    ui.RGBA(18, 21, 27, 0.68),
-		secondary:   ui.RGBA(18, 21, 27, 0.70),
-		muted:       ui.RGBA(18, 21, 27, 0.56),
-		mint:        ui.Hex("#12a678"),
-		mintText:    ui.Hex("#0e8761"),
-		teal:        ui.Hex("#0f6cbd"),
-		amber:       ui.Hex("#d97b00"),
-		gold:        ui.Hex("#e09100"),
-		blue:        ui.Hex("#0f6cbd"),
-		track:       ui.RGBA(18, 21, 27, 0.10),
-		waveCol:     ui.Hex("#12151b"),
-		wavePeak:    ui.Hex("#12151b"),
-		waveBase:    ui.RGBA(18, 21, 27, 0.16),
-		waveMid:     ui.RGBA(18, 21, 27, 0.11),
-		meterFill:   ui.RGBA(18, 21, 27, 0.58),
-		tickCut:     ui.RGBA(255, 255, 255, 0.80),
-		procBar:     ui.RGBA(15, 108, 189, 0.095),
+		Theme:         &base,
+		vibrancy:      vib,
+		transparentBg: transparentBg,
+		canvasTop:     cTop,
+		canvasBot:     cBot,
+		glassBorder:   ui.RGBA(255, 255, 255, 0.72),
+		card:          cardBg,
+		cardHover:     cardHov,
+		cardBorder:    ui.RGBA(18, 21, 27, 0.06),
+		well:          ui.RGBA(18, 21, 27, 0.05),
+		wellHover:     ui.RGBA(18, 21, 27, 0.09),
+		pill:          ui.RGBA(18, 21, 27, 0.065),
+		pillHover:     ui.RGBA(18, 21, 27, 0.115),
+		hairline:      ui.RGBA(18, 21, 27, 0.09),
+		shadow:        ui.RGBA(14, 24, 44, 0.045),
+		thumbBg:       ui.Hex("#ffffff"),
+		thumbShadow:   ui.RGBA(0, 0, 0, 0.11),
+		rowHover:      rowHov,
+		badgeText:     ui.RGBA(18, 21, 27, 0.56),
+		pillText:      ui.RGBA(18, 21, 27, 0.68),
+		secondary:     ui.RGBA(18, 21, 27, 0.70),
+		muted:         ui.RGBA(18, 21, 27, 0.56),
+		mint:          ui.Hex("#12a678"),
+		mintText:      ui.Hex("#0e8761"),
+		teal:          ui.Hex("#0f6cbd"),
+		amber:         ui.Hex("#d97b00"),
+		gold:          ui.Hex("#e09100"),
+		blue:          ui.Hex("#0f6cbd"),
+		track:         ui.RGBA(18, 21, 27, 0.10),
+		waveCol:       ui.Hex("#12151b"),
+		wavePeak:      ui.Hex("#12151b"),
+		waveBase:      ui.RGBA(18, 21, 27, 0.16),
+		waveMid:       ui.RGBA(18, 21, 27, 0.11),
+		meterFill:     ui.RGBA(18, 21, 27, 0.58),
+		tickCut:       ui.RGBA(255, 255, 255, 0.80),
+		procBar:       ui.RGBA(15, 108, 189, 0.095),
 	}
 }
 
@@ -305,8 +346,8 @@ func dashSurface(c *ui.Context, d dash) ui.Element {
 }
 
 func (a *App) dashboard(c *ui.Context) {
-	d := dashForBackdrop(c, a.effectiveDark(c), a.Acrylic, a.AcrylicStrength)
-	if d.vibrancy {
+	d := dashForSurface(c, a.effectiveDark(c), a.Acrylic, a.AcrylicStrength, a.Opacity, a.PerPixelAlpha)
+	if d.transparentBg {
 		c.Root().Background(ui.Transparent)
 	}
 	instances := a.sorted(a.Host.Instances())
@@ -316,7 +357,7 @@ func (a *App) dashboard(c *ui.Context) {
 	}
 
 	root := ui.Column(c).Fill().Gradient(d.canvasTop, d.canvasBot, 165)
-	if d.vibrancy {
+	if d.transparentBg {
 		root.Border(1, d.glassBorder)
 	}
 	root.Children(func() {
