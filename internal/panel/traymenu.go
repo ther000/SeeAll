@@ -371,7 +371,7 @@ func trayDeviceGrid(c *ui.Context, d dash, devices []*app.Instance, onOpen func(
 					}
 					btn.Children(func() {
 						ui.Row(c).Fill().AlignItems(ui.Center).Gap(5).Children(func() {
-							ui.Icon(c, trayDeviceIcon(in.ID)).FontSize(12).TextColor(d.secondary)
+							ui.Icon(c, trayDeviceIcon(in.ID, snap)).FontSize(12).TextColor(d.secondary)
 							ui.Text(c, in.Name).FontSize(11.5).FontWeight(500).TextColor(d.Text).
 								Grow(1).Shrink(1).Basis(0).MaxLines(1)
 							ui.Text(c, val).FontSize(11.5).FontWeight(600).FontFeatures("tnum").
@@ -387,11 +387,14 @@ func trayDeviceGrid(c *ui.Context, d dash, devices []*app.Instance, onOpen func(
 	})
 }
 
-func trayDeviceIcon(id string) *ui.SVG {
+func trayDeviceIcon(id string, snap core.Snapshot) *ui.SVG {
 	switch id {
 	case "mouse":
 		return iconMouse
 	case "bluetooth":
+		if len(snap.Peripherals) > 0 && snap.Peripherals[0].Kind == "headphones" {
+			return iconHeadphones
+		}
 		return iconBluetooth
 	case "gamepad":
 		return iconGamepad

@@ -30,6 +30,8 @@ func fixture(t *testing.T) (*app.Host, *App) {
 			{ID: "dpi", Label: "DPI", Value: 1200, Severity: core.SeverityNone},
 		},
 	})
+	h.Inject("bluetooth", core.Snapshot{Status: core.StatusOffline, Primary: "battery"})
+	h.Inject("gamepad", core.Snapshot{Status: core.StatusOffline, Primary: "battery"})
 	h.Inject("system", core.Snapshot{
 		Status: core.StatusOK, Title: "DESKTOP-4K1", Subtitle: "Windows 11 26H2",
 		Primary: "cpu", Health: 90, HealthNote: "很好",

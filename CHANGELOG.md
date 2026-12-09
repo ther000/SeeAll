@@ -7,6 +7,7 @@
 
 ### 新增
 
+- **经典蓝牙耳机电量完整支持与专属耳机图标**（`internal/plugins/bluetooth`、`internal/core`、`internal/panel`）：扫描扩展至 `BTHENUM` / `BTHHFENUM` / `BTHLE` / `BTHLEDEVICE` 并按 `ContainerId` 关联主设备连接态，解决 Windows 经典蓝牙耳机将 `DEVPKEY_Bluetooth_Battery` 挂在 `IsConnected=false` 的 HFP Hands-Free AG 子节点导致电量被过滤的问题，同时严格过滤已断开耳机的残留缓存电量；自动按蓝牙音频 Profile UUID（HFP / A2DP / HSP）识别蓝牙耳机、清洗中英文 Profile 后缀（含中文「Avrcp 传输 / 立体声 / 免提」），并在主面板「设备电量」卡片、详情页与托盘浮层展示专属耳机图标与「蓝牙耳机」标识（已在本机 OPPO Enco Air2 Pro 真机验证）。
 - **手机蓝牙音频接收插件（Windows A2DP Sink）**（`internal/plugins/phoneaudio`、`internal/panel/dashboard.go`、`internal/panel/traymenu.go`、`internal/panel/detail_dev.go`）：纯 Go 无 cgo 调用 WinRT `Windows.Media.Audio.AudioPlaybackConnection` 与 `DeviceInformation`，将电脑变为蓝牙音箱，直接播放已配对 Android / iPhone 手机的系统声音（手机端免装 App）；默认关闭并自动隐藏，启用后以主面板顶部工具栏 26×26 快捷图标按钮呈现（不占两列指标卡片空间，播放/连接时高亮、悬停展示设备状态），点击进入详情页支持选择已配对设备一键连接/断开、无设备时一键打开 Windows 蓝牙设置及按设备名关键字自动连接。
 - **网络详情页入站远程会话监控（SSH / RDP / usbipd）**（`internal/plugins/system/net_diag_windows.go`、`internal/panel/detail.go`）：打开网络详情页按需通过 `GetExtendedTcpTable`（`ESTABLISHED`）、`wtsapi32.dll` 活跃 RDP 会话与 `usbipd list` 检测本机入站 SSH/RDP/usbipd 接入及共享穿透中的 USB 设备，面板关闭时零后台开销，有活跃接入时高亮展示并支持点击复制来源 IP。
 - **NVMe 硬盘健康寿命（SMART）**（`internal/plugins/system`、`internal/panel/detail.go`）：复用 `IOCTL_STORAGE_QUERY_PROPERTY` 免驱动读取 NVMe Health Info Log（Log Page `0x02`），按物理盘去重缓存并在磁盘详情页展示每块盘的剩余健康度、累计写入量（TBW）、通电小时数与硬件告警态（拿不到或非 NVMe 静默省略）。

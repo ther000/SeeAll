@@ -17,6 +17,7 @@ var (
 
 	procSetupDiGetClassDevsW        = setupapi.NewProc("SetupDiGetClassDevsW")
 	procSetupDiEnumDeviceInfo       = setupapi.NewProc("SetupDiEnumDeviceInfo")
+	procSetupDiGetDeviceInstanceIdW = setupapi.NewProc("SetupDiGetDeviceInstanceIdW")
 	procSetupDiGetDevicePropertyW   = setupapi.NewProc("SetupDiGetDevicePropertyW")
 	procSetupDiDestroyDeviceInfoLst = setupapi.NewProc("SetupDiDestroyDeviceInfoList")
 )
@@ -80,12 +81,12 @@ var (
 )
 
 // bluetoothEnumerators restricts SetupDi enumeration to Windows Bluetooth PnP
-// stacks (Classic HFP + BLE GATT) instead of walking all 200+ unrelated PCI,
-// ACPI, storage, and USB devices on every poll.
-var bluetoothEnumerators = []string{"BTHENUM", "BTHLE", "BTHLEDEVICE"}
+// stacks (Classic HFP/A2DP + Hands-Free Audio + BLE GATT) instead of walking
+// all 200+ unrelated PCI, ACPI, storage, and USB devices on every poll.
+var bluetoothEnumerators = []string{"BTHENUM", "BTHHFENUM", "BTHLE", "BTHLEDEVICE"}
 
 func scanDevices() ([]Device, error) {
-	var out []Device
+	var nodes []pnpNode
 	var lastErr error
 	succeeded := false
 	for _, enumName := range bluetoothEnumerators {
@@ -111,26 +112,52 @@ func scanDevices() ([]Device, error) {
 			if ok == 0 {
 				break
 			}
+			cid := readGUIDProp(h, &info, &keyContainerID)
 			bat, hasBat := readBatteryProp(h, &info)
-			if !hasBat {
+			connected, connKnown := readBoolProp(h, &info, &keyIsConnected)
+			if !hasBat && cid == "" {
 				continue
 			}
-			if connected, known := readBoolProp(h, &info, &keyIsConnected); known && !connected {
-				continue
+			instID := readInstanceID(h, &info)
+			name := ""
+			if hasBat || isPrimaryBluetoothNode(instID) || !isHeadsetNode(instID, "") {
+				name = readStringProp(h, &info, &keyFriendlyName)
+				if name == "" {
+					name = readStringProp(h, &info, &keyDeviceDesc)
+				}
 			}
-			name := readStringProp(h, &info, &keyFriendlyName)
-			if name == "" {
-				name = readStringProp(h, &info, &keyDeviceDesc)
-			}
-			id := readGUIDProp(h, &info, &keyContainerID)
-			out = append(out, Device{ID: id, Name: name, Battery: bat})
+			nodes = append(nodes, pnpNode{
+				InstanceID:     instID,
+				ContainerID:    cid,
+				Name:           name,
+				Battery:        bat,
+				HasBattery:     hasBat,
+				Connected:      connected,
+				ConnectedKnown: connKnown,
+			})
 		}
 		procSetupDiDestroyDeviceInfoLst.Call(h)
 	}
 	if !succeeded && lastErr != nil {
 		return nil, lastErr
 	}
-	return out, nil
+	return resolveNodes(nodes), nil
+}
+
+func readInstanceID(h uintptr, info *spDevinfoData) string {
+	var buf [256]uint16
+	var req uint32
+	ok, _, _ := procSetupDiGetDeviceInstanceIdW.Call(
+		h,
+		uintptr(unsafe.Pointer(info)),
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(len(buf)),
+		uintptr(unsafe.Pointer(&req)),
+	)
+	if ok == 0 {
+		return ""
+	}
+	return syscall.UTF16ToString(buf[:])
 }
 
 func readBatteryProp(h uintptr, info *spDevinfoData) (int, bool) {

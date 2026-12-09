@@ -176,9 +176,13 @@ func collectPowerEntries(snap core.Snapshot, devices []*app.Instance) []powerEnt
 				if line != "" {
 					tip += " · " + line
 				}
+				devIcon := icon
+				if p.Kind != "" {
+					devIcon = iconFor(p.Kind)
+				}
 				out = append(out, powerEntry{
 					name:       name,
-					icon:       icon,
+					icon:       devIcon,
 					percent:    pct,
 					severity:   sev,
 					badge:      link,

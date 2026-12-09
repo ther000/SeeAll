@@ -36,6 +36,7 @@ func dashFixture(t *testing.T) (*app.Host, *App) {
 		},
 	})
 	h.Inject("bluetooth", core.Snapshot{Status: core.StatusOffline, Primary: "battery"})
+	h.Inject("gamepad", core.Snapshot{Status: core.StatusOffline, Primary: "battery"})
 	h.Inject("system", core.Snapshot{
 		Status: core.StatusOK, Title: "DESKTOP-4K1", Subtitle: "Windows 11 26H2", Primary: "cpu",
 		Health: 90, HealthNote: "很好",
@@ -1043,7 +1044,7 @@ func TestUnifiedPowerCardMergesAllDevicesAndOpensDetail(t *testing.T) {
 			{ID: "link", Label: "连接", Text: "蓝牙 · 2 台", Severity: core.SeverityOK},
 		},
 		Peripherals: []core.Peripheral{
-			{Name: "AirPods Pro", Battery: 40, Link: "蓝牙"},
+			{Name: "AirPods Pro", Battery: 40, Link: "蓝牙耳机", Kind: "headphones"},
 			{Name: "MX Master 3S", Battery: 85, Link: "蓝牙"},
 		},
 	})

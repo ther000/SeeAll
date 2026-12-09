@@ -9,6 +9,7 @@ const (
 	logoSVG    = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3.2M12 18.3v3.2M2.5 12h3.2M18.3 12h3.2"/><path d="M5.2 5.2l2.3 2.3M16.5 16.5l2.3 2.3M18.8 5.2l-2.3 2.3M7.5 16.5l-2.3 2.3"/></svg>`
 	mouseSVG     = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="6"/><path d="M12 2v6"/></svg>`
 	bluetoothSVG  = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/></svg>`
+	headphonesSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="13.5" width="4" height="6.5" rx="2"/><rect x="17" y="13.5" width="4" height="6.5" rx="2"/></svg>`
 	gamepadSVG    = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6.5" width="19" height="11" rx="4.5"/><path d="M7.5 10v4M5.5 12h4"/><circle cx="15.5" cy="11" r="0.9" fill="currentColor"/><circle cx="17.8" cy="13" r="0.9" fill="currentColor"/></svg>`
 	phoneAudioSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2.5" width="11" height="19" rx="2.4"/><path d="M8.5 18h2"/><path d="M18.2 8.8a4.6 4.6 0 0 1 0 6.4"/><path d="M20.6 6.4a8 8 0 0 1 0 11.2"/></svg>`
 	serviceSVG   = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><circle cx="7" cy="7" r="1" fill="currentColor"/><circle cx="7" cy="17" r="1" fill="currentColor"/></svg>`
@@ -71,6 +72,7 @@ var (
 	iconLogo    = ui.MustParseSVG([]byte(logoSVG))
 	iconMouse     = ui.MustParseSVG([]byte(mouseSVG))
 	iconBluetooth  = ui.MustParseSVG([]byte(bluetoothSVG))
+	iconHeadphones = ui.MustParseSVG([]byte(headphonesSVG))
 	iconGamepad    = ui.MustParseSVG([]byte(gamepadSVG))
 	iconPhoneAudio = ui.MustParseSVG([]byte(phoneAudioSVG))
 	iconService   = ui.MustParseSVG([]byte(serviceSVG))
@@ -138,6 +140,8 @@ func iconFor(name string) *ui.SVG {
 		return iconMouse
 	case "bluetooth":
 		return iconBluetooth
+	case "headphones":
+		return iconHeadphones
 	case "gamepad":
 		return iconGamepad
 	case "phoneaudio":

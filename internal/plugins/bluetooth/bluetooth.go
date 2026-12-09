@@ -26,6 +26,138 @@ type Device struct {
 	ID      string
 	Name    string
 	Battery int
+	Kind    string // "headphones" for Bluetooth headsets/earbuds, "" otherwise
+}
+
+// pnpNode is one raw Bluetooth PnP node enumerated from the OS stack before
+// container-level connection correlation and deduplication.
+type pnpNode struct {
+	InstanceID     string
+	ContainerID    string
+	Name           string
+	Battery        int
+	HasBattery     bool
+	Connected      bool
+	ConnectedKnown bool
+}
+
+// resolveNodes correlates Bluetooth PnP nodes by ContainerID so Classic
+// Bluetooth headsets (HFP) work reliably on Windows: Windows attaches
+// DEVPKEY_Bluetooth_Battery to the HFP Hands-Free AG child node (whose own
+// DEVPKEY_Device_IsConnected is often false) while marking the sibling primary
+// BTHENUM\DEV_* node in the same ContainerID as connected.
+func resolveNodes(nodes []pnpNode) []Device {
+	connectedByContainer := make(map[string]bool)
+	connKnownByContainer := make(map[string]bool)
+	primaryNameByContainer := make(map[string]string)
+	headsetByContainer := make(map[string]bool)
+
+	for _, n := range nodes {
+		cid := strings.ToLower(strings.TrimSpace(n.ContainerID))
+		if cid == "" {
+			continue
+		}
+		if n.ConnectedKnown {
+			connKnownByContainer[cid] = true
+			if n.Connected {
+				connectedByContainer[cid] = true
+			}
+		}
+		if isPrimaryBluetoothNode(n.InstanceID) {
+			if name := cleanDeviceName(n.Name); name != "" {
+				primaryNameByContainer[cid] = name
+			}
+		}
+		if isHeadsetNode(n.InstanceID, n.Name) {
+			headsetByContainer[cid] = true
+		}
+	}
+
+	var out []Device
+	for _, n := range nodes {
+		if !n.HasBattery {
+			continue
+		}
+		cid := strings.ToLower(strings.TrimSpace(n.ContainerID))
+		if !isNodeConnected(n, cid, connectedByContainer, connKnownByContainer) {
+			continue
+		}
+		name := cleanDeviceName(n.Name)
+		if cid != "" {
+			if primary := primaryNameByContainer[cid]; primary != "" {
+				name = primary
+			}
+		}
+		kind := ""
+		if isHeadsetNode(n.InstanceID, n.Name) || (cid != "" && headsetByContainer[cid]) {
+			kind = "headphones"
+		}
+		out = append(out, Device{
+			ID:      cid,
+			Name:    name,
+			Battery: n.Battery,
+			Kind:    kind,
+		})
+	}
+	return out
+}
+
+func isNodeConnected(n pnpNode, cid string, connectedByContainer, connKnownByContainer map[string]bool) bool {
+	if n.ConnectedKnown && n.Connected {
+		return true
+	}
+	if cid != "" {
+		if connectedByContainer[cid] {
+			return true
+		}
+		if connKnownByContainer[cid] {
+			return false
+		}
+	}
+	if n.ConnectedKnown {
+		return n.Connected
+	}
+	return true
+}
+
+func isPrimaryBluetoothNode(instanceID string) bool {
+	upper := strings.ToUpper(strings.TrimSpace(instanceID))
+	return strings.HasPrefix(upper, `BTHENUM\DEV_`) || strings.HasPrefix(upper, `BTHLE\DEV_`)
+}
+
+// isHeadsetNode detects Bluetooth headsets/earbuds from standard Bluetooth
+// audio profile UUIDs (HFP 0x111E, A2DP Sink 0x110B, HSP 0x1108, BTHHFENUM)
+// with a conservative name fallback for synthetic/cross-platform inputs.
+func isHeadsetNode(instanceID, name string) bool {
+	upper := strings.ToUpper(instanceID)
+	for _, token := range []string{
+		"BTHHFENUM\\",
+		"{0000111E-", // Hands-Free Profile (HFP)
+		"{0000110B-", // Audio Sink (A2DP)
+		"{00001108-", // Headset Profile (HSP)
+	} {
+		if strings.Contains(upper, token) {
+			return true
+		}
+	}
+	return isHeadsetName(name)
+}
+
+func isHeadsetName(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	if lower == "" {
+		return false
+	}
+	for _, kw := range []string{
+		"hands-free", "headset", "headphone", "earbud", "earphone",
+		"airpods", "freebuds", "galaxy buds", "pixel buds", "enco", "buds",
+		"耳机", "免提",
+	} {
+		if strings.Contains(lower, kw) {
+			return true
+		}
+	}
+	return false
 }
 
 // Manifest describes the Bluetooth battery plugin to the host.
@@ -208,6 +340,9 @@ func snapshotFor(devices []Device, at time.Time) core.Snapshot {
 	sev := batterySeverity(lead.Battery)
 
 	linkText := "蓝牙"
+	if lead.Kind == "headphones" {
+		linkText = "蓝牙耳机"
+	}
 	var tooltip string
 	if len(ordered) > 1 {
 		linkText = fmt.Sprintf("蓝牙 · %d 台", len(ordered))
@@ -233,10 +368,15 @@ func snapshotFor(devices []Device, at time.Time) core.Snapshot {
 	}
 	peripherals := make([]core.Peripheral, 0, len(ordered))
 	for _, d := range ordered {
+		pLink := "蓝牙"
+		if d.Kind == "headphones" {
+			pLink = "蓝牙耳机"
+		}
 		peripherals = append(peripherals, core.Peripheral{
 			Name:    d.Name,
 			Battery: d.Battery,
-			Link:    "蓝牙",
+			Link:    pLink,
+			Kind:    d.Kind,
 		})
 	}
 	return core.Snapshot{
@@ -270,9 +410,25 @@ func dedupeAndSort(devices []Device) []Device {
 		if key == "" {
 			key = strings.ToLower(name)
 		}
-		cur := Device{ID: key, Name: name, Battery: bat}
-		if prev, exists := byKey[key]; !exists || len(cur.Name) < len(prev.Name) {
+		kind := d.Kind
+		if kind == "" && isHeadsetName(d.Name) {
+			kind = "headphones"
+		}
+		cur := Device{ID: key, Name: name, Battery: bat, Kind: kind}
+		if prev, exists := byKey[key]; !exists {
 			byKey[key] = cur
+		} else {
+			merged := prev
+			if len(cur.Name) < len(prev.Name) {
+				merged.Name = cur.Name
+			}
+			if cur.Battery < prev.Battery {
+				merged.Battery = cur.Battery
+			}
+			if merged.Kind == "" {
+				merged.Kind = cur.Kind
+			}
+			byKey[key] = merged
 		}
 	}
 	out := make([]Device, 0, len(byKey))
@@ -294,10 +450,18 @@ func cleanDeviceName(raw string) string {
 	name := strings.TrimSpace(raw)
 	for _, suffix := range []string{
 		" Hands-Free AG Audio",
+		" Hands-Free HF Audio",
+		" Hands-Free Audio",
 		" Hands-Free AG",
+		" Hands-Free HF",
 		" Hands-Free",
 		" Avrcp Transport",
+		" Avrcp 传输",
 		" Stereo",
+		" 立体声",
+		" 免提 AG 音频",
+		" 免提音频",
+		" 免提",
 	} {
 		if len(name) > len(suffix) && strings.HasSuffix(strings.ToLower(name), strings.ToLower(suffix)) {
 			name = strings.TrimSpace(name[:len(name)-len(suffix)])

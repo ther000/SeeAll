@@ -244,12 +244,16 @@ func miniDeviceMetric(d dash, devices []*app.Instance) (miniMetric, bool) {
 		if !ok {
 			continue
 		}
-		tip := in.Name + " " + miniPercent(r)
+		label := in.Name
+		if in.PluginID == "bluetooth" && len(snap.Peripherals) > 0 && snap.Peripherals[0].Kind == "headphones" {
+			label = "耳机"
+		}
+		tip := label + " " + miniPercent(r)
 		if snap.Title != "" {
 			tip = snap.Title + " · " + miniPercent(r)
 		}
 		return miniMetric{
-			label:    in.Name,
+			label:    label,
 			value:    miniPercent(r),
 			tooltip:  tip,
 			valColor: miniValueColor(d, r.Severity),

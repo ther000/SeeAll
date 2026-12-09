@@ -75,6 +75,7 @@ type Peripheral struct {
 	Battery int
 	Link    string
 	Detail  string
+	Kind    string // optional device category such as "headphones"
 }
 
 // NetProbe is one latency probe result shown on the network detail page.

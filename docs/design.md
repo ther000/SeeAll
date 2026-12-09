@@ -350,6 +350,7 @@ Windows 11 22H2+（build 22621+）上窗口通过 `WS_EX_NOREDIRECTIONBITMAP` + 
 - 渲染与后台低耗：主程序默认设置 `MYGO_GPU=0`（可由环境变量覆盖）走软件光栅化，避免把 GPU 用户态驱动与几十条驱动线程常驻在托盘进程内，并启用 MyGo 的 2 秒空闲帧缓冲释放；窗口隐藏时跳过 `Invalidate()`、将本机采样降频至 5 秒（跳过进程、磁盘温度 IOCTL、电池功率与非必要 NVML/ADL，开机静默启动不预载 `nvml.dll` / `atiadlxx.dll`，暂停天气定时外网请求），并在隐藏 3 秒后触发一次 `GC + FreeOSMemory + SetProcessWorkingSetSize(-1, -1)` 回收物理页。外设与网络插件均按需退避或零目标停表。
 - 电池健康度：`CM_Get_Device_Interface_List` 找到电池设备，`IOCTL_BATTERY_QUERY_INFORMATION`
   读 `DesignedCapacity` 与 `FullChargedCapacity`；拿不到就不写「健康 78%」那个徽标。
+- **蓝牙耳机电量关联**（`internal/plugins/bluetooth`）：Windows 经典蓝牙耳机把 `DEVPKEY_Bluetooth_Battery` 挂在 HFP Hands-Free AG 子节点（其自身 `DEVPKEY_Device_IsConnected` 常为 `false`），而把物理连接态 `IsConnected=true` 挂在同 `ContainerId` 的 `BTHENUM\DEV_*` 主节点上。扫描枚举 `BTHENUM` / `BTHHFENUM` / `BTHLE` / `BTHLEDEVICE` 后按 `ContainerId` 关联连接态（过滤已断开耳机的旧缓存电量）、取主节点干净名称，并按 HFP/A2DP/HSP Profile UUID 识别蓝牙耳机（`Kind: "headphones"`）。
 - **休眠/唤醒感知**：`internal/powerwatch` 注册 `PowerRegisterSuspendResumeNotification`（同时覆盖 S3 睡眠与现代待机 S0ix），收到唤醒广播后 2 秒防抖分发至各插件 `OnResume()`——重置 CPU/PDH/流量基线丢弃跨休眠尖峰、重建失活 SSH 长连接、唤醒天气与外设扫描。
 - **今日累计流量**：基于既有 2 秒/5 秒网速读数积分，单步间隔超 15 秒自动丢弃防休眠虚增，按本地自然日零点自动归零，延迟落盘至 `traffic.json`（每 60 秒或退出时原子写入），网络详情页提供「清零」入口。
 - 自带鼠标、蓝牙、手柄、本机、服务器、服务、Docker、本地 AI、自定义九个内置插件：可选/未运行插件通过 `HideWhenOffline` 自动隐身，不占仪表盘空间。
