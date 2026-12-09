@@ -393,6 +393,8 @@ func trayDeviceIcon(id string) *ui.SVG {
 		return iconMouse
 	case "bluetooth":
 		return iconBluetooth
+	case "gamepad":
+		return iconGamepad
 	case "phoneaudio":
 		return iconPhoneAudio
 	case "servers":

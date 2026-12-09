@@ -875,14 +875,41 @@ func dashFact(c *ui.Context, d dash, text string, cap float32, hovered bool) ui.
 	return lbl
 }
 
-// dashBody composes the dashboard into two clean glass sections: the unified
-// 2-column metric tracks and the top processes list anchored at the foot.
+// dashBody composes the dashboard into clean glass sections: the unified
+// 2-column core tracks, the merged device power card, optional service tracks,
+// and the top processes list anchored at the foot.
 func (a *App) dashBody(c *ui.Context, d dash, machine *app.Instance, snap core.Snapshot, devices []*app.Instance) {
-	items := dashTrackItems(snap, devices)
-	trackRows := (len(items) + 1) / 2
-	procLimit := dashProcRows(a.Size.Height, len(snap.Facts) > 0, trackRows)
+	coreItems := dashCoreTrackItems(snap)
+	powerEntries := collectPowerEntries(snap, devices)
+	extraItems := dashExtraTrackItems(devices)
+
+	coreRows := (len(coreItems) + 1) / 2
+	extraRows := (len(extraItems) + 1) / 2
+	powerH := dashPowerCardHeight(len(powerEntries))
+
+	extraH := 0
+	if powerH > 0 {
+		extraH += powerH
+		if coreRows > 0 {
+			extraH += dashGap
+		}
+	}
+	if extraRows > 0 && (coreRows > 0 || powerH > 0) {
+		extraH += dashGap
+	}
+	procLimit := dashProcRowsFor(a.Size.Height, len(snap.Facts) > 0, coreRows+extraRows, extraH)
+	fullW := float32(a.Size.Width - 2*dashGutter)
+
 	ui.Scroll(c).Fill().Padding(4, dashGutter, dashBottom, dashGutter).Gap(10).Children(func() {
-		a.dashBentoItems(c, d, machine, snap, items)
+		if len(coreItems) > 0 {
+			a.dashBentoItems(c, d, machine, snap, coreItems)
+		}
+		if len(powerEntries) > 0 {
+			a.dashPowerCard(c, d, powerEntries, fullW)
+		}
+		if len(extraItems) > 0 {
+			a.dashBentoItems(c, d, machine, snap, extraItems)
+		}
 		if len(snap.Processes) > 0 {
 			a.dashProcesses(c, d, snap.Processes, procLimit)
 		}
@@ -893,11 +920,15 @@ func (a *App) dashBody(c *ui.Context, d dash, machine *app.Instance, snap core.S
 // viewport height below the header and metric tracks without leaving an empty
 // gap at the bottom or overflowing the viewport.
 func dashProcRows(viewH int, hasFacts bool, trackRows int) int {
+	return dashProcRowsFor(viewH, hasFacts, trackRows, 0)
+}
+
+func dashProcRowsFor(viewH int, hasFacts bool, trackRows, extraH int) int {
 	headerH := 74
 	if hasFacts {
 		headerH = 104
 	}
-	used := headerH + trackRows*dashTrackH + 4 + dashGap + dashBottom + 29
+	used := headerH + trackRows*dashTrackH + extraH + 4 + dashGap + dashBottom + 29
 	avail := viewH - used
 	const rowStep = dashProcRowH + 2
 	rows := (avail + 2) / rowStep
@@ -937,7 +968,7 @@ func (a *App) dashBentoItems(c *ui.Context, d dash, machine *app.Instance, snap 
 	})
 }
 
-func dashTrackItems(snap core.Snapshot, devices []*app.Instance) []dashItem {
+func dashCoreTrackItems(snap core.Snapshot) []dashItem {
 	var out []dashItem
 	used := map[string]bool{}
 	for _, id := range dashTrackOrder {
@@ -952,11 +983,13 @@ func dashTrackItems(snap core.Snapshot, devices []*app.Instance) []dashItem {
 		}
 		out = append(out, dashItem{reading: r})
 	}
-	if battery, ok := snap.Reading("battery"); ok {
-		out = append(out, dashItem{reading: battery})
-	}
+	return out
+}
+
+func dashExtraTrackItems(devices []*app.Instance) []dashItem {
+	var out []dashItem
 	for _, in := range devices {
-		if in.PluginID == "phoneaudio" {
+		if in.PluginID == "phoneaudio" || isPowerPlugin(in.PluginID) {
 			continue
 		}
 		if in.Manifest().HideWhenOffline && len(in.Snapshot().Readings) == 0 {

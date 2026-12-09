@@ -46,7 +46,7 @@ func Manifest() plugin.Manifest {
 		Name:            "手柄",
 		Summary:         "Xbox / DualSense / DualShock 手柄电量",
 		Kind:            plugin.KindDevice,
-		Icon:            "bluetooth",
+		Icon:            "gamepad",
 		DefaultInstance: "手柄",
 		Combined:        true,
 		HideWhenOffline: true,

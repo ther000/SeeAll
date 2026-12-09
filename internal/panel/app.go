@@ -101,8 +101,11 @@ type App struct {
 	OnHide         func()
 
 	// detailTarget selects the drill-down detail page ("reading:<id>",
-	// "device:<instanceID>", or "procs"), or "" for the main dashboard.
+	// "device:<instanceID>", "power", or "procs"), or "" for the main dashboard.
 	detailTarget string
+	// detailReturn holds the parent detail target when drilling down a second
+	// level (e.g. from the unified "power" screen into a single device's trend).
+	detailReturn string
 	// selectedServer tracks which remote server tab is active on the servers detail page.
 	selectedServer string
 	// procFilter filters the expanded process detail list by program name.
@@ -215,6 +218,7 @@ func (a *App) SetSelected(id string) {
 	a.selected = id
 	if id == SettingsPage {
 		a.detailTarget = ""
+		a.detailReturn = ""
 		a.selectedServer = ""
 		a.confirmKill = ""
 		a.confirmKillPort = portConfirmKey{}
@@ -274,6 +278,7 @@ func (a *App) SetMini(on bool) {
 	a.Mini = on
 	if on {
 		a.detailTarget = ""
+		a.detailReturn = ""
 		a.selectedServer = ""
 		a.confirmKill = ""
 		a.confirmKillPort = portConfirmKey{}
@@ -293,12 +298,13 @@ func (a *App) DetailTarget() string { return a.detailTarget }
 // OpenDetail switches the dashboard into a drill-down detail page for one card.
 func (a *App) OpenDetail(target string) {
 	a.detailTarget = target
+	a.detailReturn = ""
 	a.confirmKill = ""
 	a.confirmKillPort = portConfirmKey{}
 	if target == "reading:net" {
 		a.refreshNetDiag()
 	}
-	if (target == "reading:cpu" || target == "reading:battery") && a.OnPowerPlan != nil {
+	if (target == "reading:cpu" || target == "reading:battery" || target == "power") && a.OnPowerPlan != nil {
 		a.powerPlan = a.OnPowerPlan()
 	}
 	if target != "procs" {
@@ -311,9 +317,23 @@ func (a *App) OpenDetail(target string) {
 	a.procListHovered = false
 }
 
-// CloseDetail returns from a card drill-down page back to the dashboard.
+// openSubDetail drills down from a parent detail screen (such as "power") so
+// that Back/Escape returns to the parent screen before the main dashboard.
+func (a *App) openSubDetail(target, returnTo string) {
+	a.OpenDetail(target)
+	a.detailReturn = returnTo
+}
+
+// CloseDetail returns from a card drill-down page back to its parent detail
+// screen or the main dashboard.
 func (a *App) CloseDetail() {
+	if a.detailReturn != "" {
+		back := a.detailReturn
+		a.OpenDetail(back)
+		return
+	}
 	a.detailTarget = ""
+	a.detailReturn = ""
 	a.selectedServer = ""
 	a.confirmKill = ""
 	a.confirmKillPort = portConfirmKey{}

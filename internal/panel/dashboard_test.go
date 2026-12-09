@@ -134,43 +134,69 @@ func TestTheDashboardIsOneScreen(t *testing.T) {
 	}
 }
 
-// TestEveryCardIsTheSameSize checks the battery and the mouse are cards of the
-// machine's kind rather than strips across the page: one row, two columns, the
-// same top as each other and the number a row under the title, as on the
-// machine's own cards.
+// TestEveryCardIsTheSameSize checks the core metric tracks keep equal 2-column
+// geometry and that all battery-reporting devices (machine battery + wireless
+// peripherals) are merged into one unified full-width power card below them.
 func TestEveryCardIsTheSameSize(t *testing.T) {
 	_, p := dashFixture(t)
 	tt := ui.NewTester(p.View, DesignWidth, DesignHeight)
 
-	// Two columns: the left one starts at the gutter, the right one a gutter
-	// and a card and a gap across.
+	// Core metric tracks stay in two aligned columns.
+	cpu, ok := tt.Find("CPU")
+	if !ok {
+		t.Fatalf("CPU track missing: %v", tt.Texts())
+	}
+	gpu, ok := tt.Find("GPU")
+	if !ok {
+		t.Fatalf("GPU track missing: %v", tt.Texts())
+	}
+	temp, ok := tt.Find("温度")
+	if !ok {
+		t.Fatalf("temp track missing: %v", tt.Texts())
+	}
+	disk, ok := tt.Find("可用空间")
+	if !ok {
+		t.Fatalf("disk track missing: %v", tt.Texts())
+	}
+	if got, want := disk.X-temp.X, gpu.X-cpu.X; abs(got-want) > 1 {
+		t.Errorf("temp and disk are %v apart, CPU and GPU %v", got, want)
+	}
+
+	// Machine battery and mouse sit inside the single unified power card.
+	powerCard, ok := tt.Find("查看设备电量详情")
+	if !ok {
+		t.Fatalf("unified power card missing: %v", tt.Texts())
+	}
+	if powerCard.Y <= disk.Y {
+		t.Errorf("power card at y=%v should sit below disk track at y=%v", powerCard.Y, disk.Y)
+	}
+	if _, split := tt.Find("查看鼠标详情"); split {
+		t.Errorf("mouse unexpectedly rendered as a separate dashboard card")
+	}
+	if _, split := tt.Find("查看电池详情"); split {
+		t.Errorf("battery unexpectedly rendered as a separate dashboard card")
+	}
+
 	battery, ok := tt.Find("电池")
 	if !ok {
-		t.Fatalf("the battery has no card: %v", tt.Texts())
+		t.Fatalf("the machine battery has no slot in power card: %v", tt.Texts())
 	}
 	mouse, ok := tt.Find("鼠标")
 	if !ok {
-		t.Fatalf("the mouse has no card: %v", tt.Texts())
+		t.Fatalf("the mouse has no slot in power card: %v", tt.Texts())
 	}
-	if battery.Y != mouse.Y {
-		t.Errorf("the battery and the mouse are not on one row: y=%v and y=%v",
+	if abs(battery.Y-mouse.Y) > 1 {
+		t.Errorf("the machine battery and the mouse are not on one row: y=%v and y=%v",
 			battery.Y, mouse.Y)
 	}
 	if mouse.X <= battery.X {
-		t.Errorf("the mouse at x=%v is not to the right of the battery at x=%v",
+		t.Errorf("the mouse at x=%v is not to the right of the machine battery at x=%v",
 			mouse.X, battery.X)
 	}
-	cpu, _ := tt.Find("CPU")
-	gpu, _ := tt.Find("GPU")
-	if got, want := mouse.X-battery.X, gpu.X-cpu.X; got != want {
-		t.Errorf("the battery and the mouse are %v apart, the machine's cards %v", got, want)
-	}
-	// Each card ends where its row's right column ends: a card as wide as the
-	// page would put its badge past the panel's edge.
 	for _, badge := range []string{"健康 78%", "无线"} {
 		r, ok := tt.Find(badge)
 		if !ok {
-			t.Fatalf("the card has no badge %q: %v", badge, tt.Texts())
+			t.Fatalf("the power card has no badge %q: %v", badge, tt.Texts())
 		}
 		if r.X+r.W > DesignWidth-dashGutter+0.5 {
 			t.Errorf("%q ends at x=%v, past the card that ends at %v",
@@ -178,8 +204,6 @@ func TestEveryCardIsTheSameSize(t *testing.T) {
 		}
 	}
 
-	// The number of each card sits the same distance under its title as on
-	// the machine's own cards, so all four rows are laid out alike.
 	batteryValue, ok := tt.Find("100")
 	if !ok {
 		t.Fatalf("the battery shows no level: %v", tt.Texts())
@@ -188,14 +212,8 @@ func TestEveryCardIsTheSameSize(t *testing.T) {
 	if !ok {
 		t.Fatalf("the mouse shows no level: %v", tt.Texts())
 	}
-	cpuTitle, _ := tt.Find("CPU")
-	cpuValue, _ := tt.Find("5")
-	want := cpuValue.Y - cpuTitle.Y
-	if got := batteryValue.Y - battery.Y; abs(got-want) > 1 {
-		t.Errorf("the battery's number is %v under its title, the machine's %v", got, want)
-	}
-	if got := mouseValue.Y - mouse.Y; abs(got-want) > 1 {
-		t.Errorf("the mouse's number is %v under its title, the machine's %v", got, want)
+	if abs(batteryValue.Y-mouseValue.Y) > 1 {
+		t.Errorf("battery value y=%v and mouse value y=%v are not aligned", batteryValue.Y, mouseValue.Y)
 	}
 }
 
@@ -668,7 +686,7 @@ func TestDashboardDegradesWithoutData(t *testing.T) {
 	if !tt.HasText("CPU") {
 		t.Errorf("the one reading it reports is not shown: %s", texts)
 	}
-	for _, absent := range []string{"高占用进程", "电池", "显存", "开机"} {
+	for _, absent := range []string{"高占用进程", "电池", "本机", "显存", "开机"} {
 		if tt.HasText(absent) {
 			t.Errorf("the page shows %q although the machine reports no such thing: %s", absent, texts)
 		}
@@ -970,8 +988,8 @@ func TestProcessRowsFillAvailableHeight(t *testing.T) {
 		}
 	}
 	h.Inject("system", snap)
-	// Add a 9th track item (bluetooth) so we have 5 track rows, matching the
-	// typical laptop + mouse + 1 extra plugin layout at 440×740 DIP.
+	// Add a 3rd battery device (bluetooth) so the unified power card expands to
+	// 2 rows at 440×740 DIP and the process table adapts cleanly below it.
 	h.Inject("bluetooth", core.Snapshot{
 		Status: core.StatusOK, Title: "AirPods Pro", Primary: "battery",
 		Readings: []core.Reading{
@@ -999,5 +1017,124 @@ func TestProcessRowsFillAvailableHeight(t *testing.T) {
 	}
 	if got := dashProcRows(size.Height, true, 8); got != dashProcMin {
 		t.Errorf("crowded layout should clamp to dashProcMin (%d), got %d", dashProcMin, got)
+	}
+}
+
+// TestUnifiedPowerCardMergesAllDevicesAndOpensDetail verifies that machine
+// battery, mouse, multi-device Bluetooth peripherals, and gamepads all live in
+// one card in stable order, surface low-battery alerts, fit inside 440×740
+// without clipping, and drill down into the unified power detail page and back.
+func TestUnifiedPowerCardMergesAllDevicesAndOpensDetail(t *testing.T) {
+	h, p := dashFixture(t)
+	snap := h.Instance("system").Snapshot()
+	for i := range snap.Readings {
+		if snap.Readings[i].ID == "battery" {
+			snap.Readings[i].Details = []core.Fact{
+				{Label: "当前电量", Value: "100%"},
+				{Label: "电池健康", Value: "78%"},
+			}
+		}
+	}
+	h.Inject("system", snap)
+	h.Inject("bluetooth", core.Snapshot{
+		Status: core.StatusOK, Title: "AirPods Pro", Primary: "battery",
+		Readings: []core.Reading{
+			{ID: "battery", Label: "电量", Value: 40, Unit: core.UnitPercent, Severity: core.SeverityOK},
+			{ID: "link", Label: "连接", Text: "蓝牙 · 2 台", Severity: core.SeverityOK},
+		},
+		Peripherals: []core.Peripheral{
+			{Name: "AirPods Pro", Battery: 40, Link: "蓝牙"},
+			{Name: "MX Master 3S", Battery: 85, Link: "蓝牙"},
+		},
+	})
+	h.Inject("gamepad", core.Snapshot{
+		Status: core.StatusError, Title: "DualSense", Primary: "battery",
+		Readings: []core.Reading{
+			{ID: "battery", Label: "电量", Value: 12, Unit: core.UnitPercent, Severity: core.SeverityCritical},
+			{ID: "link", Label: "连接", Text: "无线", Severity: core.SeverityCritical},
+		},
+		Peripherals: []core.Peripheral{
+			{Name: "DualSense", Battery: 12, Link: "无线"},
+		},
+	})
+
+	curPlan := "balanced"
+	p.OnPowerPlan = func() string { return curPlan }
+	p.OnSetPowerPlan = func(plan string) error {
+		curPlan = plan
+		return nil
+	}
+
+	size := Fit(1706, 912, 1.5) // 440×740
+	p.SetSize(size)
+	tt := ui.NewTester(p.View, size.Width, size.Height)
+
+	// Every device appears inside the single power card, with no separate cards.
+	for _, absent := range []string{"查看电池详情", "查看鼠标详情", "查看蓝牙详情", "查看手柄详情"} {
+		if _, found := tt.Find(absent); found {
+			t.Errorf("unexpected standalone card %q when devices should be merged", absent)
+		}
+	}
+	for _, want := range []string{"设备电量", "电池", "鼠标", "AirPods Pro", "MX Master 3S", "DualSense", "DualSense 12%"} {
+		if !tt.HasText(want) {
+			t.Errorf("unified power card missing %q: %v", want, tt.Texts())
+		}
+	}
+	// Stable ordering: 电池 and 鼠标 stay on row 1; Bluetooth peripherals sit below them.
+	hostRect, _ := tt.Find("电池")
+	mouseRect, _ := tt.Find("鼠标")
+	airpodsRect, _ := tt.Find("AirPods Pro")
+	if abs(hostRect.Y-mouseRect.Y) > 1 {
+		t.Errorf("电池 (y=%v) and 鼠标 (y=%v) should stay on row 1", hostRect.Y, mouseRect.Y)
+	}
+	if airpodsRect.Y <= mouseRect.Y {
+		t.Errorf("Bluetooth AirPods Pro (y=%v) should appear below row 1 (y=%v)", airpodsRect.Y, mouseRect.Y)
+	}
+	// Nothing clips horizontally outside the 440 DIP viewport.
+	for _, s := range tt.Texts() {
+		r, _ := tt.Find(s)
+		if r.X < -0.5 || r.X+r.W > float32(size.Width)+0.5 {
+			t.Errorf("text %q spans %.1f..%.1f outside width %d", s, r.X, r.X+r.W, size.Width)
+		}
+	}
+
+	// Click unified power card -> opens unified power detail view.
+	if err := tt.Click("查看设备电量详情"); err != nil {
+		t.Fatalf("cannot click unified power card: %v", err)
+	}
+	tt = ui.NewTester(p.View, size.Width, size.Height)
+	for _, want := range []string{"全部设备（5）", "电池", "鼠标", "AirPods Pro", "MX Master 3S", "DualSense", "电源模式", "本机电池"} {
+		if !tt.HasText(want) {
+			t.Errorf("power detail missing %q: %v", want, tt.Texts())
+		}
+	}
+	// Power plan switcher works directly from the unified power detail page.
+	if err := tt.Click("切换电源模式 高性能"); err != nil {
+		t.Fatalf("cannot switch power plan from power detail: %v", err)
+	}
+	if curPlan != "high" {
+		t.Fatalf("curPlan = %q, want high", curPlan)
+	}
+
+	// Drill down a second level into mouse detail, then return step-by-step.
+	if err := tt.Click("查看鼠标电量详情"); err != nil {
+		t.Fatalf("cannot drill down into mouse detail from power page: %v", err)
+	}
+	if p.DetailTarget() != "device:mouse" {
+		t.Fatalf("detailTarget = %q, want device:mouse", p.DetailTarget())
+	}
+	tt = ui.NewTester(p.View, size.Width, size.Height)
+	if err := tt.Click("返回"); err != nil {
+		t.Fatalf("cannot click back from mouse detail: %v", err)
+	}
+	if p.DetailTarget() != "power" {
+		t.Fatalf("first back went to %q, want power", p.DetailTarget())
+	}
+	tt = ui.NewTester(p.View, size.Width, size.Height)
+	if err := tt.Click("返回"); err != nil {
+		t.Fatalf("cannot click back from power detail: %v", err)
+	}
+	if p.DetailTarget() != "" {
+		t.Fatalf("second back left detailTarget = %q, want dashboard", p.DetailTarget())
 	}
 }

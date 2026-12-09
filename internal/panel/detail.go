@@ -21,6 +21,27 @@ func (a *App) dashDetailView(c *ui.Context, d dash, machine *app.Instance, snap 
 		return
 	}
 
+	if a.detailTarget == "power" {
+		entries := collectPowerEntries(snap, devices)
+		badge := ""
+		sev := core.SeverityNone
+		accent := d.mint
+		if alert, ok := powerWorstAlert(entries); ok {
+			badge = fmt.Sprintf("%s %d%%", alert.name, alert.percent)
+			sev = alert.severity
+			if sev == core.SeverityCritical {
+				accent = d.Danger
+			} else {
+				accent = d.Warning
+			}
+		}
+		a.detailHeader(c, d, iconBattery, "设备电量", badge, sev, accent)
+		a.dashPage(c, func() {
+			a.detailPowerBody(c, d, snap, devices)
+		})
+		return
+	}
+
 	if id, ok := strings.CutPrefix(a.detailTarget, "reading:"); ok {
 		r, found := snap.Reading(id)
 		if !found {

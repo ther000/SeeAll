@@ -81,8 +81,9 @@ func TestDiskDetailListsAllVolumesAndOpensChosenDrive(t *testing.T) {
 	}
 }
 
-// TestBluetoothDetailListsEveryPeripheral checks clicking a multi-device
-// Bluetooth card shows each connected peripheral's individual battery bar.
+// TestBluetoothDetailListsEveryPeripheral checks clicking the unified power
+// card lists every connected Bluetooth peripheral and lets the user drill down
+// into the Bluetooth detail page showing each device's individual battery bar.
 func TestBluetoothDetailListsEveryPeripheral(t *testing.T) {
 	h, p := dashFixture(t)
 	h.Inject("bluetooth", core.Snapshot{
@@ -98,8 +99,17 @@ func TestBluetoothDetailListsEveryPeripheral(t *testing.T) {
 	})
 
 	tt := ui.NewTester(p.View, DesignWidth, DesignHeight)
-	if err := tt.Click("查看蓝牙详情"); err != nil {
-		t.Fatalf("cannot click Bluetooth card: %v", err)
+	if err := tt.Click("查看设备电量详情"); err != nil {
+		t.Fatalf("cannot click unified power card: %v", err)
+	}
+	tt = ui.NewTester(p.View, DesignWidth, DesignHeight)
+	for _, want := range []string{"AirPods Pro", "40%", "MX Master 3S", "85%"} {
+		if !tt.HasText(want) {
+			t.Errorf("unified power detail missing %q: %v", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("查看AirPods Pro电量详情"); err != nil {
+		t.Fatalf("cannot drill down into Bluetooth detail: %v", err)
 	}
 	tt = ui.NewTester(p.View, DesignWidth, DesignHeight)
 	for _, want := range []string{"已连接设备（2）", "AirPods Pro", "40%", "MX Master 3S", "85%"} {
