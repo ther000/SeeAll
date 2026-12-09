@@ -12,14 +12,9 @@ import (
 )
 
 const (
-	dashPowerPadTop    = 8
-	dashPowerPadBottom = 9
-	dashPowerPadX      = 12
-	dashPowerHeaderH   = 18
-	dashPowerHeadGap   = 6
-	dashPowerSlotH     = 45
-	dashPowerRowGap    = 8
-	dashPowerColGap    = 18
+	dashPowerRingSize   = 38
+	dashPowerRingStroke = 3.4
+	dashPowerRingSlotW  = 46
 )
 
 // powerEntry is one device's battery status rendered inside the unified
@@ -277,18 +272,13 @@ func joinNonEmpty(sep string, parts ...string) string {
 	return strings.Join(seen, sep)
 }
 
-// dashPowerCardHeight predicts the exact DIP height of the unified power card
-// so the process table below fills the remaining viewport cleanly.
+// dashPowerCardHeight matches the exact single-row height of every other metric
+// track so adding headsets or gamepads never pushes the process list off-screen.
 func dashPowerCardHeight(count int) int {
 	if count <= 0 {
 		return 0
 	}
-	rows := 1
-	if count > 1 {
-		rows = (count + 1) / 2
-	}
-	return dashPowerPadTop + dashPowerHeaderH + dashPowerHeadGap +
-		rows*dashPowerSlotH + (rows-1)*dashPowerRowGap + dashPowerPadBottom
+	return dashTrackH
 }
 
 func powerWorstAlert(entries []powerEntry) (powerEntry, bool) {
@@ -324,9 +314,106 @@ func powerEntryColor(d dash, e powerEntry) (barCol, valCol, iconCol ui.Color) {
 	}
 }
 
-// dashPowerCard renders every device's battery inside one unified full-width
-// glass card, preserving identical horizontal bar lengths across 2 columns so
-// charge levels compare honestly at a glance.
+// topCirclePath builds a full clockwise circle starting at 12 o'clock so
+// Path.Trim(0, frac) sweeps progress cleanly like Apple battery rings.
+func topCirclePath(cx, cy, r float32) *ui.Path {
+	const k = 0.5522847498
+	var p ui.Path
+	p.MoveTo(cx, cy-r)
+	p.CubeTo(cx+r*k, cy-r, cx+r, cy-r*k, cx+r, cy)
+	p.CubeTo(cx+r, cy+r*k, cx+r*k, cy+r, cx, cy+r)
+	p.CubeTo(cx-r*k, cy+r, cx-r, cy+r*k, cx-r, cy)
+	p.CubeTo(cx-r, cy-r*k, cx-r*k, cy-r, cx, cy-r)
+	return p.Close()
+}
+
+func drawPowerRing(pt *ui.Painter, rect ui.Rect, d dash, frac float64, barCol ui.Color, icon *ui.SVG, iconCol ui.Color, hovered bool) {
+	cx := rect.X + rect.W/2
+	cy := rect.Y + rect.H/2
+	diam := min32(rect.W, rect.H)
+	r := diam/2 - dashPowerRingStroke/2 - 0.5
+	if r <= 2 {
+		return
+	}
+	if hovered {
+		pt.Fill(ui.Rect{X: cx - diam/2, Y: cy - diam/2, W: diam, H: diam}, d.well, diam/2)
+	}
+	track := topCirclePath(cx, cy, r)
+	pt.StrokePath(track, dashPowerRingStroke, d.track)
+	clamped := clamp01(frac)
+	if clamped > 0.005 {
+		arc := topCirclePath(cx, cy, r)
+		if clamped < 0.999 {
+			arc.Trim(0, float32(clamped))
+		}
+		pt.StrokePath(arc, dashPowerRingStroke, barCol)
+	}
+	if icon != nil {
+		iconSize := float32(15)
+		pt.Icon(icon, ui.Rect{
+			X: cx - iconSize/2,
+			Y: cy - iconSize/2,
+			W: iconSize,
+			H: iconSize,
+		}, iconCol)
+	}
+}
+
+func drawOverflowRing(pt *ui.Painter, rect ui.Rect, d dash) {
+	cx := rect.X + rect.W/2
+	cy := rect.Y + rect.H/2
+	diam := min32(rect.W, rect.H)
+	r := diam/2 - dashPowerRingStroke/2 - 0.5
+	if r <= 2 {
+		return
+	}
+	pt.StrokePath(topCirclePath(cx, cy, r), dashPowerRingStroke, d.track)
+}
+
+func powerSummaryLine(entries []powerEntry) (string, core.Severity) {
+	if alert, ok := powerWorstAlert(entries); ok {
+		return fmt.Sprintf("%s %d%%", alert.name, alert.percent), alert.severity
+	}
+	online, offline := 0, 0
+	for _, e := range entries {
+		if e.offline {
+			offline++
+		} else {
+			online++
+		}
+	}
+	if online == 0 && offline > 0 {
+		return "未连接", core.SeverityOffline
+	}
+	if len(entries) == 1 {
+		if entries[0].detailLine != "" {
+			return entries[0].detailLine, core.SeverityNone
+		}
+		return entries[0].name, core.SeverityNone
+	}
+	parts := make([]string, 0, min(len(entries), 3))
+	for _, e := range entries {
+		if e.offline {
+			continue
+		}
+		parts = append(parts, e.name)
+		if len(parts) == 3 {
+			break
+		}
+	}
+	if len(entries) > len(parts) && offline == 0 {
+		return fmt.Sprintf("%d 台在线", online), core.SeverityNone
+	}
+	if offline > 0 {
+		return fmt.Sprintf("%d 台在线 · %d 未连接", online, offline), core.SeverityNone
+	}
+	return strings.Join(parts, " · "), core.SeverityNone
+}
+
+// dashPowerCard renders all battery-reporting devices in the exact same
+// borderless hairline-bottom track style and 76 DIP height as every other
+// dashboard metric card: title & live summary on the left, circular battery
+// progress rings on the right.
 func (a *App) dashPowerCard(c *ui.Context, d dash, entries []powerEntry, width float32) {
 	if len(entries) == 0 {
 		return
@@ -339,97 +426,129 @@ func (a *App) dashPowerCard(c *ui.Context, d dash, entries []powerEntry, width f
 	}
 	tipLines = append(tipLines, "点击查看设备电量详情")
 
-	card := dashSurface(c, d).Width(width).
-		Padding(dashPowerPadTop, dashPowerPadX, dashPowerPadBottom, dashPowerPadX).
-		Gap(dashPowerHeadGap).
+	cell := ui.Column(c).Shrink(0).Width(width).Height(dashTrackH).MaxHeight(dashTrackH).
+		Padding(6, 6, 0, 6).Radius(8).
 		Label("查看设备电量详情").
 		Tooltip(strings.Join(tipLines, "\n"))
-	hovered := card.Hovered()
+	hovered := cell.Hovered()
 	if hovered {
-		card.Background(d.cardHover)
+		cell.Background(d.rowHover)
 	}
 
-	alert, hasAlert := powerWorstAlert(entries)
-	innerW := max32(width-2*dashPowerPadX, 16)
+	innerW := max32(width-12, 16)
+	ringGap := float32(12)
+	if len(entries) >= 5 {
+		ringGap = 6
+	} else if len(entries) == 4 {
+		ringGap = 10
+	}
+	const leftMinW = float32(72)
+	ringsAvailW := max32(innerW-leftMinW-8, dashPowerRingSlotW)
+	maxSlots := int((ringsAvailW + ringGap) / (dashPowerRingSlotW + ringGap))
+	if maxSlots < 1 {
+		maxSlots = 1
+	}
 
-	card.Children(func() {
-		ui.Row(c).Shrink(0).Height(dashPowerHeaderH).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(6).Children(func() {
-			ui.Row(c).Shrink(1).AlignItems(ui.Center).Gap(4).Children(func() {
-				ui.Text(c, "设备电量").FontSize(dashLabelSize).FontWeight(600).TextColor(d.Text).NoWrap()
-				if hovered {
-					ui.Icon(c, iconChevron).FontSize(10).TextColor(d.muted)
-				}
-			})
-			if hasAlert {
-				note := fmt.Sprintf("%s %d%%", alert.name, alert.percent)
-				dashBadge(c, d, note, width, alert.severity)
-			}
-		})
-
-		if len(entries) == 1 {
-			dashPowerSlot(c, d, entries[0], innerW)
-			return
+	visible := entries
+	overflow := 0
+	if len(entries) > maxSlots {
+		if maxSlots == 1 {
+			visible = entries[:1]
+			overflow = len(entries) - 1
+		} else {
+			visible = entries[:maxSlots-1]
+			overflow = len(entries) - len(visible)
 		}
+	}
+	slotCount := len(visible)
+	if overflow > 0 {
+		slotCount++
+	}
+	ringsW := float32(slotCount)*dashPowerRingSlotW + float32(max(slotCount-1, 0))*ringGap
+	leftW := max32(innerW-ringsW-10, 48)
 
-		colW := max32((innerW-dashPowerColGap)/2, 16)
-		ui.Column(c).Shrink(0).Gap(dashPowerRowGap).Children(func() {
-			for i := 0; i < len(entries); i += 2 {
-				row := entries[i:min(i+2, len(entries))]
-				ui.Row(c).Shrink(0).Gap(dashPowerColGap).AlignItems(ui.Start).Children(func() {
-					dashPowerSlot(c, d, row[0], colW)
-					if len(row) == 2 {
-						dashPowerSlot(c, d, row[1], colW)
-					} else {
-						ui.Box(c).Shrink(0).Width(colW).Height(dashPowerSlotH)
+	subText, subSev := powerSummaryLine(entries)
+	subCol := d.muted
+	if subSev == core.SeverityCritical {
+		subCol = d.Danger
+	} else if subSev == core.SeverityWarn {
+		subCol = d.Warning
+	}
+	titleCol := d.Text
+	if subSev == core.SeverityCritical {
+		titleCol = d.Danger
+	} else if subSev == core.SeverityWarn {
+		titleCol = d.Warning
+	}
+
+	cell.Children(func() {
+		ui.Row(c).Shrink(0).Height(dashTrackH-10).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(10).Children(func() {
+			ui.Column(c).Width(leftW).MaxWidth(leftW).Shrink(1).Justify(ui.SpaceBetween).Height(60).Padding(0, 0, 2, 0).Children(func() {
+				ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(3).Children(func() {
+					ui.Text(c, "设备电量").FontSize(dashLabelSize).FontWeight(600).TextColor(titleCol).MaxLines(1)
+					if hovered {
+						ui.Icon(c, iconChevron).FontSize(10).TextColor(d.muted)
 					}
 				})
-			}
+				ui.Text(c, subText).FontSize(dashDetailSZ).FontFeatures("tnum").
+					TextColor(subCol).MaxLines(1).MaxWidth(leftW)
+			})
+
+			ui.Row(c).Shrink(0).Gap(ringGap).AlignItems(ui.Center).Children(func() {
+				for _, e := range visible {
+					dashPowerRingSlot(c, d, e)
+				}
+				if overflow > 0 {
+					dashPowerOverflowSlot(c, d, overflow)
+				}
+			})
 		})
+		ui.Box(c).Grow(1)
+		ui.Box(c).Shrink(0).Height(1).Background(d.hairline)
 	})
 
-	if card.Clicked() {
+	if cell.Clicked() {
 		a.OpenDetail("power")
 	}
 }
 
-func dashPowerSlot(c *ui.Context, d dash, e powerEntry, width float32) {
+func dashPowerRingSlot(c *ui.Context, d dash, e powerEntry) {
 	barCol, valCol, iconCol := powerEntryColor(d, e)
-	nameCol := d.Text
-	if e.offline {
-		nameCol = d.muted
-	} else if e.severity == core.SeverityCritical {
-		nameCol = d.Danger
-	} else if e.severity == core.SeverityWarn {
-		nameCol = d.Warning
+	if !e.offline && e.severity == core.SeverityOK {
+		iconCol = d.secondary
 	}
-
 	frac := 0.0
 	if !e.offline {
 		frac = clamp01(float64(e.percent) / 100)
 	}
+	pctText := "—"
+	if !e.offline {
+		pctText = fmt.Sprintf("%d%%", e.percent)
+	}
 
-	ui.Column(c).Shrink(0).Width(width).Height(dashPowerSlotH).Gap(2).Children(func() {
-		ui.Row(c).Shrink(0).Height(19).AlignItems(ui.Baseline).Justify(ui.SpaceBetween).Gap(6).Children(func() {
-			nameCap := max32(width-48, 24)
-			ui.Row(c).Shrink(1).MaxWidth(nameCap).AlignItems(ui.Center).Gap(5).Children(func() {
-				if e.icon != nil {
-					ui.Icon(c, e.icon).FontSize(11.5).TextColor(iconCol)
-				}
-				ui.Text(c, e.name).FontSize(12).FontWeight(600).TextColor(nameCol).
-					MaxLines(1).MaxWidth(max32(nameCap-17, 16))
-			})
-			if e.offline {
-				ui.Text(c, "—").FontSize(16.5).FontWeight(400).TextColor(d.muted).NoWrap()
-			} else {
-				dashBigPairColor(c, d, 16.5, fmt.Sprintf("%d", e.percent), "%", valCol)
-			}
+	slot := ui.Column(c).Shrink(0).Width(dashPowerRingSlotW).AlignItems(ui.Center).Gap(3).
+		Label(e.name).Tooltip(e.tooltip)
+	ringHovered := slot.Hovered()
+	slot.Children(func() {
+		ui.Box(c).Shrink(0).Size(dashPowerRingSize, dashPowerRingSize).Draw(func(pt *ui.Painter, rect ui.Rect) {
+			drawPowerRing(pt, rect, d, frac, barCol, e.icon, iconCol, ringHovered)
 		})
+		ui.Text(c, pctText).FontSize(11).FontWeight(600).FontFeatures("tnum").
+			TextColor(valCol).NoWrap()
+	})
+}
 
-		ui.Box(c).Shrink(0).Height(9).Draw(func(pt *ui.Painter, rect ui.Rect) {
-			drawTickedMeter(pt, rect, d, frac, barCol)
+func dashPowerOverflowSlot(c *ui.Context, d dash, more int) {
+	ui.Column(c).Shrink(0).Width(dashPowerRingSlotW).AlignItems(ui.Center).Gap(3).
+		Label(fmt.Sprintf("还有 %d 台设备", more)).Children(func() {
+		ui.Box(c).Shrink(0).Size(dashPowerRingSize, dashPowerRingSize).Center().
+			Draw(func(pt *ui.Painter, rect ui.Rect) {
+				drawOverflowRing(pt, rect, d)
+			}).Children(func() {
+			ui.Text(c, fmt.Sprintf("+%d", more)).FontSize(11).FontWeight(600).
+				FontFeatures("tnum").TextColor(d.secondary).NoWrap()
 		})
-
-		dashDeviceSubRow(c, d, e.badge, e.aside, e.detail, width)
+		ui.Text(c, "更多").FontSize(11).TextColor(d.muted).NoWrap()
 	})
 }
 

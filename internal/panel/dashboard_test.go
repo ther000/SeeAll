@@ -163,13 +163,17 @@ func TestEveryCardIsTheSameSize(t *testing.T) {
 		t.Errorf("temp and disk are %v apart, CPU and GPU %v", got, want)
 	}
 
-	// Machine battery and mouse sit inside the single unified power card.
+	// Machine battery and mouse sit inside the single-row unified power track
+	// sharing the exact height and borderless hairline style of other tracks.
 	powerCard, ok := tt.Find("查看设备电量详情")
 	if !ok {
 		t.Fatalf("unified power card missing: %v", tt.Texts())
 	}
 	if powerCard.Y <= disk.Y {
 		t.Errorf("power card at y=%v should sit below disk track at y=%v", powerCard.Y, disk.Y)
+	}
+	if abs(powerCard.H-dashTrackH) > 1 {
+		t.Errorf("power card height = %v, want %d (same as other metric tracks)", powerCard.H, dashTrackH)
 	}
 	if _, split := tt.Find("查看鼠标详情"); split {
 		t.Errorf("mouse unexpectedly rendered as a separate dashboard card")
@@ -180,36 +184,29 @@ func TestEveryCardIsTheSameSize(t *testing.T) {
 
 	battery, ok := tt.Find("电池")
 	if !ok {
-		t.Fatalf("the machine battery has no slot in power card: %v", tt.Texts())
+		t.Fatalf("the machine battery has no ring in power card: %v", tt.Texts())
 	}
 	mouse, ok := tt.Find("鼠标")
 	if !ok {
-		t.Fatalf("the mouse has no slot in power card: %v", tt.Texts())
+		t.Fatalf("the mouse has no ring in power card: %v", tt.Texts())
 	}
 	if abs(battery.Y-mouse.Y) > 1 {
-		t.Errorf("the machine battery and the mouse are not on one row: y=%v and y=%v",
+		t.Errorf("the machine battery and the mouse rings are not on one row: y=%v and y=%v",
 			battery.Y, mouse.Y)
 	}
 	if mouse.X <= battery.X {
-		t.Errorf("the mouse at x=%v is not to the right of the machine battery at x=%v",
+		t.Errorf("the mouse ring at x=%v is not to the right of the battery ring at x=%v",
 			mouse.X, battery.X)
 	}
-	for _, badge := range []string{"健康 78%", "无线"} {
-		r, ok := tt.Find(badge)
-		if !ok {
-			t.Fatalf("the power card has no badge %q: %v", badge, tt.Texts())
-		}
-		if r.X+r.W > DesignWidth-dashGutter+0.5 {
-			t.Errorf("%q ends at x=%v, past the card that ends at %v",
-				badge, r.X+r.W, DesignWidth-dashGutter)
-		}
+	if mouse.X+mouse.W > DesignWidth-dashGutter+0.5 {
+		t.Errorf("mouse ring ends at x=%v, past the card edge %v", mouse.X+mouse.W, DesignWidth-dashGutter)
 	}
 
-	batteryValue, ok := tt.Find("100")
+	batteryValue, ok := tt.Find("100%")
 	if !ok {
 		t.Fatalf("the battery shows no level: %v", tt.Texts())
 	}
-	mouseValue, ok := tt.Find("72")
+	mouseValue, ok := tt.Find("72%")
 	if !ok {
 		t.Fatalf("the mouse shows no level: %v", tt.Texts())
 	}
@@ -225,52 +222,29 @@ func abs(v float32) float32 {
 	return v
 }
 
-// TestTheMouseCardShowsTheDevice checks the mouse's card says whose it is, how
-// it is connected, its level, and what the device calls itself.
+// TestTheMouseCardShowsTheDevice checks the mouse appears in the unified power
+// ring card on the dashboard and exposes its link, DPI, and hardware model in
+// the unified power detail screen.
 func TestTheMouseCardShowsTheDevice(t *testing.T) {
 	_, p := dashFixture(t)
 	tt := ui.NewTester(p.View, DesignWidth, DesignHeight)
 
-	if !tt.HasText("鼠标") {
-		t.Fatalf("the machine's page does not name the mouse: %v", tt.Texts())
+	if _, ok := tt.Find("鼠标"); !ok {
+		t.Fatalf("the machine's page does not include the mouse ring: %v", tt.Texts())
 	}
-	if !tt.HasText("72") {
+	if !tt.HasText("72%") {
 		t.Errorf("the mouse's level is not on the page: %v", tt.Texts())
 	}
-	if !tt.HasText("无线") {
-		t.Errorf("the mouse's card does not say how it is connected: %v", tt.Texts())
-	}
-	if !tt.HasText("Rapoo Gaming Device") {
-		t.Errorf("the mouse's card does not say what the device calls itself: %v", tt.Texts())
-	}
-	if !tt.HasText("DPI 1200") {
-		t.Errorf("the mouse's card does not say the rest of what it reports: %v", tt.Texts())
-	}
 
-	// The DPI sits on the compact sub-line below the battery bar alongside the
-	// link badge and device name, without repeating in the device name string.
-	level, ok := tt.Find("72")
-	if !ok {
-		t.Fatalf("the mouse's card has no level: %v", tt.Texts())
+	if err := tt.Click("查看设备电量详情"); err != nil {
+		t.Fatalf("cannot open unified power detail: %v", err)
 	}
-	dpi, ok := tt.Find("DPI 1200")
-	if !ok {
-		t.Fatalf("the mouse's card has no DPI: %v", tt.Texts())
-	}
-	devName, ok := tt.Find("Rapoo Gaming Device")
-	if !ok {
-		t.Fatalf("the mouse's card has no device name: %v", tt.Texts())
-	}
-	if dpi.Y <= level.Y+level.H {
-		t.Errorf("the DPI at y=%v should sit on the sub-line below the level at y=%v..%v",
-			dpi.Y, level.Y, level.Y+level.H)
-	}
-	if dpi.Y < devName.Y-2 || dpi.Y > devName.Y+devName.H+2 {
-		t.Errorf("the DPI at y=%v is not aligned on the sub-line with device name at y=%v",
-			dpi.Y, devName.Y)
-	}
-	if tt.HasText("Rapoo Gaming Device · DPI 1200") {
-		t.Errorf("the card still repeats the DPI in its line: %v", tt.Texts())
+	tt = ui.NewTester(p.View, DesignWidth, DesignHeight)
+	joined := strings.Join(tt.Texts(), " ")
+	for _, want := range []string{"鼠标", "72%", "无线", "DPI 1200", "Rapoo Gaming Device"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("power detail missing mouse info %q: %v", want, tt.Texts())
+		}
 	}
 }
 
@@ -968,9 +942,9 @@ func TestOptionalBluetoothCardAppearsOnlyWhenConnected(t *testing.T) {
 		},
 	})
 	tt = ui.NewTester(p.View, DesignWidth, DesignHeight)
-	for _, want := range []string{"蓝牙", "85", "AirPods Pro"} {
-		if !tt.HasText(want) {
-			t.Errorf("connected bluetooth card missing %q: %v", want, tt.Texts())
+	for _, want := range []string{"85%", "AirPods Pro"} {
+		if _, ok := tt.Find(want); !ok {
+			t.Errorf("connected bluetooth ring missing %q: %v", want, tt.Texts())
 		}
 	}
 }
@@ -989,12 +963,18 @@ func TestProcessRowsFillAvailableHeight(t *testing.T) {
 		}
 	}
 	h.Inject("system", snap)
-	// Add a 3rd battery device (bluetooth) so the unified power card expands to
-	// 2 rows at 440×740 DIP and the process table adapts cleanly below it.
+	// Add a 5th track row (servers) while bluetooth joins the single-row power
+	// ring card without taking an extra row, matching the 5-row layout at 440×740.
 	h.Inject("bluetooth", core.Snapshot{
 		Status: core.StatusOK, Title: "AirPods Pro", Primary: "battery",
 		Readings: []core.Reading{
 			{ID: "battery", Label: "电量", Value: 85, Unit: core.UnitPercent, Severity: core.SeverityOK},
+		},
+	})
+	h.Inject("servers", core.Snapshot{
+		Status: core.StatusOK, Title: "prod", Primary: "load",
+		Readings: []core.Reading{
+			{ID: "load", Label: "CPU", Value: 30, Unit: core.UnitPercent, Severity: core.SeverityOK},
 		},
 	})
 
@@ -1081,15 +1061,17 @@ func TestUnifiedPowerCardMergesAllDevicesAndOpensDetail(t *testing.T) {
 			t.Errorf("unified power card missing %q: %v", want, tt.Texts())
 		}
 	}
-	// Stable ordering: 电池 and 鼠标 stay on row 1; Bluetooth peripherals sit below them.
+	// Stable left-to-right ordering on one single ring row: 电池 -> 鼠标 -> AirPods Pro.
 	hostRect, _ := tt.Find("电池")
 	mouseRect, _ := tt.Find("鼠标")
 	airpodsRect, _ := tt.Find("AirPods Pro")
-	if abs(hostRect.Y-mouseRect.Y) > 1 {
-		t.Errorf("电池 (y=%v) and 鼠标 (y=%v) should stay on row 1", hostRect.Y, mouseRect.Y)
+	if abs(hostRect.Y-mouseRect.Y) > 1 || abs(mouseRect.Y-airpodsRect.Y) > 1 {
+		t.Errorf("all 5 rings should align on one row: 电池 y=%v, 鼠标 y=%v, AirPods Pro y=%v",
+			hostRect.Y, mouseRect.Y, airpodsRect.Y)
 	}
-	if airpodsRect.Y <= mouseRect.Y {
-		t.Errorf("Bluetooth AirPods Pro (y=%v) should appear below row 1 (y=%v)", airpodsRect.Y, mouseRect.Y)
+	if !(hostRect.X < mouseRect.X && mouseRect.X < airpodsRect.X) {
+		t.Errorf("ring order should be 电池 < 鼠标 < AirPods Pro, got x=%v, %v, %v",
+			hostRect.X, mouseRect.X, airpodsRect.X)
 	}
 	// Nothing clips horizontally outside the 440 DIP viewport.
 	for _, s := range tt.Texts() {

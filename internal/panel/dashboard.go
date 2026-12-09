@@ -875,40 +875,36 @@ func dashFact(c *ui.Context, d dash, text string, cap float32, hovered bool) ui.
 	return lbl
 }
 
-// dashBody composes the dashboard into clean glass sections: the unified
-// 2-column core tracks, the merged device power card, optional service tracks,
-// and the top processes list anchored at the foot.
+// dashBody composes the dashboard into two clean sections: the unified metric
+// tracks (core 2-column tracks, single-row ring power card, optional service
+// tracks) and the top processes list anchored at the foot.
 func (a *App) dashBody(c *ui.Context, d dash, machine *app.Instance, snap core.Snapshot, devices []*app.Instance) {
 	coreItems := dashCoreTrackItems(snap)
 	powerEntries := collectPowerEntries(snap, devices)
 	extraItems := dashExtraTrackItems(devices)
 
 	coreRows := (len(coreItems) + 1) / 2
+	powerRows := 0
+	if len(powerEntries) > 0 {
+		powerRows = 1
+	}
 	extraRows := (len(extraItems) + 1) / 2
-	powerH := dashPowerCardHeight(len(powerEntries))
-
-	extraH := 0
-	if powerH > 0 {
-		extraH += powerH
-		if coreRows > 0 {
-			extraH += dashGap
-		}
-	}
-	if extraRows > 0 && (coreRows > 0 || powerH > 0) {
-		extraH += dashGap
-	}
-	procLimit := dashProcRowsFor(a.Size.Height, len(snap.Facts) > 0, coreRows+extraRows, extraH)
+	procLimit := dashProcRows(a.Size.Height, len(snap.Facts) > 0, coreRows+powerRows+extraRows)
 	fullW := float32(a.Size.Width - 2*dashGutter)
 
 	ui.Scroll(c).Fill().Padding(4, dashGutter, dashBottom, dashGutter).Gap(10).Children(func() {
-		if len(coreItems) > 0 {
-			a.dashBentoItems(c, d, machine, snap, coreItems)
-		}
-		if len(powerEntries) > 0 {
-			a.dashPowerCard(c, d, powerEntries, fullW)
-		}
-		if len(extraItems) > 0 {
-			a.dashBentoItems(c, d, machine, snap, extraItems)
+		if len(coreItems) > 0 || len(powerEntries) > 0 || len(extraItems) > 0 {
+			ui.Column(c).Shrink(0).Children(func() {
+				if len(coreItems) > 0 {
+					a.dashBentoItems(c, d, machine, snap, coreItems)
+				}
+				if len(powerEntries) > 0 {
+					a.dashPowerCard(c, d, powerEntries, fullW)
+				}
+				if len(extraItems) > 0 {
+					a.dashBentoItems(c, d, machine, snap, extraItems)
+				}
+			})
 		}
 		if len(snap.Processes) > 0 {
 			a.dashProcesses(c, d, snap.Processes, procLimit)
