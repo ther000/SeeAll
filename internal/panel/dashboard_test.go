@@ -1024,7 +1024,10 @@ func TestUnifiedPowerCardMergesAllDevicesAndOpensDetail(t *testing.T) {
 			{ID: "link", Label: "连接", Text: "蓝牙 · 2 台", Severity: core.SeverityOK},
 		},
 		Peripherals: []core.Peripheral{
-			{Name: "AirPods Pro", Battery: 40, Link: "蓝牙耳机", Kind: "headphones"},
+			{
+				Name: "AirPods Pro", Battery: 40, Link: "蓝牙耳机", Kind: "headphones",
+				Detail: "左 80% · 右 40%", LeftBattery: 80, HasLeft: true, RightBattery: 40, HasRight: true,
+			},
 			{Name: "MX Master 3S", Battery: 85, Link: "蓝牙"},
 		},
 	})

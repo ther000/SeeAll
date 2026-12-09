@@ -71,11 +71,20 @@ type Volume struct {
 // Peripheral describes one connected external device (such as a Bluetooth
 // headset or mouse) for multi-device drill-down lists.
 type Peripheral struct {
-	Name    string
-	Battery int
-	Link    string
-	Detail  string
-	Kind    string // optional device category such as "headphones"
+	Name          string
+	Battery       int
+	Link          string
+	Detail        string
+	Kind          string // optional device category such as "headphones"
+	LeftBattery   int
+	HasLeft       bool
+	LeftCharging  bool
+	RightBattery  int
+	HasRight      bool
+	RightCharging bool
+	CaseBattery   int
+	HasCase       bool
+	CaseCharging  bool
 }
 
 // NetProbe is one latency probe result shown on the network detail page.

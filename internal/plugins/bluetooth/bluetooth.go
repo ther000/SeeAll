@@ -16,9 +16,11 @@ import (
 )
 
 const (
-	visiblePollInterval     = 15 * time.Second
-	hiddenActiveInterval    = 30 * time.Second
-	hiddenIdlePollInterval  = 60 * time.Second
+	visiblePollInterval    = 15 * time.Second
+	hiddenActiveInterval   = 30 * time.Second
+	hiddenIdlePollInterval = 60 * time.Second
+	tlspRefreshInterval    = 30 * time.Second
+	tlspCacheMaxAge        = 3 * time.Minute
 )
 
 // Device is one connected Bluetooth device reporting a battery percentage.
@@ -27,6 +29,9 @@ type Device struct {
 	Name    string
 	Battery int
 	Kind    string // "headphones" for Bluetooth headsets/earbuds, "" otherwise
+	Address uint64 // 48-bit Bluetooth MAC address when known from PnP
+	HasTlsp bool   // true when the device exposes OPPO/OnePlus/realme Tlsp UUID
+	Split   SplitBattery
 }
 
 // pnpNode is one raw Bluetooth PnP node enumerated from the OS stack before
@@ -51,6 +56,8 @@ func resolveNodes(nodes []pnpNode) []Device {
 	connKnownByContainer := make(map[string]bool)
 	primaryNameByContainer := make(map[string]string)
 	headsetByContainer := make(map[string]bool)
+	addrByContainer := make(map[string]uint64)
+	tlspByContainer := make(map[string]bool)
 
 	for _, n := range nodes {
 		cid := strings.ToLower(strings.TrimSpace(n.ContainerID))
@@ -67,9 +74,15 @@ func resolveNodes(nodes []pnpNode) []Device {
 			if name := cleanDeviceName(n.Name); name != "" {
 				primaryNameByContainer[cid] = name
 			}
+			if addr, ok := parseBluetoothAddrFromInstance(n.InstanceID); ok {
+				addrByContainer[cid] = addr
+			}
 		}
 		if isHeadsetNode(n.InstanceID, n.Name) {
 			headsetByContainer[cid] = true
+		}
+		if isTlspNode(n.InstanceID) {
+			tlspByContainer[cid] = true
 		}
 	}
 
@@ -97,6 +110,8 @@ func resolveNodes(nodes []pnpNode) []Device {
 			Name:    name,
 			Battery: n.Battery,
 			Kind:    kind,
+			Address: addrByContainer[cid],
+			HasTlsp: tlspByContainer[cid],
 		})
 	}
 	return out
@@ -182,18 +197,34 @@ func (Plugin) Manifest() plugin.Manifest { return Manifest() }
 
 // New implements plugin.Plugin.
 func (Plugin) New(env *plugin.Env) plugin.Instance {
-	return &instance{env: env, scan: scanDevices, visible: true}
+	return &instance{
+		env:       env,
+		scan:      scanDevices,
+		queryTlsp: queryOPOTlspBattery,
+		tlspCache: make(map[uint64]tlspCacheEntry),
+		visible:   true,
+	}
+}
+
+type tlspCacheEntry struct {
+	split    SplitBattery
+	hasSplit bool
+	at       time.Time
+	fails    int
+	lastErr  string
 }
 
 type instance struct {
 	env       *plugin.Env
 	scan      func() ([]Device, error)
+	queryTlsp func(uint64) (SplitBattery, error)
 	mu        sync.Mutex
 	started   bool
 	visible   bool
 	hasActive bool
 	published bool
 	lastDevs  []Device
+	tlspCache map[uint64]tlspCacheEntry
 	quit      chan struct{}
 	wake      chan struct{}
 	lastErr   string
@@ -240,8 +271,16 @@ func (in *instance) Start() {
 	in.wake = make(chan struct{}, 1)
 	quit, wake := in.quit, in.wake
 	in.mu.Unlock()
-	in.Poll()
+	in.poll(false, false, nil)
 	go func() {
+		// Brief defer before opening an RFCOMM socket so immediate Stop()
+		// calls (e.g. reloads/tests) never dial hardware unnecessarily.
+		select {
+		case <-quit:
+			return
+		case <-time.After(150 * time.Millisecond):
+		}
+		in.poll(true, false, quit)
 		timer := time.NewTimer(in.currentInterval())
 		defer timer.Stop()
 		for {
@@ -253,11 +292,11 @@ func (in *instance) Start() {
 				vis := in.visible
 				in.mu.Unlock()
 				if vis {
-					in.Poll()
+					in.poll(true, false, quit)
 				}
 				resetTimer(timer, in.currentInterval())
 			case <-timer.C:
-				in.Poll()
+				in.poll(true, false, quit)
 				resetTimer(timer, in.currentInterval())
 			}
 		}
@@ -296,6 +335,17 @@ func (in *instance) OnResume() {
 
 // Poll implements plugin.Instance.
 func (in *instance) Poll() {
+	in.poll(true, true, nil)
+}
+
+func (in *instance) poll(allowRFCOMM, forceRFCOMM bool, quit <-chan struct{}) {
+	if quit != nil {
+		select {
+		case <-quit:
+			return
+		default:
+		}
+	}
 	devices, err := in.scan()
 	if err != nil {
 		in.mu.Lock()
@@ -309,6 +359,17 @@ func (in *instance) Poll() {
 		return
 	}
 	ordered := dedupeAndSort(devices)
+	in.enrichTlsp(ordered, allowRFCOMM, forceRFCOMM)
+	// Re-sort after Tlsp enrichment in case exact earbud levels reordered lowest first.
+	ordered = dedupeAndSort(ordered)
+	// Never publish from a background goroutine after Stop() has fired.
+	if quit != nil {
+		select {
+		case <-quit:
+			return
+		default:
+		}
+	}
 	in.mu.Lock()
 	in.lastErr = ""
 	in.hasActive = len(ordered) > 0
@@ -322,6 +383,60 @@ func (in *instance) Poll() {
 		return
 	}
 	in.env.Publish(snapshotFor(ordered, time.Now()))
+}
+
+func (in *instance) enrichTlsp(devices []Device, allowRFCOMM, force bool) {
+	if in.queryTlsp == nil {
+		return
+	}
+	now := time.Now()
+	in.mu.Lock()
+	vis := in.visible
+	if in.tlspCache == nil {
+		in.tlspCache = make(map[uint64]tlspCacheEntry)
+	}
+	in.mu.Unlock()
+
+	for i := range devices {
+		d := &devices[i]
+		if !d.HasTlsp || d.Address == 0 {
+			continue
+		}
+		in.mu.Lock()
+		cached := in.tlspCache[d.Address]
+		in.mu.Unlock()
+
+		needQuery := allowRFCOMM && (force || (vis && (!cached.hasSplit || now.Sub(cached.at) >= tlspRefreshInterval)))
+		if needQuery {
+			sb, err := in.queryTlsp(d.Address)
+			if err == nil && sb.HasEarbuds() {
+				cached = tlspCacheEntry{split: sb, hasSplit: true, at: now}
+				in.mu.Lock()
+				in.tlspCache[d.Address] = cached
+				in.mu.Unlock()
+			} else if err != nil {
+				cached.fails++
+				logErr := cached.lastErr != err.Error()
+				cached.lastErr = err.Error()
+				if cached.fails >= 3 {
+					cached.hasSplit = false
+				}
+				in.mu.Lock()
+				in.tlspCache[d.Address] = cached
+				in.mu.Unlock()
+				if logErr {
+					in.env.Logf("bluetooth: Tlsp 左右耳查询失败（回退 HFP 单值）：%v", err)
+				}
+			}
+		}
+
+		if cached.hasSplit && now.Sub(cached.at) <= tlspCacheMaxAge {
+			d.Split = cached.split
+			if minPct, ok := cached.split.MinEarbud(); ok {
+				d.Battery = minPct
+			}
+		}
+	}
 }
 
 // snapshotFor turns the detected Bluetooth devices into one device card
@@ -373,10 +488,20 @@ func snapshotFor(devices []Device, at time.Time) core.Snapshot {
 			pLink = "蓝牙耳机"
 		}
 		peripherals = append(peripherals, core.Peripheral{
-			Name:    d.Name,
-			Battery: d.Battery,
-			Link:    pLink,
-			Kind:    d.Kind,
+			Name:          d.Name,
+			Battery:       d.Battery,
+			Link:          pLink,
+			Detail:        d.Split.DetailSummary(),
+			Kind:          d.Kind,
+			LeftBattery:   d.Split.Left,
+			HasLeft:       d.Split.HasLeft,
+			LeftCharging:  d.Split.LeftCharging,
+			RightBattery:  d.Split.Right,
+			HasRight:      d.Split.HasRight,
+			RightCharging: d.Split.RightCharging,
+			CaseBattery:   d.Split.Case,
+			HasCase:       d.Split.HasCase,
+			CaseCharging:  d.Split.CaseCharging,
 		})
 	}
 	return core.Snapshot{
@@ -414,7 +539,15 @@ func dedupeAndSort(devices []Device) []Device {
 		if kind == "" && isHeadsetName(d.Name) {
 			kind = "headphones"
 		}
-		cur := Device{ID: key, Name: name, Battery: bat, Kind: kind}
+		cur := Device{
+			ID:      key,
+			Name:    name,
+			Battery: bat,
+			Kind:    kind,
+			Address: d.Address,
+			HasTlsp: d.HasTlsp,
+			Split:   d.Split,
+		}
 		if prev, exists := byKey[key]; !exists {
 			byKey[key] = cur
 		} else {
@@ -427,6 +560,15 @@ func dedupeAndSort(devices []Device) []Device {
 			}
 			if merged.Kind == "" {
 				merged.Kind = cur.Kind
+			}
+			if merged.Address == 0 {
+				merged.Address = cur.Address
+			}
+			if cur.HasTlsp {
+				merged.HasTlsp = true
+			}
+			if !merged.Split.HasEarbuds() && cur.Split.HasEarbuds() {
+				merged.Split = cur.Split
 			}
 			byKey[key] = merged
 		}

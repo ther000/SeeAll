@@ -14,23 +14,33 @@ import (
 const (
 	dashPowerRingSize   = 38
 	dashPowerRingStroke = 3.4
-	dashPowerRingSlotW  = 46
+	dashPowerRingSlotW  = 48
 )
 
 // powerEntry is one device's battery status rendered inside the unified
 // dashboard power card and its drill-down detail screen.
 type powerEntry struct {
-	name       string
-	icon       *ui.SVG
-	percent    int
-	offline    bool
-	severity   core.Severity
-	badge      string
-	aside      string
-	detail     string
-	detailLine string
-	tooltip    string
-	target     string
+	name          string
+	icon          *ui.SVG
+	percent       int
+	offline       bool
+	severity      core.Severity
+	badge         string
+	aside         string
+	detail        string
+	detailLine    string
+	tooltip       string
+	target        string
+	hasSplit      bool
+	leftPct       int
+	hasLeft       bool
+	leftCharging  bool
+	rightPct      int
+	hasRight      bool
+	rightCharging bool
+	casePct       int
+	hasCase       bool
+	caseCharging  bool
 }
 
 func powerPluginOrder(pluginID string) int {
@@ -175,16 +185,43 @@ func collectPowerEntries(snap core.Snapshot, devices []*app.Instance) []powerEnt
 				if p.Kind != "" {
 					devIcon = iconFor(p.Kind)
 				}
+				hasSplit := p.HasLeft || p.HasRight
+				if hasSplit {
+					// Keep worst severity across both earbuds so a single low
+					// earbud triggers card-level alerts accurately.
+					if p.HasLeft {
+						lSev := powerBatterySeverity(p.LeftBattery, p.LeftCharging, critAt)
+						if severityMoreUrgent(lSev, sev) {
+							sev = lSev
+						}
+					}
+					if p.HasRight {
+						rSev := powerBatterySeverity(p.RightBattery, p.RightCharging, critAt)
+						if severityMoreUrgent(rSev, sev) {
+							sev = rSev
+						}
+					}
+				}
 				out = append(out, powerEntry{
-					name:       name,
-					icon:       devIcon,
-					percent:    pct,
-					severity:   sev,
-					badge:      link,
-					detail:     p.Detail,
-					detailLine: line,
-					tooltip:    tip,
-					target:     target,
+					name:          name,
+					icon:          devIcon,
+					percent:       pct,
+					severity:      sev,
+					badge:         link,
+					detail:        p.Detail,
+					detailLine:    line,
+					tooltip:       tip,
+					target:        target,
+					hasSplit:      hasSplit,
+					leftPct:       clampPercent(float64(p.LeftBattery)),
+					hasLeft:       p.HasLeft,
+					leftCharging:  p.LeftCharging,
+					rightPct:      clampPercent(float64(p.RightBattery)),
+					hasRight:      p.HasRight,
+					rightCharging: p.RightCharging,
+					casePct:       clampPercent(float64(p.CaseBattery)),
+					hasCase:       p.HasCase,
+					caseCharging:  p.CaseCharging,
 				})
 			}
 			continue
@@ -235,6 +272,20 @@ func clampPercent(v float64) int {
 		return 100
 	}
 	return n
+}
+
+func severityMoreUrgent(a, b core.Severity) bool {
+	rank := func(s core.Severity) int {
+		switch s {
+		case core.SeverityCritical:
+			return 2
+		case core.SeverityWarn:
+			return 1
+		default:
+			return 0
+		}
+	}
+	return rank(a) > rank(b)
 }
 
 func powerBatterySeverity(pct int, charging bool, critAt int) core.Severity {
@@ -512,11 +563,150 @@ func (a *App) dashPowerCard(c *ui.Context, d dash, entries []powerEntry, width f
 	}
 }
 
+// arcPath builds a smooth cubic-Bézier circular arc from startDeg to endDeg
+// where 0° is 12 o'clock and angles increase clockwise. Negative sweeps draw
+// counter-clockwise, allowing symmetric bottom-to-top left/right half rings.
+func arcPath(cx, cy, r float32, startDeg, endDeg float64) *ui.Path {
+	delta := endDeg - startDeg
+	if math.Abs(delta) < 0.01 {
+		return &ui.Path{}
+	}
+	steps := int(math.Ceil(math.Abs(delta) / 60.0))
+	if steps < 1 {
+		steps = 1
+	}
+	stepRad := (delta * math.Pi / 180.0) / float64(steps)
+	startRad := startDeg * math.Pi / 180.0
+	rf := float64(r)
+	cxf, cyf := float64(cx), float64(cy)
+
+	var p ui.Path
+	x0 := cxf + rf*math.Sin(startRad)
+	y0 := cyf - rf*math.Cos(startRad)
+	p.MoveTo(float32(x0), float32(y0))
+
+	alpha := (4.0 / 3.0) * math.Tan(stepRad/4.0)
+	for i := 0; i < steps; i++ {
+		t0 := startRad + float64(i)*stepRad
+		t1 := t0 + stepRad
+		s0, c0 := math.Sin(t0), math.Cos(t0)
+		s1, c1 := math.Sin(t1), math.Cos(t1)
+
+		p0x, p0y := cxf+rf*s0, cyf-rf*c0
+		p3x, p3y := cxf+rf*s1, cyf-rf*c1
+		// Derivative of (sin t, -cos t) is (cos t, sin t).
+		c1x, c1y := p0x+alpha*rf*c0, p0y+alpha*rf*s0
+		c2x, c2y := p3x-alpha*rf*c1, p3y-alpha*rf*s1
+		p.CubeTo(float32(c1x), float32(c1y), float32(c2x), float32(c2y), float32(p3x), float32(p3y))
+	}
+	return &p
+}
+
+func splitSideColor(d dash, pct int, charging, present bool) (barCol, textCol ui.Color) {
+	if !present {
+		return d.muted, d.muted
+	}
+	sev := powerBatterySeverity(pct, charging, 10)
+	switch sev {
+	case core.SeverityCritical:
+		return d.Danger, d.Danger
+	case core.SeverityWarn:
+		return d.Warning, d.Warning
+	default:
+		return d.mint, d.Text
+	}
+}
+
+// drawSplitPowerRing splits one circular gauge into symmetric left and right
+// half-rings separated at 12 and 6 o'clock: both arcs rise cleanly from bottom
+// toward top so unequal left/right earbud drain stands out at a glance.
+func drawSplitPowerRing(pt *ui.Painter, rect ui.Rect, d dash, e powerEntry, iconCol ui.Color, hovered bool) {
+	cx := rect.X + rect.W/2
+	cy := rect.Y + rect.H/2
+	diam := min32(rect.W, rect.H)
+	r := diam/2 - dashPowerRingStroke/2 - 0.5
+	if r <= 2 {
+		return
+	}
+	if hovered {
+		pt.Fill(ui.Rect{X: cx - diam/2, Y: cy - diam/2, W: diam, H: diam}, d.well, diam/2)
+	}
+
+	const (
+		leftStart  = 195.0 // 6 o'clock left
+		leftEnd    = 345.0 // 12 o'clock left (+150° clockwise)
+		rightStart = 165.0 // 6 o'clock right
+		rightEnd   = 15.0  // 12 o'clock right (-150° counter-clockwise)
+		sweep      = 150.0
+	)
+
+	// Quiet symmetric tracks for both halves.
+	pt.StrokePath(arcPath(cx, cy, r, leftStart, leftEnd), dashPowerRingStroke, d.track)
+	pt.StrokePath(arcPath(cx, cy, r, rightStart, rightEnd), dashPowerRingStroke, d.track)
+
+	if e.hasLeft {
+		fracL := clamp01(float64(e.leftPct) / 100)
+		if fracL > 0.005 {
+			colL, _ := splitSideColor(d, e.leftPct, e.leftCharging, true)
+			pt.StrokePath(arcPath(cx, cy, r, leftStart, leftStart+sweep*fracL), dashPowerRingStroke, colL)
+		}
+	}
+	if e.hasRight {
+		fracR := clamp01(float64(e.rightPct) / 100)
+		if fracR > 0.005 {
+			colR, _ := splitSideColor(d, e.rightPct, e.rightCharging, true)
+			pt.StrokePath(arcPath(cx, cy, r, rightStart, rightStart-sweep*fracR), dashPowerRingStroke, colR)
+		}
+	}
+
+	if e.icon != nil {
+		iconSize := float32(15)
+		pt.Icon(e.icon, ui.Rect{
+			X: cx - iconSize/2,
+			Y: cy - iconSize/2,
+			W: iconSize,
+			H: iconSize,
+		}, iconCol)
+	}
+}
+
 func dashPowerRingSlot(c *ui.Context, d dash, e powerEntry) {
 	barCol, valCol, iconCol := powerEntryColor(d, e)
 	if !e.offline && e.severity == core.SeverityOK {
 		iconCol = d.secondary
 	}
+
+	slot := ui.Column(c).Shrink(0).Width(dashPowerRingSlotW).AlignItems(ui.Center).Gap(3).
+		Label(e.name).Tooltip(e.tooltip)
+	ringHovered := slot.Hovered()
+
+	if e.hasSplit && !e.offline {
+		_, leftCol := splitSideColor(d, e.leftPct, e.leftCharging, e.hasLeft)
+		_, rightCol := splitSideColor(d, e.rightPct, e.rightCharging, e.hasRight)
+		leftTxt := "—"
+		if e.hasLeft {
+			leftTxt = fmt.Sprintf("%d", e.leftPct)
+		}
+		rightTxt := "—"
+		if e.hasRight {
+			rightTxt = fmt.Sprintf("%d", e.rightPct)
+		}
+		entry := e
+		slot.Children(func() {
+			ui.Box(c).Shrink(0).Size(dashPowerRingSize, dashPowerRingSize).Draw(func(pt *ui.Painter, rect ui.Rect) {
+				drawSplitPowerRing(pt, rect, d, entry, iconCol, ringHovered)
+			})
+			ui.Row(c).Shrink(0).Height(15).Center().Children(func() {
+				ui.RichText(c,
+					ui.Span{Text: leftTxt, Size: 10.5, Weight: 600, Color: leftCol},
+					ui.Span{Text: "/", Size: 9.5, Color: d.muted.Alpha(0.75)},
+					ui.Span{Text: rightTxt, Size: 10.5, Weight: 600, Color: rightCol},
+				).FontFeatures("tnum").MaxLines(1)
+			})
+		})
+		return
+	}
+
 	frac := 0.0
 	if !e.offline {
 		frac = clamp01(float64(e.percent) / 100)
@@ -525,16 +715,14 @@ func dashPowerRingSlot(c *ui.Context, d dash, e powerEntry) {
 	if !e.offline {
 		pctText = fmt.Sprintf("%d%%", e.percent)
 	}
-
-	slot := ui.Column(c).Shrink(0).Width(dashPowerRingSlotW).AlignItems(ui.Center).Gap(3).
-		Label(e.name).Tooltip(e.tooltip)
-	ringHovered := slot.Hovered()
 	slot.Children(func() {
 		ui.Box(c).Shrink(0).Size(dashPowerRingSize, dashPowerRingSize).Draw(func(pt *ui.Painter, rect ui.Rect) {
 			drawPowerRing(pt, rect, d, frac, barCol, e.icon, iconCol, ringHovered)
 		})
-		ui.Text(c, pctText).FontSize(11).FontWeight(600).FontFeatures("tnum").
-			TextColor(valCol).NoWrap()
+		ui.Row(c).Shrink(0).Height(15).Center().Children(func() {
+			ui.Text(c, pctText).FontSize(11).FontWeight(600).FontFeatures("tnum").
+				TextColor(valCol).NoWrap()
+		})
 	})
 }
 
@@ -631,15 +819,66 @@ func (a *App) detailPowerRow(c *ui.Context, d dash, e powerEntry) {
 				}
 			})
 		})
-		ui.Box(c).Shrink(0).Height(8).Draw(func(pt *ui.Painter, rect ui.Rect) {
-			drawTickedMeter(pt, rect, d, frac, barCol)
-		})
-		if e.detailLine != "" {
-			ui.Text(c, e.detailLine).FontSize(11.5).FontFeatures("tnum").
+		subLine := e.detailLine
+		if e.hasSplit && !e.offline {
+			detailPowerSplitBars(c, d, e)
+			subLine = e.badge
+		} else {
+			ui.Box(c).Shrink(0).Height(8).Draw(func(pt *ui.Painter, rect ui.Rect) {
+				drawTickedMeter(pt, rect, d, frac, barCol)
+			})
+		}
+		if subLine != "" {
+			ui.Text(c, subLine).FontSize(11.5).FontFeatures("tnum").
 				TextColor(d.muted).MaxLines(1)
 		}
 	})
 	if e.target != "" && row.Clicked() {
 		a.openSubDetail(e.target, "power")
 	}
+}
+
+func detailPowerSplitBars(c *ui.Context, d dash, e powerEntry) {
+	type subCell struct {
+		label    string
+		pct      int
+		charging bool
+		present  bool
+	}
+	cells := []subCell{
+		{label: "左耳", pct: e.leftPct, charging: e.leftCharging, present: e.hasLeft},
+		{label: "右耳", pct: e.rightPct, charging: e.rightCharging, present: e.hasRight},
+	}
+	if e.hasCase {
+		cells = append(cells, subCell{label: "充电盒", pct: e.casePct, charging: e.caseCharging, present: true})
+	}
+	ui.Row(c).Shrink(0).Gap(12).Children(func() {
+		for _, sc := range cells {
+			barCol, _ := splitSideColor(d, sc.pct, sc.charging, sc.present)
+			valCol := barCol
+			if sc.present && barCol == d.mint && d.mintText != ui.Transparent {
+				valCol = d.mintText
+			}
+			valTxt := "—"
+			frac := 0.0
+			if sc.present {
+				valTxt = fmt.Sprintf("%d%%", sc.pct)
+				if sc.charging {
+					valTxt += " ⚡"
+				}
+				frac = clamp01(float64(sc.pct) / 100)
+			}
+			f := frac
+			bc := barCol
+			ui.Column(c).Grow(1).Shrink(1).Basis(0).Gap(4).Children(func() {
+				ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(4).Children(func() {
+					ui.Text(c, sc.label).FontSize(11.5).TextColor(d.secondary).NoWrap()
+					ui.Text(c, valTxt).FontSize(11.5).FontWeight(600).FontFeatures("tnum").TextColor(valCol).NoWrap()
+				})
+				ui.Box(c).Shrink(0).Height(6).Draw(func(pt *ui.Painter, rect ui.Rect) {
+					drawBar(pt, rect, d.track, f, bc)
+				})
+			})
+		}
+	})
 }

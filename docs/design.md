@@ -152,7 +152,7 @@ Height = round(1110 / scale)
 
 整体采用 **Win11 Acrylic 玻璃底 + 两列双轨波形** 语言：Win11 真机启用 `VibrancyAcrylic` 半透明磨砂底（`c.Vibrancy() == true`），Win10 与无头渲染自动回退至柔和浅灰蓝 / 通透冷灰蓝渐变实色；浅色常态波形为墨色，深色为清爽冰蓝，电量采用薄荷绿，仅警告/危急态切换琥珀/红。自上而下排布为：
 1. 头部（左侧大温度与两行天气/城市，无天气时退回大健康分；右侧紧凑健康分与一排 26×26 裸图标工具按钮：刷新、手机音频（启用时出现）、常亮、固定、迷你条、设置；下方点分硬件摘要条与细分割线）
-2. 两列统一指标轨道 + 单行环形「设备电量」轨道（动态波动类 CPU / GPU / 内存 / 网络 / 温度渲染 60 根峰值保留竖条波形，带 50% 虚线与底基线；可用空间及服务器/服务/Docker/本地 AI 等扩展项渲染带 25% 刻度的 6px 细水平条；本机电池、无线鼠标、已连接蓝牙耳机/外设与手柄全部合并进一行与其余轨道完全等高（76 DIP）、无框底细线的「设备电量」轨道，左侧显示标题与摘要/告警，右侧按电池 → 鼠标 → 蓝牙 → 手柄稳定顺序横向并排圆形进度环，环内居中设备图标、环下等宽百分比，点击进入统一「设备电量」详情页并支持二次下钻到单设备趋势页与逐级返回）
+2. 两列统一指标轨道 + 单行环形「设备电量」轨道（动态波动类 CPU / GPU / 内存 / 网络 / 温度渲染 60 根峰值保留竖条波形，带 50% 虚线与底基线；可用空间及服务器/服务/Docker/本地 AI 等扩展项渲染带 25% 刻度的 6px 细水平条；本机电池、无线鼠标、已连接蓝牙耳机/外设与手柄全部合并进一行与其余轨道完全等高（76 DIP）、无框底细线的「设备电量」轨道，左侧显示标题与摘要/告警，右侧按电池 → 鼠标 → 蓝牙 → 手柄稳定顺序横向并排圆形进度环——单电池设备画完整圆环，支持左右耳独立电量的 TWS 耳机自动将同一圆环拆分为 12/6 点对称断开的**左右两个半圆环**分别由下向上蓄能并独立着色，环内居中设备图标、环下显示等宽百分比或 `左/右` 数值，点击进入统一「设备电量」详情页展示左耳/右耳/充电盒独立进度条并支持二次下钻到单设备趋势页与逐级返回）
 3. 高占用进程表（前 6 行，支持内存 / % CPU 排序切换、按占比渲染的淡色底条、悬停打开目录与二次确认结束）
 
 详情页大趋势图与主面板统一采用 60 根竖条柱状图，设置页沿用轻玻璃分组卡片；迷你悬浮条（368×38 DIP）同步为 5 段 12 根清晰竖条波形（外设电量用薄荷绿细条）与右侧展开按钮。
@@ -350,7 +350,7 @@ Windows 11 22H2+（build 22621+）上窗口通过 `WS_EX_NOREDIRECTIONBITMAP` + 
 - 渲染与后台低耗：主程序默认设置 `MYGO_GPU=0`（可由环境变量覆盖）走软件光栅化，避免把 GPU 用户态驱动与几十条驱动线程常驻在托盘进程内，并启用 MyGo 的 2 秒空闲帧缓冲释放；窗口隐藏时跳过 `Invalidate()`、将本机采样降频至 5 秒（跳过进程、磁盘温度 IOCTL、电池功率与非必要 NVML/ADL，开机静默启动不预载 `nvml.dll` / `atiadlxx.dll`，暂停天气定时外网请求），并在隐藏 3 秒后触发一次 `GC + FreeOSMemory + SetProcessWorkingSetSize(-1, -1)` 回收物理页。外设与网络插件均按需退避或零目标停表。
 - 电池健康度：`CM_Get_Device_Interface_List` 找到电池设备，`IOCTL_BATTERY_QUERY_INFORMATION`
   读 `DesignedCapacity` 与 `FullChargedCapacity`；拿不到就不写「健康 78%」那个徽标。
-- **蓝牙耳机电量关联**（`internal/plugins/bluetooth`）：Windows 经典蓝牙耳机把 `DEVPKEY_Bluetooth_Battery` 挂在 HFP Hands-Free AG 子节点（其自身 `DEVPKEY_Device_IsConnected` 常为 `false`），而把物理连接态 `IsConnected=true` 挂在同 `ContainerId` 的 `BTHENUM\DEV_*` 主节点上。扫描枚举 `BTHENUM` / `BTHHFENUM` / `BTHLE` / `BTHLEDEVICE` 后按 `ContainerId` 关联连接态（过滤已断开耳机的旧缓存电量）、取主节点干净名称，并按 HFP/A2DP/HSP Profile UUID 识别蓝牙耳机（`Kind: "headphones"`）。
+- **蓝牙耳机电量与 OPPO/一加/realme `Tlsp` 左右耳读取**（`internal/plugins/bluetooth`）：Windows 经典蓝牙耳机把 `DEVPKEY_Bluetooth_Battery` 挂在 HFP Hands-Free AG 子节点（其自身 `DEVPKEY_Device_IsConnected` 常为 `false`），而把物理连接态 `IsConnected=true` 挂在同 `ContainerId` 的 `BTHENUM\DEV_*` 主节点上。扫描枚举 `BTHENUM` / `BTHHFENUM` / `BTHLE` / `BTHLEDEVICE` 后按 `ContainerId` 关联连接态（过滤已断开耳机的旧缓存电量）、取主节点干净名称并按 HFP/A2DP/HSP Profile UUID 识别蓝牙耳机（`Kind: "headphones"`）。若同容器同时暴露 `Tlsp` UUID（`0000079A-D102-11E1-9B23-00025B00A5A5`），则按需通过纯 Win32 `ws2_32.dll`（`AF_BTH` / `BTHPROTO_RFCOMM`，`port=0` 自动 SDP 解析）发起短连接发送 OPO v1 HELLO + `0x06/0x01` 只读电量查询，解析左耳/右耳/充电盒各自百分比与充电位（`0x80`），读完立即关闭 socket 避免独占通道；面板隐藏时暂停 RFCOMM 轮询，连续失败 3 次自动静默回退 HFP 单值。
 - **休眠/唤醒感知**：`internal/powerwatch` 注册 `PowerRegisterSuspendResumeNotification`（同时覆盖 S3 睡眠与现代待机 S0ix），收到唤醒广播后 2 秒防抖分发至各插件 `OnResume()`——重置 CPU/PDH/流量基线丢弃跨休眠尖峰、重建失活 SSH 长连接、唤醒天气与外设扫描。
 - **今日累计流量**：基于既有 2 秒/5 秒网速读数积分，单步间隔超 15 秒自动丢弃防休眠虚增，按本地自然日零点自动归零，延迟落盘至 `traffic.json`（每 60 秒或退出时原子写入），网络详情页提供「清零」入口。
 - 自带鼠标、蓝牙、手柄、本机、服务器、服务、Docker、本地 AI、自定义九个内置插件：可选/未运行插件通过 `HideWhenOffline` 自动隐身，不占仪表盘空间。
