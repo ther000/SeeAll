@@ -5,6 +5,8 @@
 
 ## [未发布]
 
+## [1.2.0] - 2026-12-12
+
 ### 新增
 
 - **TWS 蓝牙耳机左右耳/充电盒独立电量（OPPO/一加/realme OPO v1 `Tlsp`）与左右双半圆环显示**（`internal/plugins/bluetooth/oppo*.go`、`internal/core/dashboard.go`、`internal/panel/power.go`）：自动识别暴露 `0000079A-D102-11E1-9B23-00025B00A5A5` 通道的 OPPO Enco / 一加 Buds / realme Buds 耳机，通过纯 Win32 Winsock `AF_BTH` RFCOMM 短连接只读查询左耳、右耳与充电盒独立电量及充电状态（读完即断开不独占通道、隐藏态暂停轮询、失败静默回退 HFP 单值，已在本机 OPPO Enco Air2 Pro 真机验证）；主面板「设备电量」将上报左右耳独立电量的耳机圆环自动拆分为 12/6 点对称断开的**左右两个半圆环**（由下向上对称蓄能、左右独立按电量着色、环下显示 `左/右` 数值），统一详情页同步并排展示左耳 / 右耳 / 充电盒各自进度条。

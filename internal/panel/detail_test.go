@@ -255,6 +255,9 @@ func TestNetworkDetailDiagnosticsAndPortRelease(t *testing.T) {
 		t.Fatalf("proxyCalls = %v, want [false]", proxyCalls)
 	}
 
+	// Scroll down to listening ports card so :3000/:445 sit inside the viewport.
+	tt.Scroll(float32(size.Width)/2, float32(size.Height)/2, 0, 500)
+
 	// Hover user port :3000 -> two-step release.
 	portRect, ok := tt.Find(":3000")
 	if !ok {

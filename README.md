@@ -41,7 +41,7 @@ go build -o seeall.exe .  # 快速编译（带控制台，会自动隐藏）
 | 文件 | 用途 |
 | --- | --- |
 | `build/windows-amd64/SeeAll.exe` | 双击即用，免安装 |
-| `build/windows-amd64/SeeAll Setup 1.1.0 amd64.exe` | 安装包：开始菜单、卸载项、开机自启 |
+| `build/windows-amd64/SeeAll Setup 1.2.0 amd64.exe` | 安装包：开始菜单、卸载项、开机自启 |
 
 > **关于终端窗口**：`go build` 默认产出控制台程序，双击会带一个黑窗口。
 > SeeAll 启动时会把**只属于自己的**那个控制台藏起来（`internal/console`）；
